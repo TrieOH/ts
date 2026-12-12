@@ -1,4 +1,4 @@
-package main
+package strictmount
 
 import (
 	"bytes"
@@ -159,5 +159,5 @@ func writeServer(root, out string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(out, src, 0o600) //nolint:gosec // codegen step; the path is the build's own
+	return os.WriteFile(out, src, 0o600)
 }

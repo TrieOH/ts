@@ -1,4 +1,4 @@
-package main
+package problemgen
 
 import (
 	"os"
@@ -90,7 +90,7 @@ func fixture(t *testing.T, own, spec string) string {
 func generate(t *testing.T, specPath string) (map[string]any, string) {
 	t.Helper()
 	dir := filepath.Dir(specPath)
-	err := run(specPath, filepath.Join(dir, "out.yml"), filepath.Join(dir, "p", "problems.gen.go"))
+	err := Run(specPath, filepath.Join(dir, "out.yml"), filepath.Join(dir, "p", "problems.gen.go"))
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -377,7 +377,7 @@ func TestRejects(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			specPath := fixture(t, c.own, c.spec)
 			dir := filepath.Dir(specPath)
-			err := run(specPath, filepath.Join(dir, "out.yml"), filepath.Join(dir, "p", "problems.gen.go"))
+			err := Run(specPath, filepath.Join(dir, "out.yml"), filepath.Join(dir, "p", "problems.gen.go"))
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("err = %v, want it to mention %q", err, c.want)
 			}
@@ -495,7 +495,7 @@ func TestFeaturePathsOrder(t *testing.T) {
 	writeFeature(t, specPath, featureSpec)
 	writeNamedFeature(t, specPath, "audit", "paths:\n  /audit:\n    get: { responses: { \"200\": { description: ok } } }\n")
 	dir := filepath.Dir(specPath)
-	err := run(specPath, filepath.Join(dir, "out.yml"), filepath.Join(dir, "p", "problems.gen.go"))
+	err := Run(specPath, filepath.Join(dir, "out.yml"), filepath.Join(dir, "p", "problems.gen.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -544,7 +544,7 @@ func TestFeatureSpecRejects(t *testing.T) {
 			specPath := fixture(t, ownProblems, c.root)
 			writeFeature(t, specPath, c.feature)
 			dir := filepath.Dir(specPath)
-			err := run(specPath, filepath.Join(dir, "out.yml"), filepath.Join(dir, "p", "problems.gen.go"))
+			err := Run(specPath, filepath.Join(dir, "out.yml"), filepath.Join(dir, "p", "problems.gen.go"))
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("err = %v, want it to mention %q", err, c.want)
 			}
@@ -714,7 +714,7 @@ func TestSharedErrorsRejects(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = run(specPath, filepath.Join(dir, "out.yml"), filepath.Join(dir, "p", "problems.gen.go"))
+			err = Run(specPath, filepath.Join(dir, "out.yml"), filepath.Join(dir, "p", "problems.gen.go"))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want %q", err, tc.want)
 			}
@@ -731,7 +731,7 @@ func TestSharedProblemNamesNoError(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := filepath.Dir(specPath)
-	err = run(specPath, filepath.Join(dir, "out.yml"), filepath.Join(dir, "p", "problems.gen.go"))
+	err = Run(specPath, filepath.Join(dir, "out.yml"), filepath.Join(dir, "p", "problems.gen.go"))
 	if err == nil || !strings.Contains(err.Error(), "names no error") {
 		t.Fatalf("err = %v", err)
 	}
@@ -805,7 +805,7 @@ func TestConstraintsRejects(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = run(specPath, filepath.Join(dir, "out.yml"), filepath.Join(dir, "p", "problems.gen.go"))
+			err = Run(specPath, filepath.Join(dir, "out.yml"), filepath.Join(dir, "p", "problems.gen.go"))
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("err = %v, want it to mention %q", err, c.want)
 			}
@@ -860,13 +860,13 @@ func TestProblemsOff(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = run(specPath, filepath.Join(dir, "out.yml"), stale)
+	err = Run(specPath, filepath.Join(dir, "out.yml"), stale)
 	if err == nil || !strings.Contains(err.Error(), "the problems part is off") {
 		t.Fatalf("x-problems without problems.yml: err = %v", err)
 	}
 
 	write(specPath, "openapi: 3.1.0\npaths:\n  /pay:\n    post:\n      responses:\n        \"200\": { description: ok }\n")
-	err = run(specPath, filepath.Join(dir, "out.yml"), stale)
+	err = Run(specPath, filepath.Join(dir, "out.yml"), stale)
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}

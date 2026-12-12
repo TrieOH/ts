@@ -78,3 +78,21 @@ func TestPartsFollowFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestFindBackends(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "api", "a", SpecFile), "")
+	write(t, filepath.Join(root, "api", "b", SpecFile), "")
+	write(t, filepath.Join(root, "api", "b", "nested", SpecFile), "") // inside a Backend: not another one
+	write(t, filepath.Join(root, "front", "node_modules", "x", SpecFile), "")
+	write(t, filepath.Join(root, ".hidden", SpecFile), "")
+
+	got, err := FindBackends(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(root, "api", "a"), filepath.Join(root, "api", "b")}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("FindBackends = %v, want %v", got, want)
+	}
+}

@@ -1,4 +1,4 @@
-package main
+package problemgen
 
 // IdentityX is the only auth a Backend can use today (ADR-0025), and this
 // file is the one place problemgen knows about it: the cases that answer

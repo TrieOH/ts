@@ -102,3 +102,36 @@ func exists(path string) (bool, error) {
 	}
 	return err == nil, err
 }
+
+// FindBackends lists the Backends at or below dir, as absolute paths: every
+// folder holding SpecFile, without descending into a Backend once found,
+// nor into hidden folders or node_modules.
+func FindBackends(dir string) ([]string, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	var roots []string
+	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() {
+			return nil
+		}
+		name := d.Name()
+		if path != dir && (strings.HasPrefix(name, ".") || name == "node_modules") {
+			return filepath.SkipDir
+		}
+		ok, err := exists(filepath.Join(path, SpecFile))
+		if err != nil {
+			return err
+		}
+		if ok {
+			roots = append(roots, path)
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	return roots, err
+}

@@ -1,4 +1,4 @@
-package main
+package strictmount
 
 import (
 	"go/format"

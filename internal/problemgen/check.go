@@ -1,10 +1,9 @@
-package main
+package problemgen
 
 import (
 	"errors"
 	"fmt"
 	"go/types"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -208,10 +207,6 @@ func wrapped(fn *ssa.Function) *ssa.Function {
 	return nil
 }
 
-func runCheck(specPath string) {
-	err := check(specPath)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "problemgen check:", err)
-		os.Exit(1)
-	}
-}
+// Check compares each operation's x-problems with the errors its handler
+// can return, once the Backend at specPath's folder is generated.
+func Check(specPath string) error { return check(specPath) }

@@ -1,4 +1,4 @@
-package main
+package problemgen
 
 import (
 	"bytes"
@@ -220,7 +220,7 @@ func (b *bundler) resolveConstraints() error {
 
 // exists reports whether path exists.
 func exists(path string) (bool, error) {
-	_, err := os.Stat(path) //nolint:gosec // codegen step; the path is the Backend's own
+	_, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}

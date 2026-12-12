@@ -1,4 +1,4 @@
-package main
+package problemgen
 
 import (
 	"go/ast"
