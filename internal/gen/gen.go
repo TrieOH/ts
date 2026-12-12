@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 
 	"github.com/TrieOH/ts/internal/gluegen"
 	"github.com/TrieOH/ts/internal/layout"
@@ -20,13 +19,10 @@ import (
 	"github.com/TrieOH/ts/internal/strictmount"
 )
 
-// The oapi-codegen release ts generates with, and the runtime its bindings
-// import, which gen pins in the Backend's go.mod (go mod tidy would drop it,
-// since the bindings are not committed).
-const (
-	oapiCodegenVersion = "2.9.0"
-	oapiRuntimeVersion = "1.10.0"
-)
+// The runtime the oapi-codegen bindings import, which gen pins in the
+// Backend's go.mod (go mod tidy would drop it, since the bindings are not
+// committed). oapi-codegen itself is the version in ts's go.mod.
+const oapiRuntimeVersion = "1.10.0"
 
 // Backend generates the Backend at root.
 func Backend(ctx context.Context, root string) error {
@@ -38,15 +34,9 @@ func Backend(ctx context.Context, root string) error {
 	if err != nil {
 		return fmt.Errorf("problemgen: %w", err)
 	}
-	cfg := at("oapi-codegen.yaml")
-	for _, step := range [][2]string{
-		{"types", filepath.Join(layout.OpenAPIDir, "types.gen.go")},
-		{"chi-server,strict-server", filepath.Join(layout.OpenAPIDir, "server.gen.go")},
-	} {
-		err = oapiCodegen(ctx, root, "--config", cfg, "-generate", step[0], "-o", step[1], bundle)
-		if err != nil {
-			return fmt.Errorf("oapi-codegen -generate %s: %w", step[0], err)
-		}
+	err = bindings(bundle, at(layout.OpenAPIDir))
+	if err != nil {
+		return err
 	}
 	err = gluegen.Run(root, false)
 	if err != nil {
@@ -65,19 +55,6 @@ func Backend(ctx context.Context, root string) error {
 		return fmt.Errorf("problemgen check: %w", err)
 	}
 	return nil
-}
-
-// oapiCodegen runs oapi-codegen at oapiCodegenVersion: the installed binary
-// when it is that version (CI, the Dockerfiles), else through go run.
-func oapiCodegen(ctx context.Context, dir string, args ...string) error {
-	path, err := exec.LookPath("oapi-codegen")
-	if err == nil {
-		out, err := exec.CommandContext(ctx, path, "--version").Output() //nolint:gosec // the binary found on PATH
-		if err == nil && strings.TrimSpace(string(out)) == "v"+oapiCodegenVersion {
-			return command(ctx, dir, path, args...)
-		}
-	}
-	return command(ctx, dir, "go", append([]string{"run", "github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v" + oapiCodegenVersion}, args...)...)
 }
 
 // command runs name in dir, its output going to ours.
