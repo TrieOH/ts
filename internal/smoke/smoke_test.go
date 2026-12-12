@@ -24,6 +24,8 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/tools/imports"
+
 	"github.com/TrieOH/ts/internal/scaffold"
 )
 
@@ -199,15 +201,15 @@ func TestStubAnswers501(t *testing.T) {
 
 	ops := read(t, filepath.Join(backend, "internal", "features", "gadgets", "operations.go"))
 	for _, want := range []string{
-		"func (o *Operations) CreateGadget(ctx context.Context, body models.Gadget) (*models.Gadget, error) {",
-		"func (o *Operations) DeleteGadget(ctx context.Context, gadgetId string) error {",
+		"func (o *Operations) CreateGadget(ctx context.Context, body models.Gadget) (*models.Gadget, error) { //nolint:revive // a stub until written",
+		"func (o *Operations) DeleteGadget(ctx context.Context, gadgetId string) error { //nolint:revive // a stub until written",
 	} {
 		if !strings.Contains(ops, want) {
 			t.Errorf("operations.go lacks %q:\n%s", want, ops)
 		}
 	}
 	widgetOps := read(t, filepath.Join(backend, "internal", "features", "widgets", "operations.go"))
-	if want := "func (o *Operations) CreateWidget(ctx context.Context) (*models.Widget, error) {"; !strings.Contains(widgetOps, want) {
+	if want := "func (o *Operations) CreateWidget(ctx context.Context) (*models.Widget, error) { //nolint:revive // a stub until written"; !strings.Contains(widgetOps, want) {
 		t.Errorf("widgets/operations.go lacks %q:\n%s", want, widgetOps)
 	}
 	handlers := read(t, filepath.Join(backend, "internal", "features", "gadgets", "handlers.gen.go"))
@@ -287,13 +289,42 @@ func newWithParts(t *testing.T, tsBin, name string, parts []string) {
 	}
 }
 
-// check runs what every Backend must pass.
+// check runs what every Backend must pass. The go.mod must already be
+// tidy (CI's tidy drift step) and every hand-owned file goimports-clean
+// (lint), as the scaffolders left them.
 func check(t *testing.T, backend string) {
 	t.Helper()
-	run(t, backend, "go", "mod", "tidy")
+	run(t, backend, "go", "mod", "tidy", "-diff")
+	goimportsClean(t, backend)
 	run(t, backend, "go", "build", "./...")
 	run(t, backend, "go", "vet", "./...")
 	run(t, backend, "go", "test", "./...")
+}
+
+// goimportsClean fails for each Go file under dir that goimports would
+// change, generated ones aside (lint skips them).
+func goimportsClean(t *testing.T, dir string) {
+	t.Helper()
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") {
+			return err
+		}
+		src := read(t, p)
+		if strings.Contains(src, "// Code generated ") {
+			return nil
+		}
+		out, err := imports.Process(p, []byte(src), nil)
+		if err != nil {
+			return err
+		}
+		if string(out) != src {
+			t.Errorf("%s isn't goimports-clean:\n%s", p, src)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 // workspace makes a work folder holding a go.work that uses this

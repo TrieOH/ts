@@ -1,4 +1,12 @@
 package ports
 
+import (
+	"context"
+
+	"{{.Module}}/models"
+)
+
 // {{.Type}}Repo is what the {{.Name}} feature needs from storage.
-type {{.Type}}Repo interface{}
+type {{.Type}}Repo interface {
+	Get(ctx context.Context, id int64) (*models.{{.Type}}, error)
+}

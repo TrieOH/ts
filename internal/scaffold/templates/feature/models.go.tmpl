@@ -1,4 +1,13 @@
 package models
+{{if .DB}}
+import "time"
 
+// {{.Type}} is one {{.Words}}, a row of the {{.Name}} table.
+type {{.Type}} struct {
+	ID        int64
+	CreatedAt time.Time
+}
+{{- else}}
 // {{.Type}} is one {{.Words}}.
 type {{.Type}} struct{}
+{{- end}}

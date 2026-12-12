@@ -270,7 +270,12 @@ func addRoute(root string, args []string) error {
 	if err != nil {
 		return err
 	}
-	return gen.Backend(ctx, root)
+	err = gen.Backend(ctx, root)
+	if err != nil {
+		return err
+	}
+	// The first route brings in oapi-codegen's runtime, as indirect.
+	return run(ctx, root, "go", "mod", "tidy")
 }
 
 func addFeature(root string, args []string) error {
@@ -285,7 +290,13 @@ func addFeature(root string, args []string) error {
 	for _, f := range files {
 		fmt.Println("wrote", f)
 	}
-	err = gen.Backend(context.Background(), root)
+	ctx := context.Background()
+	err = gen.Backend(ctx, root)
+	if err != nil {
+		return err
+	}
+	// The first feature's sqlc code brings in pgx, as indirect.
+	err = run(ctx, root, "go", "mod", "tidy")
 	if err != nil {
 		return err
 	}

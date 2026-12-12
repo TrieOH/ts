@@ -15,7 +15,7 @@ import (
 //go:embed templates
 var templates embed.FS
 
-var featureName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+var featureName = regexp.MustCompile(`^[a-z][a-z0-9_]*s$`)
 
 // featureData fills the feature templates.
 type featureData struct {

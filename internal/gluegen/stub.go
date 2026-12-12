@@ -16,6 +16,7 @@ import (
 
 	"github.com/TrieOH/ts/internal/layout"
 	"golang.org/x/tools/go/ast/astutil"
+	"golang.org/x/tools/imports"
 )
 
 // Stub writes an Operations method for every operation of the Backend at
@@ -118,7 +119,9 @@ func (w *world) stub(fp *featPkg, name string) (stub, error) {
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n// %s is a stub written by ts add route: it answers 501 until you write it.\n", name)
-	fmt.Fprintf(&b, "func (o *Operations) %s(%s) %s {\n", name, strings.Join(params, ", "), results)
+	// The parameters go unused until it's written; nolintlint flags the
+	// directive once they're used, so it doesn't outlive the stub.
+	fmt.Fprintf(&b, "func (o *Operations) %s(%s) %s { //nolint:revive // a stub until written\n", name, strings.Join(params, ", "), results)
 	fmt.Fprintf(&b, "\treturn %sfmt.Errorf(\"operations.%s: %%w\", httpserver.ErrNotImplemented)\n}\n", ret, name)
 	g.imps["context"] = "context"
 	g.imps["fmt"] = "fmt"
@@ -242,5 +245,11 @@ func (w *world) appendStubs(fp *featPkg, stubs []stub) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, out.Bytes(), 0o644) //nolint:gosec // source, readable like the rest of the tree
+	// AddNamedImport puts a new import in the first group; goimports moves
+	// it to its own.
+	src, err = imports.Process(path, out.Bytes(), nil)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, src, 0o644) //nolint:gosec // source, readable like the rest of the tree
 }
