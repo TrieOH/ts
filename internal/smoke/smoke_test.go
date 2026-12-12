@@ -62,11 +62,29 @@ DROP TABLE widgets;
 	ts("add", "problem", "not-found", "--shared", "--error", "ErrWidgetNotFound", "--detail", "widget not found")
 
 	run(t, backend, "go", "mod", "tidy", "-e")
+	ts("add", "route", "gadgets", "POST", "/gadgets", "--body", "Gadget", "--response", "Gadget")
+	ts("add", "route", "gadgets", "DELETE", "/gadgets/{gadget_id}")
 	ts("gen")
 	run(t, backend, "go", "mod", "tidy")
 	run(t, backend, "go", "build", "./...")
 	run(t, backend, "go", "vet", "./...")
 	run(t, backend, "go", "test", "./...")
+
+	ops := read(t, filepath.Join(backend, "internal", "features", "gadgets", "operations.go"))
+	for _, want := range []string{
+		"func (o *Operations) CreateGadget(ctx context.Context, body models.Gadget) (*models.Gadget, error) {",
+		"func (o *Operations) DeleteGadget(ctx context.Context, gadgetId string) error {",
+	} {
+		if !strings.Contains(ops, want) {
+			t.Errorf("operations.go lacks %q:\n%s", want, ops)
+		}
+	}
+	handlers := read(t, filepath.Join(backend, "internal", "features", "gadgets", "handlers.gen.go"))
+	for _, want := range []string{"func (h *Handlers) CreateGadget(", "func (h *Handlers) DeleteGadget("} {
+		if !strings.Contains(handlers, want) {
+			t.Errorf("handlers.gen.go lacks %s", want)
+		}
+	}
 
 	gen := read(t, filepath.Join(backend, "errs", "errs.gen.go"))
 	for _, want := range []string{"ErrWidgetNameTaken", "ErrGadgetSoldOut", "ErrWidgetNotFound"} {

@@ -44,8 +44,22 @@ func Spec(root string) error {
 
 // Backend generates the Backend at root.
 func Backend(ctx context.Context, root string) error {
+	err := Prepare(ctx, root)
+	if err != nil {
+		return err
+	}
+	err = problemgen.Check(filepath.Join(root, layout.SpecFile))
+	if err != nil {
+		return fmt.Errorf("problemgen check: %w", err)
+	}
+	return nil
+}
+
+// Prepare is Backend without its last step, problemgen check, which needs
+// the Backend to build: ts add route generates with it before the
+// operation it added has an Operations method.
+func Prepare(ctx context.Context, root string) error {
 	at := func(rel string) string { return filepath.Join(root, rel) }
-	spec := at(layout.SpecFile)
 	bundle := at(layout.BundleFile)
 
 	err := queries(ctx, root)
@@ -71,10 +85,6 @@ func Backend(ctx context.Context, root string) error {
 	err = requireRuntime(ctx, root)
 	if err != nil {
 		return fmt.Errorf("require %s: %w", oapiRuntimeModule, err)
-	}
-	err = problemgen.Check(spec)
-	if err != nil {
-		return fmt.Errorf("problemgen check: %w", err)
 	}
 	return nil
 }

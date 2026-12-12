@@ -6,6 +6,9 @@
 //	ts add migration <name>         the next goose migration
 //	ts add problem <slug> ...       a problem, or a named error answered by
 //	                                a shared one (--shared)
+//	ts add route <feature> <METHOD> <path> ...
+//	                                an operation, its Operations stub and
+//	                                the handler
 package main
 
 import (
@@ -17,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/TrieOH/ts/internal/gluegen"
 	"github.com/TrieOH/ts/internal/scaffold"
 
 	"github.com/TrieOH/ts/internal/gen"
@@ -37,6 +41,11 @@ commands:
       declare a problem in problems.yml, or in the feature's spec.yml.
   add problem <slug> --shared --error ErrX --detail TEXT [--constraint c]...
       answer a named error with the shared problem <slug> (x-shared-errors).
+  add route <feature> <METHOD> <path> [--op name] [--body Schema] [--response Schema]
+      declare the operation in the feature's spec.yml, then gen; an operation
+      with no Operations method gets a stub that fails until written, and
+      the next gen writes its handler. --body and --response name component
+      schemas; with no --response it answers 204.
 
 add runs in the Backend you're in.`
 
@@ -126,7 +135,7 @@ func backends(dirs []string) ([]string, error) {
 
 func runAdd(args []string) error {
 	if len(args) == 0 {
-		return errors.New("add: name what to add (migration, problem); see ts help")
+		return errors.New("add: name what to add (migration, problem, route); see ts help")
 	}
 	root, err := layout.FindRoot(".")
 	if err != nil {
@@ -145,8 +154,10 @@ func runAdd(args []string) error {
 		return nil
 	case "problem":
 		return addProblem(root, args[1:])
+	case "route":
+		return addRoute(root, args[1:])
 	default:
-		return fmt.Errorf("add: unknown kind %q (migration, problem)", args[0])
+		return fmt.Errorf("add: unknown kind %q (migration, problem, route)", args[0])
 	}
 }
 
@@ -178,6 +189,40 @@ func addProblem(root string, args []string) error {
 	}
 	fmt.Println("wrote", rel(root, path))
 	return nil
+}
+
+func addRoute(root string, args []string) error {
+	var r scaffold.Route
+	fs := flag.NewFlagSet("ts add route", flag.ContinueOnError)
+	fs.StringVar(&r.Op, "op", "", "the operationId (default: from the method and the path)")
+	fs.StringVar(&r.Body, "body", "", "the request body's schema, a component name")
+	fs.StringVar(&r.Response, "response", "", "the success response's schema, a component name (default: none, a 204)")
+	positional, err := parseInterspersed(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(positional) != 3 {
+		return errors.New("usage: ts add route <feature> <METHOD> <path> [flags]; see ts help")
+	}
+	r.Feature, r.Method, r.Path = positional[0], positional[1], positional[2]
+	op, err := scaffold.AddRoute(root, r)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("wrote %s to %s\n", op, rel(root, filepath.Join(root, layout.FeaturesDir, r.Feature, layout.FeatureSpec)))
+	ctx := context.Background()
+	err = gen.Prepare(ctx, root)
+	if err != nil {
+		return err
+	}
+	stubs, err := gluegen.Stub(root)
+	if err != nil {
+		return err
+	}
+	for _, s := range stubs {
+		fmt.Println("stubbed", s)
+	}
+	return gen.Backend(ctx, root)
 }
 
 // parseInterspersed parses flags wherever they sit among the positional
