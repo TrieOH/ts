@@ -1,0 +1,104 @@
+// Package layout is the one place the generators keep a Backend's
+// conventions (ADR-0025): where each file lives, how the Backend's root and
+// Go module are found, and which optional parts are on. There is no
+// manifest: a part is on when the file or folder that makes it exists.
+//
+// Paths are relative to the Backend's root, the folder holding SpecFile.
+package layout
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// The files and folders of a Backend, relative to its root.
+const (
+	// SpecFile is the Backend's root spec; its folder is the Backend's root.
+	SpecFile = "api-spec.yml"
+	// BundleFile is the spec bundled with its features and problems.
+	BundleFile = "api-spec.gen.yml"
+	// ProblemsFile holds the Backend's own problems. It turns the problems
+	// part on.
+	ProblemsFile = "problems.yml"
+	// SharedProblemsFile is the problems every Backend of a repo shares,
+	// next to the Backends' folders (api/problems.yml in TheTree). Read
+	// only when the problems part is on, and only when it exists.
+	SharedProblemsFile = "../problems.yml"
+	// FeaturesDir holds one folder per feature.
+	FeaturesDir = "internal/features"
+	// FeatureSpec is the spec of a feature, inside its folder.
+	FeatureSpec = "spec.yml"
+	// OpenAPIDir is oapi-codegen's package.
+	OpenAPIDir = "internal/openapi"
+	// AppDir is the package with Build and the generated server type.
+	AppDir = "internal/app"
+	// ProblemsGoFile is the generated problems package.
+	ProblemsGoFile = "internal/problems/problems.gen.go"
+	// ErrsDir is the package of the Backend's named errors.
+	ErrsDir = "errs"
+	// ErrsGoFile is the generated part of ErrsDir.
+	ErrsGoFile = ErrsDir + "/errs.gen.go"
+	// DBDir holds migrations and queries. It turns the db part on.
+	DBDir = "db"
+	// CloudflareDir holds the Backend's Worker. It turns the cloudflare
+	// part on.
+	CloudflareDir = "cloudflare"
+)
+
+// FindRoot walks up from dir to the first folder holding SpecFile and
+// returns it, so the generators work from anywhere inside a Backend.
+func FindRoot(dir string) (string, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	for d := abs; ; d = filepath.Dir(d) {
+		ok, err := exists(filepath.Join(d, SpecFile))
+		if err != nil {
+			return "", err
+		}
+		if ok {
+			return d, nil
+		}
+		if filepath.Dir(d) == d {
+			return "", fmt.Errorf("%s: not inside a Backend (no %s here or above)", abs, SpecFile)
+		}
+	}
+}
+
+// Module is the Go module of the Backend at root, from its go.mod.
+func Module(root string) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(root, "go.mod")) //nolint:gosec // the Backend's own go.mod
+	if err != nil {
+		return "", err
+	}
+	for line := range strings.Lines(string(raw)) {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "module "); ok {
+			return strings.Trim(strings.TrimSpace(rest), `"`), nil
+		}
+	}
+	return "", errors.New(filepath.Join(root, "go.mod") + " declares no module")
+}
+
+// HasProblems reports whether the problems part is on: the Backend has its
+// own ProblemsFile.
+func HasProblems(root string) (bool, error) { return exists(filepath.Join(root, ProblemsFile)) }
+
+// HasDB reports whether the db part is on: the Backend has DBDir.
+func HasDB(root string) (bool, error) { return exists(filepath.Join(root, DBDir)) }
+
+// HasCloudflare reports whether the cloudflare part is on: the Backend has
+// CloudflareDir.
+func HasCloudflare(root string) (bool, error) { return exists(filepath.Join(root, CloudflareDir)) }
+
+func exists(path string) (bool, error) {
+	_, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}

@@ -1,0 +1,508 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"go/ast"
+	"go/format"
+	"go/token"
+	"go/types"
+	"maps"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/TrieOH/ts/internal/layout"
+
+	"golang.org/x/tools/go/packages"
+)
+
+type world struct {
+	fset   *token.FileSet
+	api    *packages.Package // internal/openapi
+	module string
+	pkgs   map[string]*packages.Package // feature dir (abs) → package
+	cmp    []cmpResult
+}
+
+func load(dir string) (*world, error) {
+	cfg := &packages.Config{
+		Fset: token.NewFileSet(),
+		Dir:  dir,
+		Mode: packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedModule,
+	}
+	pkgs, err := packages.Load(cfg, "./"+layout.OpenAPIDir, "./"+layout.FeaturesDir+"/...")
+	if err != nil {
+		return nil, err
+	}
+	w := &world{fset: cfg.Fset, pkgs: map[string]*packages.Package{}}
+	for _, p := range pkgs {
+		if p.Name == "openapi" {
+			w.api = p
+			if p.Module != nil {
+				w.module = p.Module.Path
+			}
+			continue
+		}
+		if len(p.GoFiles) > 0 {
+			abs, _ := filepath.Abs(filepath.Dir(p.GoFiles[0]))
+			w.pkgs[abs] = p
+		}
+	}
+	if w.api == nil || w.api.Types == nil {
+		return nil, errors.New(layout.OpenAPIDir + " did not load: run oapi-codegen first")
+	}
+	if len(w.api.Errors) > 0 {
+		return nil, fmt.Errorf("%s: %w", layout.OpenAPIDir, w.api.Errors[0])
+	}
+	return w, nil
+}
+
+// featPkg is a loaded feature package.
+type featPkg struct {
+	feat
+
+	pkg             *packages.Package
+	ops             types.Type // *Operations
+	hasHandlersType bool       // Handlers is declared by hand
+	handWritten     map[string]*ast.FuncDecl
+}
+
+func (w *world) feature(f feat) (*featPkg, error) {
+	abs, _ := filepath.Abs(f.dir)
+	p := w.pkgs[abs]
+	if p == nil || p.Types == nil {
+		return nil, fmt.Errorf("%s: package did not load", f.name)
+	}
+	fp := &featPkg{feat: f, pkg: p, handWritten: map[string]*ast.FuncDecl{}}
+	if obj := p.Types.Scope().Lookup("Operations"); obj != nil {
+		fp.ops = types.NewPointer(obj.Type())
+	}
+	for _, file := range p.Syntax {
+		if strings.HasSuffix(w.fset.Position(file.Pos()).Filename, "_test.go") {
+			continue
+		}
+		for _, d := range file.Decls {
+			switch d := d.(type) {
+			case *ast.GenDecl:
+				for _, s := range d.Specs {
+					if ts, ok := s.(*ast.TypeSpec); ok && ts.Name.Name == "Handlers" {
+						fp.hasHandlersType = true
+					}
+				}
+			case *ast.FuncDecl:
+				if d.Recv != nil && recvName(d) == "Handlers" {
+					fp.handWritten[d.Name.Name] = d
+				}
+			}
+		}
+	}
+	return fp, nil
+}
+
+func recvName(d *ast.FuncDecl) string {
+	t := d.Recv.List[0].Type
+	if s, ok := t.(*ast.StarExpr); ok {
+		t = s.X
+	}
+	if id, ok := t.(*ast.Ident); ok {
+		return id.Name
+	}
+	return ""
+}
+
+// handler is one generated handler.
+type handler struct {
+	name    string
+	src     string
+	imports map[string]string // path → name
+}
+
+// source is one request input: a path parameter, a query parameter, a body
+// field or the whole body.
+type source struct {
+	expr string
+	name string
+	typ  types.Type
+	used bool
+}
+
+var successRe = regexp.MustCompile(`^(2\d\d)(JSON)?Response$`)
+
+// gen is the state of deriving one handler.
+type gen struct {
+	w     *world
+	fp    *featPkg
+	srcs  []*source
+	whole *source // the body as a whole, when there is a JSON body
+	imps  map[string]string
+}
+
+func (g *gen) qual(p *types.Package) string {
+	if p == g.fp.pkg.Types {
+		return ""
+	}
+	g.imps[p.Path()] = p.Name()
+	return p.Name()
+}
+
+// derive writes handler name as a call to Operations.op, or says why it
+// can't be done exactly.
+func (w *world) derive(fp *featPkg, name, op string) (*handler, error) {
+	if fp.ops == nil {
+		return nil, errors.New("the feature has no Operations type")
+	}
+	g := &gen{w: w, fp: fp, imps: map[string]string{}}
+	g.qual(w.api.Types)
+
+	success, empty, err := w.success(name)
+	if err != nil {
+		return nil, err
+	}
+	sig, err := g.signature(op)
+	if err != nil {
+		return nil, err
+	}
+	err = g.inputs(name)
+	if err != nil {
+		return nil, err
+	}
+	args, err := g.args(sig)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range g.srcs {
+		if !s.used {
+			return nil, fmt.Errorf("request input %s is not passed to Operations.%s", s.expr, op)
+		}
+	}
+	ret, err := g.response(sig, success, op)
+	if err != nil {
+		return nil, err
+	}
+	var none string
+	if empty != nil {
+		if sig.Results().Len() != 2 || !nilable(sig.Results().At(0).Type()) {
+			return nil, fmt.Errorf("the 204 needs Operations.%s to return a pointer, nil for the 204", op)
+		}
+		none = types.TypeString(empty.Type(), g.qual) + "{}"
+	}
+
+	api := w.api.Types.Name()
+	reqName := "req"
+	if len(g.srcs) == 0 && g.whole == nil {
+		reqName = "_"
+	}
+	call := "h.ops." + op + "(" + strings.Join(args, ", ") + ")"
+	var b strings.Builder
+	fmt.Fprintf(&b, "func (h *Handlers) %s(ctx context.Context, %s %s.%sRequestObject) (%s.%sResponseObject, error) {\n", name, reqName, api, name, api, name)
+	if sig.Results().Len() == 1 {
+		fmt.Fprintf(&b, "err := %s\n", call)
+	} else {
+		fmt.Fprintf(&b, "res, err := %s\n", call)
+	}
+	b.WriteString("if err != nil {\nreturn nil, err\n}\n")
+	if none != "" {
+		fmt.Fprintf(&b, "if res == nil {\nreturn %s, nil\n}\n", none)
+	}
+	fmt.Fprintf(&b, "return %s, nil\n}\n", ret)
+	return &handler{name: name, src: b.String(), imports: g.imps}, nil
+}
+
+// success is the operation's one 2xx response type. An operation may also
+// have a 204 next to one 2xx with a body (a read that can find nothing);
+// that 204 is empty, and the handler answers it when the result is nil.
+func (w *world) success(name string) (success, empty types.Object, err error) {
+	scope := w.api.Types.Scope()
+	var all []types.Object
+	for _, n := range scope.Names() {
+		if rest, ok := strings.CutPrefix(n, name); ok && successRe.MatchString(rest) {
+			all = append(all, scope.Lookup(n))
+		}
+	}
+	switch len(all) {
+	case 0:
+		return nil, nil, errors.New("no 2xx response")
+	case 1:
+		return all[0], nil, nil
+	case 2:
+		for i, o := range all {
+			other := all[1-i]
+			if o.Name() == name+"204Response" && !emptyStruct(other.Type()) {
+				return other, o, nil
+			}
+		}
+	}
+	return nil, nil, errors.New("more than one success response")
+}
+
+func emptyStruct(t types.Type) bool {
+	st, ok := t.Underlying().(*types.Struct)
+	return ok && st.NumFields() == 0
+}
+
+// nilable reports whether a result can be nil to stand for nothing found.
+func nilable(t types.Type) bool {
+	_, ok := t.(*types.Pointer)
+	return ok
+}
+
+// signature is Operations.<op>, which must take a context first and return
+// (T, error) or error.
+func (g *gen) signature(op string) (*types.Signature, error) {
+	obj, _, _ := types.LookupFieldOrMethod(g.fp.ops, true, g.fp.pkg.Types, op)
+	fn, ok := obj.(*types.Func)
+	if !ok {
+		return nil, fmt.Errorf("no Operations.%s", op)
+	}
+	sig := fn.Type().(*types.Signature)
+	if sig.Params().Len() == 0 || types.TypeString(sig.Params().At(0).Type(), nil) != "context.Context" {
+		return nil, fmt.Errorf("operations.%s does not take a context first", op)
+	}
+	res := sig.Results()
+	if res.Len() == 0 || res.Len() > 2 || types.TypeString(res.At(res.Len()-1).Type(), nil) != "error" {
+		return nil, fmt.Errorf("operations.%s does not return (T, error) or error", op)
+	}
+	return sig, nil
+}
+
+// inputs lists the request's inputs: path parameters, query parameters,
+// body fields and the body as a whole.
+func (g *gen) inputs(name string) error {
+	reqObj := g.w.api.Types.Scope().Lookup(name + "RequestObject")
+	if reqObj == nil {
+		return errors.New("no " + name + "RequestObject in internal/openapi")
+	}
+	for f := range reqObj.Type().Underlying().(*types.Struct).Fields() {
+		switch f.Name() {
+		case "Body":
+			ptr, ok := f.Type().(*types.Pointer)
+			if !ok {
+				return errors.New("the body is not JSON")
+			}
+			g.whole = &source{expr: "*req.Body", typ: ptr.Elem()}
+			body, ok := ptr.Elem().Underlying().(*types.Struct)
+			if !ok {
+				// An array or other non-object body has no fields to
+				// spread; it can only be passed whole, and must be.
+				g.srcs = append(g.srcs, g.whole)
+				continue
+			}
+			for b := range body.Fields() {
+				g.srcs = append(g.srcs, &source{expr: "req.Body." + b.Name(), name: b.Name(), typ: b.Type()})
+			}
+		case "Params":
+			for p := range f.Type().Underlying().(*types.Struct).Fields() {
+				g.srcs = append(g.srcs, &source{expr: "req.Params." + p.Name(), name: p.Name(), typ: p.Type()})
+			}
+		default:
+			g.srcs = append(g.srcs, &source{expr: "req." + f.Name(), name: f.Name(), typ: f.Type()})
+		}
+	}
+	return nil
+}
+
+// args fills every parameter after the context from the request.
+func (g *gen) args(sig *types.Signature) ([]string, error) {
+	args := []string{"ctx"}
+	for i := 1; i < sig.Params().Len(); i++ {
+		p := sig.Params().At(i)
+		t := p.Type()
+		switch {
+		case g.whole != nil && !g.whole.used && types.Identical(t, g.whole.typ):
+			g.whole.used = true
+			for _, s := range g.srcs {
+				if strings.HasPrefix(s.expr, "req.Body.") {
+					s.used = true
+				}
+			}
+			args = append(args, g.whole.expr)
+		case g.w.isInput(t):
+			var fields []string
+			for f := range t.Underlying().(*types.Struct).Fields() {
+				if !f.Exported() {
+					continue
+				}
+				if e, ok := g.take(f.Name(), f.Type()); ok {
+					fields = append(fields, f.Name()+": "+e)
+				}
+			}
+			if len(fields) == 0 {
+				return nil, fmt.Errorf("nothing in the request fills %s", types.TypeString(t, nil))
+			}
+			args = append(args, types.TypeString(t, g.qual)+"{\n"+strings.Join(fields, ",\n")+",\n}")
+		default:
+			e, ok := g.take(p.Name(), t)
+			if !ok {
+				return nil, fmt.Errorf("nothing in the request matches argument %s %s%s", p.Name(), types.TypeString(t, nil), g.hint(t))
+			}
+			args = append(args, e)
+		}
+	}
+	return args, nil
+}
+
+// take uses the one unused input named name that fits t: as it is, by
+// address (a request field is addressable, so *T takes &req.Field) or by
+// conversion between named strings and numbers of the same kind
+// (models.EmailTemplateKind(req.Kind)).
+func (g *gen) take(name string, t types.Type) (string, bool) {
+	var hit *source
+	var how string
+	for _, s := range g.srcs {
+		if s.used || norm(s.name) != norm(name) {
+			continue
+		}
+		h := fit(s.typ, t)
+		if h == "" {
+			continue
+		}
+		if hit != nil {
+			return "", false
+		}
+		hit, how = s, h
+	}
+	if hit == nil {
+		return "", false
+	}
+	hit.used = true
+	switch how {
+	case "addr":
+		return "&" + hit.expr, true
+	case "conv":
+		return types.TypeString(t, g.qual) + "(" + hit.expr + ")", true
+	}
+	return hit.expr, true
+}
+
+// fit says how a value of type from fills a t: "as", "addr", "conv" or ""
+// when it doesn't.
+func fit(from, t types.Type) string {
+	switch {
+	case types.AssignableTo(from, t):
+		return "as"
+	case types.AssignableTo(types.NewPointer(from), t):
+		return "addr"
+	case sameBasic(from, t):
+		return "conv"
+	}
+	return ""
+}
+
+// hint names the one unused input of t's type, for a parameter whose name
+// matches nothing.
+func (g *gen) hint(t types.Type) string {
+	var cand []string
+	for _, s := range g.srcs {
+		if !s.used && fit(s.typ, t) != "" {
+			cand = append(cand, s.expr)
+		}
+	}
+	if len(cand) == 1 {
+		return " (rename it after " + cand[0] + "?)"
+	}
+	return ""
+}
+
+// response wraps the operation's result in the success response.
+func (g *gen) response(sig *types.Signature, success types.Object, op string) (string, error) {
+	resp := types.TypeString(success.Type(), g.qual)
+	if sig.Results().Len() == 1 {
+		st, ok := success.Type().Underlying().(*types.Struct)
+		if !ok || st.NumFields() != 0 {
+			return "", errors.New("the response has a body but Operations." + op + " returns none")
+		}
+		return resp + "{}", nil
+	}
+	r := sig.Results().At(0).Type()
+	ret, ok := convert(r, success.Type(), resp)
+	if !ok {
+		return "", fmt.Errorf("%s does not convert to %s", types.TypeString(r, nil), success.Name())
+	}
+	return ret, nil
+}
+
+// convert wraps a result of type r into the success response s.
+func convert(r, s types.Type, sName string) (string, bool) {
+	if p, ok := r.(*types.Pointer); ok && types.ConvertibleTo(p.Elem(), s) && !wrapper(s) {
+		return sName + "(*res)", true
+	}
+	if types.ConvertibleTo(r, s) && !wrapper(s) {
+		return sName + "(res)", true
+	}
+	if st, ok := s.Underlying().(*types.Struct); ok && st.NumFields() == 1 && types.AssignableTo(r, st.Field(0).Type()) {
+		return sName + "{" + st.Field(0).Name() + ": res}", true
+	}
+	return "", false
+}
+
+// sameBasic reports whether a and b are both strings, or both the same
+// kind of number, so one converts to the other without loss.
+func sameBasic(a, b types.Type) bool {
+	ba, ok1 := a.Underlying().(*types.Basic)
+	bb, ok2 := b.Underlying().(*types.Basic)
+	return ok1 && ok2 && ba.Kind() == bb.Kind() && ba.Info()&(types.IsString|types.IsInteger) != 0
+}
+
+// wrapper reports whether s is a one-field envelope ({items: [...]}), which
+// takes the result as its field rather than by conversion.
+func wrapper(s types.Type) bool {
+	st, ok := s.Underlying().(*types.Struct)
+	return ok && st.NumFields() == 1
+}
+
+// isInput reports whether t is one of the Backend's own struct types, which
+// the handler fills field by field (models.CreateProjectInput).
+func (w *world) isInput(t types.Type) bool {
+	n, ok := t.(*types.Named)
+	if !ok || n.Obj().Pkg() == nil || w.module == "" {
+		return false
+	}
+	if _, ok := n.Underlying().(*types.Struct); !ok {
+		return false
+	}
+	path := n.Obj().Pkg().Path()
+	return path == w.module || strings.HasPrefix(path, w.module+"/")
+}
+
+func (w *world) render(fp *featPkg, gens []*handler) ([]byte, error) {
+	fileImports := map[string]string{}
+	if len(gens) > 0 {
+		fileImports["context"] = "context"
+	}
+	for _, g := range gens {
+		maps.Copy(fileImports, g.imports)
+	}
+
+	var b bytes.Buffer
+	b.WriteString("// Code generated by tools/gluegen. DO NOT EDIT.\n\n")
+	fmt.Fprintf(&b, "package %s\n\n", fp.pkg.Types.Name())
+	paths := make([]string, 0, len(fileImports))
+	for p := range fileImports {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	if len(paths) > 0 {
+		b.WriteString("import (\n")
+		for _, p := range paths {
+			fmt.Fprintf(&b, "%q\n", p)
+		}
+		b.WriteString(")\n\n")
+	}
+	if !fp.hasHandlersType {
+		b.WriteString("// Handlers serves the feature's routes; every one only translates.\n")
+		b.WriteString("type Handlers struct {\nops *Operations\n}\n\n")
+		b.WriteString("func NewHandlers(ops *Operations) *Handlers { return &Handlers{ops: ops} }\n\n")
+	}
+	sort.Slice(gens, func(i, j int) bool { return gens[i].name < gens[j].name })
+	for _, g := range gens {
+		b.WriteString(g.src + "\n")
+	}
+	out, err := format.Source(b.Bytes())
+	if err != nil {
+		return nil, fmt.Errorf("%w\n%s", err, b.String())
+	}
+	return out, nil
+}
