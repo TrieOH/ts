@@ -211,7 +211,9 @@ func operation(in int, r Route, method, op string, problems bool, local map[stri
 		)
 	}
 	if problems {
-		lines = append(lines, at(1, "x-problems: []"))
+		// The stub answers not-implemented; once the operation is written,
+		// problemgen check says to take it out.
+		lines = append(lines, at(1, "x-problems: [not-implemented]"))
 	}
 	lines = append(lines, at(1, "responses:"))
 	switch r.Response {

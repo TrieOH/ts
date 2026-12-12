@@ -20,6 +20,9 @@ import (
 var (
 	ErrInvalidParameter = errors.New("a path or query parameter is missing or malformed; errors lists which")
 	ErrInvalidHeader    = errors.New("a required header is missing or malformed; errors lists which")
+	// ErrNotImplemented is an operation declared in the spec and not written
+	// yet (a stub from ts add route). The Backend's mapper answers it 501.
+	ErrNotImplemented = errors.New("this operation is declared but not written yet")
 	// errOperationNotRegistered is spec/codegen drift: an operation Chains
 	// resolved no chain for. It is a 500.
 	errOperationNotRegistered = errors.New("operation has no auth chain")

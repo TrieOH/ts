@@ -53,7 +53,7 @@ func TestAddRouteToAnExistingPath(t *testing.T) {
           application/json:
             schema:
               $ref: '#/components/schemas/Widget'
-      x-problems: []
+      x-problems: [not-implemented]
       responses:
         '201':
           description: Create widget

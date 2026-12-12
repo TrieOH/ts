@@ -102,6 +102,15 @@ components:
         title: Too Many Requests
         description: The caller exceeded the rate limit; retry later.
 
+    NotImplemented:
+      x-problem:
+        slug: not-implemented
+        status: 501
+        title: Not Implemented
+        description: |
+          The operation is declared but not written yet; it answers once it
+          is.
+
     InternalServerError:
       x-problem:
         slug: internal-server-error

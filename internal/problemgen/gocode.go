@@ -119,7 +119,8 @@ var sharedSentinels = []sentinel{
 	{authz.ErrInsufficientRole, InsufficientRole},%AUTH_SENTINELS%
 	{httpserver.ErrRateLimited, RateLimited},
 	{httpserver.ErrInvalidParameter, Validation},
-	{httpserver.ErrInvalidHeader, Validation},%IDX_SENTINELS%
+	{httpserver.ErrInvalidHeader, Validation},
+	{httpserver.ErrNotImplemented, NotImplemented},%IDX_SENTINELS%
 }
 `
 

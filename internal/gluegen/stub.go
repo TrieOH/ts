@@ -22,7 +22,7 @@ import (
 // root that has neither a hand-written handler nor an Operations method of
 // its name. The stub takes exactly what derive passes and returns what it
 // wraps, so the next gen writes the handler; until it is filled in, it
-// fails with errors.ErrUnsupported (a 500 that names it in the log). It
+// fails with httpserver.ErrNotImplemented, which the mapper answers 501. It
 // goes at the end of the file that declares Operations, and Stub returns
 // "<feature>.<Method>" for each one written.
 func Stub(root string) ([]string, error) {
@@ -117,12 +117,12 @@ func (w *world) stub(fp *featPkg, name string) (stub, error) {
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "\n// %s is a stub written by ts add route: it fails until you write it.\n", name)
+	fmt.Fprintf(&b, "\n// %s is a stub written by ts add route: it answers 501 until you write it.\n", name)
 	fmt.Fprintf(&b, "func (o *Operations) %s(%s) %s {\n", name, strings.Join(params, ", "), results)
-	fmt.Fprintf(&b, "\treturn %sfmt.Errorf(\"operations.%s is not written yet: %%w\", errors.ErrUnsupported)\n}\n", ret, name)
+	fmt.Fprintf(&b, "\treturn %sfmt.Errorf(\"operations.%s: %%w\", httpserver.ErrNotImplemented)\n}\n", ret, name)
 	g.imps["context"] = "context"
-	g.imps["errors"] = "errors"
 	g.imps["fmt"] = "fmt"
+	g.imps["github.com/TrieOH/ts/kit/httpserver"] = "httpserver"
 	return stub{src: b.String(), imports: g.imps}, nil
 }
 

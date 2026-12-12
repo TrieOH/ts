@@ -68,6 +68,23 @@ DROP TABLE widgets;
 	ts("add", "route", "widgets", "POST", "/widgets", "--response", "Widget")
 	ts("add", "route", "widgets", "GET", "/widgets/{widget_id}", "--response", "Widget")
 	ts("gen")
+	// A stub answers 501 through the generated mapper.
+	write(t, filepath.Join(backend, "internal", "app", "stub_test.go"), `package app
+
+import (
+	"testing"
+
+	"Shopd/internal/features/widgets"
+	"Shopd/internal/problems"
+)
+
+func TestStubAnswers501(t *testing.T) {
+	_, err := widgets.New(widgets.Deps{}).GetWidget(t.Context(), "1")
+	if p := problems.Mapper(nil)(err); p == nil || p.Status != 501 {
+		t.Fatalf("a stub's error maps to %+v, want a 501", p)
+	}
+}
+`)
 	run(t, backend, "go", "mod", "tidy")
 	run(t, backend, "go", "build", "./...")
 	run(t, backend, "go", "vet", "./...")
