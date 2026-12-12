@@ -44,6 +44,12 @@ const (
 	ErrsGoFile = ErrsDir + "/errs.gen.go"
 	// DBDir holds migrations and queries. It turns the db part on.
 	DBDir = "db"
+	// MigrationsDir holds the goose migrations, NNN_<name>.sql.
+	MigrationsDir = DBDir + "/migrations"
+	// QueriesDir holds sqlc's queries, one file per feature.
+	QueriesDir = DBDir + "/queries"
+	// SQLCFile is sqlc's config. The db part needs it.
+	SQLCFile = "sqlc.yaml"
 	// CloudflareDir holds the Backend's Worker. It turns the cloudflare
 	// part on.
 	CloudflareDir = "cloudflare"

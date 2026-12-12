@@ -3,14 +3,21 @@
 //	ts gen [--spec-only] [dir...]   generate each Backend: the one you're
 //	                                in, or every Backend below the current
 //	                                folder; or the ones named
+//	ts add migration <name>         the next goose migration
+//	ts add problem <slug> ...       a problem, or a named error answered by
+//	                                a shared one (--shared)
 package main
 
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
+
+	"github.com/TrieOH/ts/internal/scaffold"
 
 	"github.com/TrieOH/ts/internal/gen"
 	"github.com/TrieOH/ts/internal/layout"
@@ -22,7 +29,16 @@ commands:
   gen [--spec-only] [dir...]
       generate each Backend: the one you're in, or every Backend below the
       current folder; or the ones named. --spec-only writes only the bundled
-      spec and the problems package (what the TypeScript clients need).`
+      spec and the problems package (what the TypeScript clients need).
+  add migration <name>
+      write the Backend's next goose migration, db/migrations/NNN_<name>.sql.
+  add problem <slug> --status N --detail TEXT [--title T] [--description D]
+                     [--error ErrX] [--constraint c]... [--feature f]
+      declare a problem in problems.yml, or in the feature's spec.yml.
+  add problem <slug> --shared --error ErrX --detail TEXT [--constraint c]...
+      answer a named error with the shared problem <slug> (x-shared-errors).
+
+add runs in the Backend you're in.`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -33,6 +49,8 @@ func main() {
 	switch os.Args[1] {
 	case "gen":
 		err = runGen(context.Background(), os.Args[2:])
+	case "add":
+		err = runAdd(os.Args[2:])
 	case "help", "-h", "--help":
 		fmt.Println(usage)
 		return
@@ -104,4 +122,85 @@ func backends(dirs []string) ([]string, error) {
 		return nil, errors.New("no Backend here: no " + layout.SpecFile + " in this folder, above it or below it")
 	}
 	return roots, nil
+}
+
+func runAdd(args []string) error {
+	if len(args) == 0 {
+		return errors.New("add: name what to add (migration, problem); see ts help")
+	}
+	root, err := layout.FindRoot(".")
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "migration":
+		if len(args) != 2 {
+			return errors.New("usage: ts add migration <name>")
+		}
+		path, err := scaffold.Migration(root, args[1])
+		if err != nil {
+			return err
+		}
+		fmt.Println("wrote", rel(root, path))
+		return nil
+	case "problem":
+		return addProblem(root, args[1:])
+	default:
+		return fmt.Errorf("add: unknown kind %q (migration, problem)", args[0])
+	}
+}
+
+func addProblem(root string, args []string) error {
+	var p scaffold.Problem
+	fs := flag.NewFlagSet("ts add problem", flag.ContinueOnError)
+	fs.IntVar(&p.Status, "status", 0, "the problem's HTTP status, 4xx or 5xx")
+	fs.StringVar(&p.Title, "title", "", "the problem's title (default: the slug in title case)")
+	fs.StringVar(&p.Description, "description", "", "what the problem means, for its docs (default: the title as a sentence)")
+	fs.StringVar(&p.Error, "error", "", "the named error (default: Err + the problem's name)")
+	fs.StringVar(&p.Detail, "detail", "", "the error's text, what clients read: lowercase, no final punctuation")
+	fs.StringVar(&p.Feature, "feature", "", "declare it in this feature's spec.yml instead of problems.yml")
+	fs.BoolVar(&p.Shared, "shared", false, "answer --error with the shared problem <slug> instead of declaring one")
+	fs.Func("constraint", "a database constraint whose violation surfaces as the error (repeatable)", func(c string) error {
+		p.Constraints = append(p.Constraints, c)
+		return nil
+	})
+	positional, err := parseInterspersed(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(positional) != 1 {
+		return errors.New("usage: ts add problem <slug> [flags]; see ts help")
+	}
+	p.Slug = positional[0]
+	path, err := scaffold.AddProblem(root, p)
+	if err != nil {
+		return err
+	}
+	fmt.Println("wrote", rel(root, path))
+	return nil
+}
+
+// parseInterspersed parses flags wherever they sit among the positional
+// arguments, which it returns.
+func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
+	var positional []string
+	for {
+		err := fs.Parse(args)
+		if err != nil {
+			return nil, err
+		}
+		if fs.NArg() == 0 {
+			return positional, nil
+		}
+		positional = append(positional, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
+}
+
+func rel(root, path string) string {
+	r, err := filepath.Rel(root, path)
+	if err != nil {
+		return path
+	}
+	return r
 }

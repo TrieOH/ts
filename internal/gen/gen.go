@@ -31,9 +31,6 @@ const (
 	oapiRuntimeVersion = "1.10.0"
 )
 
-// SQLCFile is sqlc's config, beside the spec. The db part needs it.
-const SQLCFile = "sqlc.yaml"
-
 // Spec bundles the Backend's spec and writes its problems package, the part
 // of Backend that the TypeScript clients need.
 func Spec(root string) error {
@@ -88,15 +85,15 @@ func queries(ctx context.Context, root string) error {
 	if err != nil || !on {
 		return err
 	}
-	_, err = os.Stat(filepath.Join(root, SQLCFile))
+	_, err = os.Stat(filepath.Join(root, layout.SQLCFile))
 	if err != nil {
-		return fmt.Errorf("sqlc: the db part needs %s: %w", SQLCFile, err)
+		return fmt.Errorf("sqlc: the db part needs %s: %w", layout.SQLCFile, err)
 	}
 	_, err = exec.LookPath("sqlc")
 	if err != nil {
 		return errors.New("sqlc: not found on PATH; install it (https://docs.sqlc.dev/en/latest/overview/install.html)")
 	}
-	err = command(ctx, root, "sqlc", "generate", "-f", SQLCFile)
+	err = command(ctx, root, "sqlc", "generate", "-f", layout.SQLCFile)
 	if err != nil {
 		return fmt.Errorf("sqlc: %w", err)
 	}

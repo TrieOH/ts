@@ -1,0 +1,23 @@
+paths:
+  /gadgets/{gadget_id}:
+    get:
+      tags: [gadgets]
+      operationId: getGadget
+      summary: Get a gadget
+      description: Returns one gadget.
+      parameters:
+        - name: gadget_id
+          in: path
+          required: true
+          description: Gadget ID.
+          schema:
+            type: integer
+            format: int64
+      x-problems: [not-found]
+      responses:
+        '200':
+          description: The gadget
+          content:
+            application/json:
+              schema:
+                $ref: '../../../api-spec.yml#/components/schemas/Gadget'

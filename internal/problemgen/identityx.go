@@ -7,11 +7,13 @@ package problemgen
 // only when the spec declares a security scheme, so a Backend without auth
 // doesn't import either package.
 
-// identityxReplacements fills the prelude's %IDX_*% placeholders: the
-// IdentityX cases when auth is on, nothing when it's off.
+// identityxReplacements fills the prelude's %AUTH_SENTINELS% and %IDX_*%
+// placeholders: the auth and IdentityX cases when auth is on, nothing when
+// it's off.
 func identityxReplacements(auth bool) []string {
 	if !auth {
 		return []string{
+			"%AUTH_SENTINELS%", "",
 			"%IDX_KIT_IMPORT%", "",
 			"%IDX_SDK_IMPORT%", "",
 			"%IDX_VARS%", "",
@@ -20,6 +22,12 @@ func identityxReplacements(auth bool) []string {
 		}
 	}
 	return []string{
+		// The kit's own errors for a request without the credentials an
+		// operation's security asks for; any auth answers them.
+		"%AUTH_SENTINELS%", `
+	{httpserver.ErrMissingBearer, Unauthenticated},
+	{httpserver.ErrMissingAPIKey, Unauthenticated},
+	{httpserver.ErrNoCredentials, Unauthenticated},`,
 		"%IDX_KIT_IMPORT%", "\n\tkit \"github.com/TrieOH/ts/kit/backend/identityx\"",
 		"%IDX_SDK_IMPORT%", "\n\tidx \"github.com/TrieOH/TheTree/sdk/go/IdentityX\"\n",
 		"%IDX_VARS%", `

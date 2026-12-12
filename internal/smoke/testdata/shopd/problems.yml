@@ -1,0 +1,7 @@
+# Shopd's own problems; the shared ones are in ../problems.yml.
+components:
+  schemas: {}
+
+x-shared-errors:
+  not-found:
+    ErrGadgetNotFound: "gadget not found"

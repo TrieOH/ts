@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/TrieOH/ts/internal/layout"
 )
 
 func write(t *testing.T, path, content string) {
@@ -30,8 +32,8 @@ func TestQueriesNeedsConfig(t *testing.T) {
 	root := t.TempDir()
 	write(t, filepath.Join(root, "db", "migrations", "001_init.sql"), "")
 	err := queries(t.Context(), root)
-	if err == nil || !strings.Contains(err.Error(), SQLCFile) {
-		t.Fatalf("db/ without %s: want an error naming it, got %v", SQLCFile, err)
+	if err == nil || !strings.Contains(err.Error(), layout.SQLCFile) {
+		t.Fatalf("db/ without %s: want an error naming it, got %v", layout.SQLCFile, err)
 	}
 }
 

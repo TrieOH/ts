@@ -11,7 +11,7 @@ It is being built inside TheTree first and will move to its own repository as a 
 
 | Module | Path | What it is |
 | --- | --- | --- |
-| `github.com/TrieOH/ts` | `ts/` | The `ts` command (`cmd/ts`): `ts gen` runs sqlc, problemgen, oapi-codegen (as a library), gluegen and strictmount for a backend. The generators live in `internal/`, with their shared conventions in `internal/layout`. |
+| `github.com/TrieOH/ts` | `ts/` | The `ts` command (`cmd/ts`): `ts gen` runs sqlc, problemgen, oapi-codegen (as a library), gluegen and strictmount for a backend; `ts add migration|problem` scaffolds into one (`internal/scaffold`, checked end to end by `just ts-smoke`). The generators live in `internal/`, with their shared conventions in `internal/layout`. |
 | `github.com/TrieOH/ts/kit` | `ts/kit/` | What a backend imports at runtime: `backend.Run` and its modules, `httpserver`, `database`, `validator`, `authz`, `config`, `jobs`, `email`, `telemetry` and the rest. |
 
 They are separate so a backend's build doesn't pull in the generators' dependencies.

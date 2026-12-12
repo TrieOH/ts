@@ -116,10 +116,7 @@ type sentinel struct {
 // problem with its own text as the detail.
 var sharedSentinels = []sentinel{
 	{database.ErrNotFound, NotFound},
-	{authz.ErrInsufficientRole, InsufficientRole},
-	{httpserver.ErrMissingBearer, Unauthenticated},
-	{httpserver.ErrMissingAPIKey, Unauthenticated},
-	{httpserver.ErrNoCredentials, Unauthenticated},
+	{authz.ErrInsufficientRole, InsufficientRole},%AUTH_SENTINELS%
 	{httpserver.ErrRateLimited, RateLimited},
 	{httpserver.ErrInvalidParameter, Validation},
 	{httpserver.ErrInvalidHeader, Validation},%IDX_SENTINELS%
