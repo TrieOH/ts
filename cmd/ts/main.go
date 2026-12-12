@@ -1,7 +1,8 @@
 // Command ts makes and generates Go backends (ADR-0025).
 //
-//	ts gen [dir...]   generate each Backend: the one you're in, or every
-//	                  Backend below the current folder; or the ones named
+//	ts gen [--spec-only] [dir...]   generate each Backend: the one you're
+//	                                in, or every Backend below the current
+//	                                folder; or the ones named
 package main
 
 import (
@@ -9,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/TrieOH/ts/internal/gen"
 	"github.com/TrieOH/ts/internal/layout"
@@ -17,8 +19,10 @@ import (
 const usage = `usage: ts <command> [args]
 
 commands:
-  gen [dir...]   generate each Backend: the one you're in, or every Backend
-                 below the current folder; or the ones named`
+  gen [--spec-only] [dir...]
+      generate each Backend: the one you're in, or every Backend below the
+      current folder; or the ones named. --spec-only writes only the bundled
+      spec and the problems package (what the TypeScript clients need).`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -42,14 +46,30 @@ func main() {
 	}
 }
 
-func runGen(ctx context.Context, dirs []string) error {
+func runGen(ctx context.Context, args []string) error {
+	specOnly := false
+	dirs := make([]string, 0, len(args))
+	for _, a := range args {
+		switch {
+		case a == "--spec-only":
+			specOnly = true
+		case strings.HasPrefix(a, "-"):
+			return fmt.Errorf("gen: unknown flag %q\n\n%s", a, usage)
+		default:
+			dirs = append(dirs, a)
+		}
+	}
 	roots, err := backends(dirs)
 	if err != nil {
 		return err
 	}
 	for _, root := range roots {
 		fmt.Println("==>", root)
-		err := gen.Backend(ctx, root)
+		if specOnly {
+			err = gen.Spec(root)
+		} else {
+			err = gen.Backend(ctx, root)
+		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", root, err)
 		}

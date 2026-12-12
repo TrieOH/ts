@@ -22,6 +22,7 @@ There is no manifest. A backend is the folder that holds `api-spec.yml`; the too
 | `problems.yml` | You: the backend's own problems. Its presence turns the problems part on. |
 | `internal/problems/problems.gen.go`, `errs/errs.gen.go` | Generated (problemgen): problem constructors, docs, the error mapper, the named errors. |
 | `db/migrations`, `db/queries` | You: the schema and the queries. Their presence turns the db part on. |
+| `sqlc.yaml` | You: sqlc's config, needed with `db/`. `ts gen` runs `sqlc generate` with it (sqlc must be on `PATH`). |
 | `internal/sqlc` | Generated (sqlc). |
 | `cloudflare/` | You: the Worker in front of the container. Its presence turns the cloudflare part on, and problemgen writes `cloudflare/src/routes.ts` (committed). |
 

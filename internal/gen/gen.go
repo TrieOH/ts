@@ -1,5 +1,5 @@
-// Package gen is `ts gen`: everything a Backend generates from its spec, in
-// order. problemgen bundles the spec and writes the problems package,
+// Package gen is `ts gen`: everything a Backend generates, in order. sqlc
+// writes the queries' Go when the db part is on, problemgen bundles the spec and writes the problems package,
 // oapi-codegen writes the bindings, gluegen the handlers that only
 // translate, strictmount the Mount glue and the server type, and problemgen
 // check compares each operation's x-problems with its handler.
@@ -13,16 +13,37 @@ import (
 	"os/exec"
 	"path/filepath"
 
+	"golang.org/x/mod/modfile"
+
 	"github.com/TrieOH/ts/internal/gluegen"
 	"github.com/TrieOH/ts/internal/layout"
 	"github.com/TrieOH/ts/internal/problemgen"
 	"github.com/TrieOH/ts/internal/strictmount"
 )
 
-// The runtime the oapi-codegen bindings import, which gen pins in the
-// Backend's go.mod (go mod tidy would drop it, since the bindings are not
-// committed). oapi-codegen itself is the version in ts's go.mod.
-const oapiRuntimeVersion = "1.10.0"
+// The runtime the oapi-codegen bindings import, which gen adds to a
+// Backend's go.mod that lacks it (go mod tidy would drop it there, since the
+// bindings are not committed). A go.mod that has it keeps its own version,
+// so it is bumped like any dependency. oapi-codegen itself is the version in
+// ts's go.mod.
+const (
+	oapiRuntimeModule  = "github.com/oapi-codegen/runtime"
+	oapiRuntimeVersion = "1.10.0"
+)
+
+// SQLCFile is sqlc's config, beside the spec. The db part needs it.
+const SQLCFile = "sqlc.yaml"
+
+// Spec bundles the Backend's spec and writes its problems package, the part
+// of Backend that the TypeScript clients need.
+func Spec(root string) error {
+	at := func(rel string) string { return filepath.Join(root, rel) }
+	err := problemgen.Run(at(layout.SpecFile), at(layout.BundleFile), at(layout.ProblemsGoFile))
+	if err != nil {
+		return fmt.Errorf("problemgen: %w", err)
+	}
+	return nil
+}
 
 // Backend generates the Backend at root.
 func Backend(ctx context.Context, root string) error {
@@ -30,9 +51,13 @@ func Backend(ctx context.Context, root string) error {
 	spec := at(layout.SpecFile)
 	bundle := at(layout.BundleFile)
 
-	err := problemgen.Run(spec, bundle, at(layout.ProblemsGoFile))
+	err := queries(ctx, root)
 	if err != nil {
-		return fmt.Errorf("problemgen: %w", err)
+		return err
+	}
+	err = Spec(root)
+	if err != nil {
+		return err
 	}
 	err = bindings(bundle, at(layout.OpenAPIDir))
 	if err != nil {
@@ -46,15 +71,56 @@ func Backend(ctx context.Context, root string) error {
 	if err != nil {
 		return fmt.Errorf("strictmount: %w", err)
 	}
-	err = command(ctx, root, "go", "get", "github.com/oapi-codegen/runtime@v"+oapiRuntimeVersion)
+	err = requireRuntime(ctx, root)
 	if err != nil {
-		return fmt.Errorf("pin oapi-codegen/runtime: %w", err)
+		return fmt.Errorf("require %s: %w", oapiRuntimeModule, err)
 	}
 	err = problemgen.Check(spec)
 	if err != nil {
 		return fmt.Errorf("problemgen check: %w", err)
 	}
 	return nil
+}
+
+// queries runs sqlc when the db part is on.
+func queries(ctx context.Context, root string) error {
+	on, err := layout.HasDB(root)
+	if err != nil || !on {
+		return err
+	}
+	_, err = os.Stat(filepath.Join(root, SQLCFile))
+	if err != nil {
+		return fmt.Errorf("sqlc: the db part needs %s: %w", SQLCFile, err)
+	}
+	_, err = exec.LookPath("sqlc")
+	if err != nil {
+		return errors.New("sqlc: not found on PATH; install it (https://docs.sqlc.dev/en/latest/overview/install.html)")
+	}
+	err = command(ctx, root, "sqlc", "generate", "-f", SQLCFile)
+	if err != nil {
+		return fmt.Errorf("sqlc: %w", err)
+	}
+	return nil
+}
+
+// requireRuntime adds oapi-codegen's runtime to the Backend's go.mod when it
+// is missing.
+func requireRuntime(ctx context.Context, root string) error {
+	path := filepath.Join(root, "go.mod")
+	data, err := os.ReadFile(path) //nolint:gosec // the Backend's own go.mod
+	if err != nil {
+		return err
+	}
+	mod, err := modfile.ParseLax(path, data, nil)
+	if err != nil {
+		return err
+	}
+	for _, r := range mod.Require {
+		if r.Mod.Path == oapiRuntimeModule {
+			return nil
+		}
+	}
+	return command(ctx, root, "go", "get", oapiRuntimeModule+"@v"+oapiRuntimeVersion)
 }
 
 // command runs name in dir, its output going to ours.
