@@ -1,5 +1,5 @@
 # Versions come from tools.versions: GO_VERSION as a build arg (compose and
-# the deploy workflow pass it){{if .DB}}, the codegen tools by sourcing the file{{end}}.
+# the deploy workflow pass it), the codegen tools by sourcing the file.
 ARG GO_VERSION
 FROM golang:${GO_VERSION:?build-through-just-or-pass-GO_VERSION-from-tools.versions} AS builder
 ARG TARGETARCH

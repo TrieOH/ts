@@ -254,6 +254,23 @@ func renderParts(d backendData) (map[string][]byte, error) {
 			return nil, err
 		}
 	}
+	// .example.env: the core's lines, then a block per part (ts add <part>
+	// appends the same block).
+	env := files[".example.env"]
+	for _, part := range []struct {
+		name string
+		on   bool
+	}{{"jobs", d.Jobs}, {"db", d.DB}, {"auth", d.Auth}, {"email", d.Email}} {
+		if !part.on {
+			continue
+		}
+		block, err := renderFile("templates/backend/env/"+part.name+".env.tmpl", d)
+		if err != nil {
+			return nil, err
+		}
+		env = append(append(env, '\n'), block...)
+	}
+	files[".example.env"] = env
 	return files, nil
 }
 

@@ -8,6 +8,7 @@
 //	ts add problem <slug> ...       a problem, or a named error answered by
 //	                                a shared one (--shared)
 //	ts add feature <name>           a feature with no routes yet
+//	ts add <part>                   turn a part on in an existing Backend
 //	ts add route <feature> <METHOD> <path> ...
 //	                                an operation, its Operations stub and
 //	                                the handler
@@ -57,6 +58,11 @@ commands:
       write a feature with no routes yet: spec.yml, operations.go and a test,
       models/<name>.go, and with db its table's migration, repo, port and
       queries; with problems too, its not-found error. Its first route wires it into Build.
+  add problems|db|auth|jobs|email|cloudflare
+      turn a part on in an existing Backend: its files, its lines in main.go,
+      internal/config, Build, the spec and .example.env, then gen and tidy.
+      What it can't place (an unexpected shape, the Worker's config) it
+      prints for you to paste.
   add route <feature> <METHOD> <path> [--op name] [--body Schema] [--response Schema]
       declare the operation in the feature's spec.yml, then gen; an operation
       with no Operations method gets a stub that fails until written, and
@@ -154,7 +160,7 @@ func backends(dirs []string) ([]string, error) {
 
 func runAdd(args []string) error {
 	if len(args) == 0 {
-		return errors.New("add: name what to add (migration, problem, feature, route); see ts help")
+		return errors.New("add: name what to add (migration, problem, feature, route, or a part); see ts help")
 	}
 	root, err := layout.FindRoot(".")
 	if err != nil {
@@ -177,8 +183,13 @@ func runAdd(args []string) error {
 		return addRoute(root, args[1:])
 	case "feature":
 		return addFeature(root, args[1:])
+	case "problems", "db", "auth", "jobs", "email", "cloudflare":
+		if len(args) != 1 {
+			return fmt.Errorf("usage: ts add %s", args[0])
+		}
+		return addPart(context.Background(), root, args[0])
 	default:
-		return fmt.Errorf("add: unknown kind %q (migration, problem, feature, route)", args[0])
+		return fmt.Errorf("add: unknown kind %q (migration, problem, feature, route, or a part: %s)", args[0], strings.Join(scaffold.PartNames, ", "))
 	}
 }
 
@@ -272,6 +283,45 @@ func addFeature(root string, args []string) error {
 		return err
 	}
 	fmt.Printf("next: ts add route %s <METHOD> <path>\n", args[0])
+	return nil
+}
+
+// addPart turns a part on in the Backend at root, then generates and tidies
+// it.
+func addPart(ctx context.Context, root, part string) error {
+	res, err := scaffold.AddPart(root, part)
+	if res != nil {
+		for _, f := range res.Wrote {
+			fmt.Println("wrote", f)
+		}
+		for _, f := range res.Edited {
+			fmt.Println("edited", f)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	err = gen.Prepare(ctx, root)
+	if err != nil {
+		return err
+	}
+	err = run(ctx, root, "go", "mod", "tidy")
+	if err != nil {
+		return err
+	}
+	err = gen.Backend(ctx, root)
+	if err != nil {
+		return err
+	}
+	if len(res.ByHand) > 0 {
+		fmt.Fprintln(os.Stderr, "by hand:")
+		for _, h := range res.ByHand {
+			fmt.Fprintln(os.Stderr, "  "+strings.ReplaceAll(h, "\n", "\n    "))
+		}
+	}
+	if part == "cloudflare" {
+		fmt.Println("next: pnpm install, for the Worker in cloudflare/")
+	}
 	return nil
 }
 

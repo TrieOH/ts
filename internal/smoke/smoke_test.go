@@ -15,9 +15,11 @@
 package smoke
 
 import (
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -48,6 +50,97 @@ func TestSmoke(t *testing.T) {
 			newWithParts(t, tsBin, "svc"+name, parts)
 		})
 	}
+
+	// ts add <part> leaves a Backend as ts new backend would have made it:
+	// added alone to a bare one, and added last to one with every other.
+	for _, p := range scaffold.PartNames {
+		t.Run("add/"+p+"/alone", func(t *testing.T) {
+			t.Parallel()
+			addPart(t, tsBin, p, nil, []string{p}, nil)
+		})
+		var others []string
+		for _, q := range scaffold.PartNames {
+			if q != p {
+				others = append(others, q)
+			}
+		}
+		t.Run("add/"+p+"/last", func(t *testing.T) {
+			t.Parallel()
+			// The Worker's config and .example.env's block order are the
+			// known differences: ts prints the Worker's lines instead.
+			addPart(t, tsBin, p, others, scaffold.PartNames, []string{".example.env", "cloudflare/wrangler.jsonc", "cloudflare/src/index.ts"})
+		})
+	}
+}
+
+// addPart makes a Backend with parts, adds part, checks it, and compares it
+// with one made with want, file by file (skipping the generated ones and
+// skip).
+func addPart(t *testing.T, tsBin, part string, parts, want []string, skip []string) {
+	t.Helper()
+	newBackend := func(parts []string) string {
+		work := workspace(t)
+		args := []string{"new", "backend", "api/shopd"}
+		for _, p := range parts {
+			args = append(args, "--"+p)
+		}
+		run(t, work, tsBin, args...)
+		return work
+	}
+	got, ref := newBackend(parts), newBackend(want)
+	backend := filepath.Join(got, "api", "shopd")
+	run(t, backend, tsBin, "add", part)
+	check(t, backend)
+	gotFiles, refFiles := sources(t, got), sources(t, ref)
+	for rel, refSrc := range refFiles {
+		if slices.Contains(skip, strings.TrimPrefix(rel, "api/shopd/")) {
+			continue
+		}
+		gotSrc, ok := gotFiles[rel]
+		switch {
+		case !ok:
+			t.Errorf("ts add %s didn't write %s", part, rel)
+		case gotSrc != refSrc:
+			t.Errorf("ts add %s: %s differs from ts new backend's:\n--- add\n%s\n--- new\n%s", part, rel, gotSrc, refSrc)
+		}
+	}
+	for rel := range gotFiles {
+		if _, ok := refFiles[rel]; !ok {
+			t.Errorf("ts add %s wrote %s, which ts new backend doesn't", part, rel)
+		}
+	}
+}
+
+// sources reads the hand-written files of a workspace's api/ folder (what
+// ts writes once), keyed by their path in the workspace.
+func sources(t *testing.T, work string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(filepath.Join(work, "api"), func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if name == "openapi" || name == "sqlc" || name == "problems" && filepath.Base(filepath.Dir(p)) == "internal" || name == "node_modules" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if name == "go.sum" || strings.Contains(name, ".gen.") || name == "routes.ts" {
+			return nil
+		}
+		rel, err := filepath.Rel(work, p)
+		if err != nil {
+			return err
+		}
+		out[filepath.ToSlash(rel)] = read(t, p)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 // scaffoldAll makes a Backend with problems and db, the parts the
