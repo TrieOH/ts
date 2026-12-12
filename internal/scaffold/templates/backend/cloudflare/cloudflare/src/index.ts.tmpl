@@ -1,0 +1,95 @@
+import { getRandom } from "@cloudflare/containers";
+import { BudgetedContainer, isRoute, notFound } from "@trieoh/container-budget";
+import { CachedEntrypoint, gateway } from "@trieoh/container-budget/edge";
+{{- if .Jobs}}
+import {
+	type Job,
+	containerEnv,
+	deliver,
+	enqueue,
+	jobsOutbound,
+	jobsSecret,
+	periodicJobs,
+	runJobs,
+} from "@trieoh/container-budget/jobs";
+{{- else}}
+import { containerEnv } from "@trieoh/container-budget/jobs";
+{{- end}}
+import { ROUTES } from "./routes";
+{{- if .Jobs}}
+
+// Required by outboundByHost: the container's outbound requests are routed
+// through this entrypoint.
+export { ContainerProxy } from "@cloudflare/containers";
+{{- end}}
+
+// How many container instances share the traffic. Raise it only while any
+// instance can serve any request (no state across requests that matters).
+const INSTANCES = 1;
+{{- if .Jobs}}
+
+// Queue names, as in wrangler.jsonc. Retries and give-ups are the
+// container's (internal/jobs); the dead-letter queue only catches jobs the
+// container never answered for.
+const DEAD_LETTER_QUEUE = "{{.Name}}-jobs-dlq";
+
+// Periodic jobs by cron, mirroring jobs.Periodic in internal/jobs/jobs.go.
+// Keep these crons and wrangler.jsonc's triggers in step with it.
+const PERIODIC: Record<string, string[]> = {};
+{{- end}}
+
+export class {{.Title}}Container extends BudgetedContainer<Env> {
+	protected readonly app = "{{.Name}}";
+	protected readonly memoryGiB = 0.25; // lite
+	defaultPort = 8080;
+	// Idle time before the container sleeps; the next request cold-starts it.
+	sleepAfter = "2m";
+{{- if .Jobs}}
+
+	// Assigned in a static block, not declared as a static field: the
+	// containers package registers outbound handlers through the inherited
+	// `outboundByHost` setter, and a class field would define its own
+	// property instead, so no handler would register.
+	static {
+		this.outboundByHost = jobsOutbound<Env>();
+	}
+{{- end}}
+
+	constructor(ctx: DurableObjectState<{}>, env: Env) {
+		super(ctx, env);
+		this.envVars = containerEnv(env, { jobs: {{if .Jobs}}true{{else}}false{{end}} });
+	}
+}
+
+async function instance(env: Env) {
+	return getRandom(env.{{.Upper}}, INSTANCES);
+}
+
+// Reads, with Workers Caching in front (ADR-0020).
+export class Cached extends CachedEntrypoint<Env> {
+	protected async origin(request: Request): Promise<Response> {
+		return (await instance(this.env)).fetch(request);
+	}
+}
+
+export default {
+	async fetch(request, env, ctx) {
+		if (!isRoute(new URL(request.url).pathname, ROUTES)) return notFound();
+		return gateway("{{.Name}}", request, env, ctx, async () => (await instance(env)).fetch(request));
+	},
+{{- if .Jobs}}
+
+	async queue(batch, env, ctx) {
+		await runJobs(batch, ctx, {
+			deliver: async (job, delivery) => deliver(await instance(env), job, delivery, jobsSecret(env)),
+			deadLetterQueue: DEAD_LETTER_QUEUE,
+		});
+	},
+
+	async scheduled(controller, env) {
+		await enqueue(env.JOBS, periodicJobs(PERIODIC, controller.cron));
+	},
+} satisfies ExportedHandler<Env, Job>;
+{{- else}}
+} satisfies ExportedHandler<Env>;
+{{- end}}

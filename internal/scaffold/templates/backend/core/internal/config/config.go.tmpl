@@ -1,0 +1,27 @@
+// Package config is {{.Title}}'s configuration, read from the environment
+// (.example.env lists every variable).
+package config
+
+import (
+{{- if .Auth}}
+	"github.com/TrieOH/ts/kit/backend/identityx"
+{{- end}}
+	libconfig "github.com/TrieOH/ts/kit/config"
+)
+
+type Config struct {
+	libconfig.Server
+	libconfig.CORS
+{{if .Auth}}
+	IdentityX identityx.Config
+{{end}}
+{{- if .DB}}
+	Postgres libconfig.Postgres `envPrefix:"{{.EnvPrefix}}"`
+{{- end}}
+{{- if .Email}}
+	SMTP libconfig.SMTP
+{{- end}}
+{{- if .Jobs}}
+	Jobs libconfig.Jobs
+{{- end}}
+}

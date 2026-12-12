@@ -67,3 +67,21 @@ func TestServerSourceEmbedsEveryFeatureWithHandlers(t *testing.T) {
 		t.Errorf("a folder without a non-test Handlers type was embedded:\n%s", got)
 	}
 }
+
+// A new Backend has no feature yet: newServer takes nothing.
+func TestServerSourceNoFeatures(t *testing.T) {
+	features, err := findFeatures("Svc", filepath.Join(t.TempDir(), "missing"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := serverSource("Svc", features)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(src)
+	for _, want := range []string{"type server struct {\n}", "func newServer() *server {\n\treturn &server{}\n}"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("server.gen.go lacks %q:\n%s", want, got)
+		}
+	}
+}

@@ -1,0 +1,93 @@
+openapi: 3.1.0
+
+info:
+  title: {{.Title}} API
+  summary: {{.Title}}
+  description: |
+    {{.Title}}'s API.
+  version: 0.0.0-dev
+
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+
+servers:
+  - url: http://localhost:8080
+    description: Local development
+
+tags:
+  - name: system
+    description: Reserved for system level operations such as /health
+{{- if .Auth}}
+{{- if .Problems}}
+
+# The problems answered before a handler runs (ADR-0024): what each
+# security scheme answers. problemgen adds them to every operation's
+# x-problems, with a 500 and, for an operation that takes parameters or a
+# body, a validation problem.
+x-before-handler:
+  schemes:
+    bearerAuth: [unauthenticated, invalid-token, token-expired]
+    apiKeyAuth: [unauthenticated, api-keys-not-accepted]
+{{- end}}
+
+security:
+  - bearerAuth: []
+{{- end}}
+
+# Only the routes served outside the features live here. Every feature's
+# internal/features/<name>/spec.yml declares its own paths, and ts gen adds
+# them to the bundle (api-spec.gen.yml).
+paths:
+  /docs/openapi.yml:
+    get:
+      tags: [system]
+      operationId: getOpenAPISpec
+      summary: Get the OpenAPI specification
+      description: Returns this service's OpenAPI 3.1 specification in YAML.
+      security: []
+      responses:
+        '200':
+          description: The OpenAPI 3.1 document
+          content:
+            application/yaml:
+              schema:
+                type: string
+                description: The OpenAPI 3.1 document in YAML.
+
+  /health:
+    get:
+      tags: [system]
+      operationId: getHealth
+      summary: Health check
+      description: Harness-owned liveness probe.
+      security: []
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    const: "ok"
+                  service:
+                    type: string
+                    const: "{{.Title}}"
+
+components:
+  schemas: {}
+{{- if .Auth}}
+
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT issued by IdentityX, signed with Ed25519
+    apiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-KEY
+      description: Static IdentityX API key
+{{- end}}

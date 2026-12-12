@@ -1,5 +1,6 @@
 // Command ts makes and generates Go backends (ADR-0025).
 //
+//	ts new backend <dir> [--part...] a new Backend, with the parts named
 //	ts gen [--spec-only] [dir...]   generate each Backend: the one you're
 //	                                in, or every Backend below the current
 //	                                folder; or the ones named
@@ -13,11 +14,14 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -32,6 +36,12 @@ import (
 const usage = `usage: ts <command> [args]
 
 commands:
+  new backend <dir> [--module M] [--problems] [--db] [--auth] [--jobs] [--email] [--cloudflare]
+      write a Backend at <dir>: the core (a server with /health and /docs)
+      and the parts named; with none named, ts asks for each when run in a
+      terminal. It joins the go.work above it, which must use the kit, gets
+      generated and tidied, and builds right away. With problems, a repo
+      without ../problems.yml gets one.
   gen [--spec-only] [dir...]
       generate each Backend: the one you're in, or every Backend below the
       current folder; or the ones named. --spec-only writes only the bundled
@@ -45,8 +55,8 @@ commands:
       answer a named error with the shared problem <slug> (x-shared-errors).
   add feature <name>
       write a feature with no routes yet: spec.yml, operations.go and a test,
-      models/<name>.go, and with db its repo, port and queries; with problems
-      too, its not-found error. Its first route wires it into Build.
+      models/<name>.go, and with db its table's migration, repo, port and
+      queries; with problems too, its not-found error. Its first route wires it into Build.
   add route <feature> <METHOD> <path> [--op name] [--body Schema] [--response Schema]
       declare the operation in the feature's spec.yml, then gen; an operation
       with no Operations method gets a stub that fails until written, and
@@ -67,6 +77,8 @@ func main() {
 		err = runGen(context.Background(), os.Args[2:])
 	case "add":
 		err = runAdd(os.Args[2:])
+	case "new":
+		err = runNew(context.Background(), os.Args[2:])
 	case "help", "-h", "--help":
 		fmt.Println(usage)
 		return
@@ -275,6 +287,134 @@ func wire(root string) error {
 	}
 	for _, f := range wired {
 		fmt.Println("wired", f, "into newServer")
+	}
+	return nil
+}
+
+func runNew(ctx context.Context, args []string) error {
+	if len(args) == 0 || args[0] != "backend" {
+		return errors.New("usage: ts new backend <dir> [flags]; see ts help")
+	}
+	var parts scaffold.Parts
+	var module string
+	picked := false
+	fs := flag.NewFlagSet("ts new backend", flag.ContinueOnError)
+	fs.StringVar(&module, "module", "", "the Go module (default: the folder's name)")
+	for _, name := range scaffold.PartNames {
+		fs.BoolFunc(name, "turn the "+name+" part on", func(string) error {
+			picked = true
+			return parts.Set(name)
+		})
+	}
+	positional, err := parseInterspersed(fs, args[1:])
+	if err != nil {
+		return err
+	}
+	if len(positional) != 1 {
+		return errors.New("usage: ts new backend <dir> [flags]; see ts help")
+	}
+	dir, err := filepath.Abs(positional[0])
+	if err != nil {
+		return err
+	}
+	if !picked && interactive() {
+		parts, err = askParts()
+		if err != nil {
+			return err
+		}
+	}
+	w, err := scaffold.FindWorkspace(filepath.Dir(dir))
+	if err != nil {
+		return err
+	}
+	files, err := scaffold.NewBackend(w, dir, module, parts)
+	for _, f := range files {
+		fmt.Println("wrote", f)
+	}
+	if err != nil {
+		return err
+	}
+	self, err := joinWorkspace(ctx, w, dir)
+	if err != nil {
+		return err
+	}
+	err = gen.Prepare(ctx, dir)
+	if err != nil {
+		return err
+	}
+	err = run(ctx, dir, "go", "mod", "tidy")
+	if err != nil {
+		return err
+	}
+	err = gen.Backend(ctx, dir)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("next: cp %s/.example.env %s/.env, then ts add feature <name> in %s\n", self, self, self)
+	if parts.Cloudflare {
+		fmt.Println("      pnpm install, for the Worker in", filepath.Join(self, "cloudflare"))
+	}
+	return nil
+}
+
+// joinWorkspace adds the Backend at dir to go.work and its go.mod to the
+// other Backends' Dockerfiles, and returns its path in the workspace.
+func joinWorkspace(ctx context.Context, w *scaffold.Workspace, dir string) (string, error) {
+	self, err := filepath.Rel(w.Root, dir)
+	if err != nil {
+		return "", err
+	}
+	err = run(ctx, w.Root, "go", "work", "use", "./"+filepath.ToSlash(self))
+	if err != nil {
+		return "", err
+	}
+	fmt.Println("added", self, "to go.work")
+	changed, err := scaffold.AddToDockerfiles(w, self)
+	for _, f := range changed {
+		fmt.Println("added its go.mod to", f)
+	}
+	if errors.Is(err, scaffold.ErrWireByHand) {
+		fmt.Fprintln(os.Stderr, err)
+		return self, nil
+	}
+	return self, err
+}
+
+// interactive reports whether ts can ask: stdin is a terminal.
+func interactive() bool {
+	fi, err := os.Stdin.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+// askParts asks for each part in turn.
+func askParts() (scaffold.Parts, error) {
+	var parts scaffold.Parts
+	in := bufio.NewReader(os.Stdin)
+	for _, name := range scaffold.PartNames {
+		fmt.Printf("%s? [y/N] ", name)
+		answer, err := in.ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return parts, err
+		}
+		if a := strings.ToLower(strings.TrimSpace(answer)); a == "y" || a == "yes" {
+			err = parts.Set(name)
+			if err != nil {
+				return parts, err
+			}
+		}
+	}
+	return parts, nil
+}
+
+// run runs a command in dir with ts's own output.
+func run(ctx context.Context, dir, name string, args ...string) error {
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // go itself, with ts's own arguments
+	cmd.Dir = dir
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	err := cmd.Run()
+	if err != nil {
+		return fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
 	}
 	return nil
 }

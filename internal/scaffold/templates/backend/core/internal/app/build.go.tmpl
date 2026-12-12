@@ -1,0 +1,31 @@
+// Package app wires {{.Title}}'s features (ADR-0014): Build opens what they
+// need and passes each feature's Handlers to newServer.
+package app
+
+import (
+	"context"
+{{if .Jobs}}
+	"{{.Module}}/internal/jobs"
+{{- end}}
+	"{{.Module}}/internal/openapi"
+
+	"github.com/TrieOH/ts/kit/backend"
+{{- if not .Auth}}
+	"github.com/TrieOH/ts/kit/httpserver"
+{{- end}}
+	"github.com/go-chi/chi/v5"
+)
+
+func Build(_ context.Context, d *backend.Deps, r chi.Router) error {
+{{- if .Jobs}}
+	d.Jobs.Serve(jobs.Registry(jobs.Deps{Enqueuer: d.Jobs}), jobs.Periodic()...)
+{{end}}
+	srv := newServer()
+
+	chains, err := d.Chains({{if .Auth}}d.IDX.Auth{{else}}httpserver.Primitives{}{{end}})
+	if err != nil {
+		return err
+	}
+	openapi.Mount(r, srv, chains)
+	return nil
+}

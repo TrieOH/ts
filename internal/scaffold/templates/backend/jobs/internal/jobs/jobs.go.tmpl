@@ -1,0 +1,25 @@
+// Package jobs declares {{.Title}}'s background work: which job kinds exist
+// (Registry) and how often the periodic ones run (Periodic). Build hands
+// them to the jobs module with d.Jobs.Serve.
+package jobs
+
+import libjobs "github.com/TrieOH/ts/kit/jobs"
+
+// Deps are what the workers need.
+type Deps struct {
+	// Enqueuer is what a worker enqueues follow-up jobs through.
+	Enqueuer libjobs.Enqueuer
+}
+
+// Registry registers every job kind:
+// libjobs.Register(reg, NewSomethingWorker(...).Work).
+func Registry(_ Deps) *libjobs.Registry {
+	return libjobs.NewRegistry()
+}
+
+// Periodic declares the recurring jobs. The in-process runner runs them on
+// tickers; on Cloudflare the Worker's cron triggers fire the same kinds, so
+// keep cloudflare/src/index.ts and wrangler.jsonc in step with it.
+func Periodic() []libjobs.Periodic {
+	return nil
+}

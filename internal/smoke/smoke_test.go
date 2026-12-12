@@ -1,70 +1,80 @@
 //go:build smoke
 
-// Package smoke is the scaffold smoke test (ADR-0025): it copies a fixture
-// Backend into a temp dir, runs the `ts add` scaffolders on it, then
-// `ts gen`, `go build`, `go vet` and `go test`. Everything a scaffolder
-// writes must pass them the moment it is written.
+// Package smoke is the scaffold smoke test (ADR-0025): in a temp Go
+// workspace that uses this checkout's kit, it makes Backends with
+// `ts new backend`, runs the `ts add` scaffolders on them, then `ts gen`,
+// `go build`, `go vet` and `go test`. Everything a scaffolder writes must
+// pass them the moment it is written, for every combination of parts.
 //
 // It is slow and needs sqlc on PATH and the Go module cache (or the
 // network), so it sits behind a build tag: `just ts-smoke`.
 //
 // Debugging: -v logs every command with its output, and TS_SMOKE_KEEP=1
-// keeps the work folder (its path is logged) to poke at after a failure.
+// keeps the work folders (their paths are logged) to poke at after a
+// failure.
 package smoke
 
 import (
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"golang.org/x/mod/modfile"
+	"github.com/TrieOH/ts/internal/scaffold"
 )
 
-func TestScaffold(t *testing.T) {
+func TestSmoke(t *testing.T) {
 	_, err := exec.LookPath("sqlc")
 	if err != nil {
 		t.Fatal("the smoke test needs sqlc on PATH")
 	}
-	work := t.TempDir()
-	if os.Getenv("TS_SMOKE_KEEP") != "" {
-		work, err = os.MkdirTemp("", "ts-smoke-") //nolint:usetesting // kept on purpose, unlike t.TempDir
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Logf("work folder (kept): %s", work)
-	}
-	tsBin := filepath.Join(work, "bin", "ts")
+	tsBin := filepath.Join(workDir(t), "ts")
 	run(t, ".", "go", "build", "-o", tsBin, "../../cmd/ts")
 
-	copyDir(t, "testdata", filepath.Join(work, "api"))
-	backend := filepath.Join(work, "api", "shopd")
-	writeGoMod(t, backend)
+	t.Run("scaffold", func(t *testing.T) {
+		t.Parallel()
+		scaffoldAll(t, tsBin)
+	})
 
+	// Every part off, every part on, and each part alone.
+	combos := map[string][]string{"none": nil, "all": scaffold.PartNames}
+	for _, p := range scaffold.PartNames {
+		combos[p] = []string{p}
+	}
+	for name, parts := range combos {
+		t.Run("parts/"+name, func(t *testing.T) {
+			t.Parallel()
+			newWithParts(t, tsBin, "svc"+name, parts)
+		})
+	}
+}
+
+// scaffoldAll makes a Backend with problems and db, the parts the
+// scaffolders edit, and runs every scaffolder on it.
+func scaffoldAll(t *testing.T, tsBin string) {
+	t.Helper()
+	work := workspace(t)
+	run(t, work, tsBin, "new", "backend", "api/shopd", "--problems", "--db")
+	backend := filepath.Join(work, "api", "shopd")
 	ts := func(args ...string) string { return run(t, backend, tsBin, args...) }
-	migration := strings.TrimPrefix(ts("add", "migration", "widgets"), "wrote ")
+
+	ts("add", "feature", "widgets")
+	migration := strings.TrimPrefix(ts("add", "migration", "widget_names"), "wrote ")
 	write(t, filepath.Join(backend, strings.TrimSpace(migration)), `-- +goose Up
-CREATE TABLE widgets (
-    id   bigserial PRIMARY KEY,
-    name text NOT NULL,
-    CONSTRAINT uniq_widget_name UNIQUE (name)
-);
+ALTER TABLE widgets ADD COLUMN name text NOT NULL;
+ALTER TABLE widgets ADD CONSTRAINT uniq_widget_name UNIQUE (name);
 
 -- +goose Down
-DROP TABLE widgets;
+ALTER TABLE widgets DROP COLUMN name;
 `)
 	ts("add", "problem", "widget-name-taken", "--status", "409", "--constraint", "uniq_widget_name",
 		"--detail", "a widget with this name already exists; choose a different name")
+	ts("add", "feature", "gadgets")
 	ts("add", "problem", "gadget-sold-out", "--feature", "gadgets", "--status", "409",
 		"--detail", "this gadget is sold out")
-	ts("add", "problem", "not-found", "--shared", "--error", "ErrWidgetNotFound", "--detail", "widget not found")
-
-	run(t, backend, "go", "mod", "tidy", "-e")
 	ts("add", "route", "gadgets", "POST", "/gadgets", "--body", "Gadget", "--response", "Gadget")
 	ts("add", "route", "gadgets", "DELETE", "/gadgets/{gadget_id}")
-	ts("add", "feature", "widgets")
 	ts("add", "route", "widgets", "POST", "/widgets", "--response", "Widget")
 	ts("add", "route", "widgets", "GET", "/widgets/{widget_id}", "--response", "Widget")
 	ts("gen")
@@ -74,8 +84,8 @@ DROP TABLE widgets;
 import (
 	"testing"
 
-	"Shopd/internal/features/widgets"
-	"Shopd/internal/problems"
+	"shopd/internal/features/widgets"
+	"shopd/internal/problems"
 )
 
 func TestStubAnswers501(t *testing.T) {
@@ -85,10 +95,9 @@ func TestStubAnswers501(t *testing.T) {
 	}
 }
 `)
-	run(t, backend, "go", "mod", "tidy")
-	run(t, backend, "go", "build", "./...")
-	run(t, backend, "go", "vet", "./...")
-	run(t, backend, "go", "test", "./...")
+	check(t, backend)
+	// The go.mod builds outside the workspace too.
+	runEnv(t, backend, []string{"GOWORK=off", "GOFLAGS=-mod=mod"}, "go", "build", "./...")
 
 	ops := read(t, filepath.Join(backend, "internal", "features", "gadgets", "operations.go"))
 	for _, want := range []string{
@@ -111,56 +120,93 @@ func TestStubAnswers501(t *testing.T) {
 	}
 
 	build := read(t, filepath.Join(backend, "internal", "app", "build.go"))
-	wired := "\t\tgadgets.NewHandlers(gadgets.New(gadgets.Deps{Gadgets: gadgetsRepo})),\n\t\twidgets.NewHandlers(widgets.New(widgets.Deps{Widgets: widgets.NewRepo(q)})),\n\t)"
-	if !strings.Contains(build, wired) || !strings.Contains(build, `"Shopd/internal/features/widgets"`) {
-		t.Errorf("build.go doesn't pass widgets to newServer after gadgets:\n%s", build)
+	wired := "\tq := sqlc.New(d.DB)\n\tsrv := newServer(\n\t\tgadgets.NewHandlers(gadgets.New(gadgets.Deps{Gadgets: gadgets.NewRepo(q)})),\n\t\twidgets.NewHandlers(widgets.New(widgets.Deps{Widgets: widgets.NewRepo(q)})),\n\t)"
+	if !strings.Contains(build, wired) || !strings.Contains(build, `"shopd/internal/features/widgets"`) {
+		t.Errorf("build.go doesn't pass gadgets and widgets to newServer:\n%s", build)
 	}
 
 	gen := read(t, filepath.Join(backend, "errs", "errs.gen.go"))
-	for _, want := range []string{"ErrWidgetNameTaken", "ErrGadgetSoldOut", "ErrWidgetNotFound"} {
+	for _, want := range []string{"ErrWidgetNameTaken", "ErrGadgetSoldOut", "ErrWidgetNotFound", "ErrGadgetNotFound"} {
 		if !strings.Contains(gen, want) {
 			t.Errorf("errs.gen.go lacks %s", want)
 		}
 	}
 }
 
-// writeGoMod turns the fixture's go.mod.tmpl into its go.mod: the kit from
-// this checkout, with the kit's own replaces (which a dependency's go.mod
-// can't pass on) made absolute.
-func writeGoMod(t *testing.T, backend string) {
+// newWithParts makes a Backend with the parts named, checks it as made,
+// then adds a feature with a route and checks it again.
+func newWithParts(t *testing.T, tsBin, name string, parts []string) {
 	t.Helper()
+	work := workspace(t)
+	args := []string{"new", "backend", "api/" + name}
+	for _, p := range parts {
+		args = append(args, "--"+p)
+	}
+	run(t, work, tsBin, args...)
+	backend := filepath.Join(work, "api", name)
+	check(t, backend)
+
+	run(t, backend, tsBin, "add", "feature", "items")
+	run(t, backend, tsBin, "add", "route", "items", "GET", "/items/{item_id}", "--response", "Item")
+	check(t, backend)
+
+	gomod := read(t, filepath.Join(work, "go.work"))
+	if !strings.Contains(gomod, "./api/"+name) {
+		t.Errorf("go.work doesn't use the new Backend:\n%s", gomod)
+	}
+}
+
+// check runs what every Backend must pass.
+func check(t *testing.T, backend string) {
+	t.Helper()
+	run(t, backend, "go", "mod", "tidy")
+	run(t, backend, "go", "build", "./...")
+	run(t, backend, "go", "vet", "./...")
+	run(t, backend, "go", "test", "./...")
+}
+
+// workspace makes a work folder holding a go.work that uses this
+// checkout's kit, as a repo made by ts new app would.
+func workspace(t *testing.T) string {
+	t.Helper()
+	work := workDir(t)
 	kit, err := filepath.Abs("../../kit")
 	if err != nil {
 		t.Fatal(err)
 	}
-	kitMod, err := modfile.Parse("go.mod", []byte(read(t, filepath.Join(kit, "go.mod"))), nil)
+	err = os.MkdirAll(filepath.Join(work, "api"), 0o750)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var mod strings.Builder
-	mod.WriteString(read(t, filepath.Join(backend, "go.mod.tmpl")))
-	mod.WriteString("\nreplace github.com/TrieOH/ts/kit => " + kit + "\n")
-	for _, r := range kitMod.Replace {
-		to := r.New.Path
-		if modfile.IsDirectoryPath(to) && !filepath.IsAbs(to) {
-			to = filepath.Join(kit, to)
-		}
-		mod.WriteString("\nreplace " + r.Old.Path + " => " + to + "\n")
-	}
-	write(t, filepath.Join(backend, "go.mod"), mod.String())
-	err = os.Remove(filepath.Join(backend, "go.mod.tmpl"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	write(t, filepath.Join(work, "go.work"), "go 1.27.5\n\nuse "+kit+"\n")
+	return work
 }
 
-// run runs name in dir as the fixture would be built outside any
-// workspace, and returns its output; the test fails with it on error.
+func workDir(t *testing.T) string {
+	t.Helper()
+	if os.Getenv("TS_SMOKE_KEEP") == "" {
+		return t.TempDir()
+	}
+	work, err := os.MkdirTemp("", "ts-smoke-") //nolint:usetesting // kept on purpose, unlike t.TempDir
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("work folder (kept): %s", work)
+	return work
+}
+
+// run runs name in dir and returns its output; the test fails with it on
+// error.
 func run(t *testing.T, dir, name string, args ...string) string {
+	t.Helper()
+	return runEnv(t, dir, nil, name, args...)
+}
+
+func runEnv(t *testing.T, dir string, env []string, name string, args ...string) string {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), name, args...) //nolint:gosec // the test's own commands
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod")
+	cmd.Env = append(os.Environ(), env...)
 	out, err := cmd.CombinedOutput()
 	line := filepath.Base(name) + " " + strings.Join(args, " ")
 	if err != nil {
@@ -170,30 +216,6 @@ func run(t *testing.T, dir, name string, args ...string) string {
 		t.Logf("$ %s\n%s", line, out)
 	}
 	return string(out)
-}
-
-func copyDir(t *testing.T, from, to string) {
-	t.Helper()
-	err := filepath.WalkDir(from, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(from, path)
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			return os.MkdirAll(filepath.Join(to, rel), 0o750)
-		}
-		data, err := os.ReadFile(path) //nolint:gosec // the fixture under testdata
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(filepath.Join(to, rel), data, 0o600) //nolint:gosec // into the test's temp dir
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
 }
 
 func read(t *testing.T, path string) string {

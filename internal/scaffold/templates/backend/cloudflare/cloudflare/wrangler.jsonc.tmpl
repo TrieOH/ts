@@ -1,0 +1,121 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "{{.Name}}-api",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-10-19",
+	// Workers Caching in front of reads only (ADR-0020): the gateway (default
+	// entrypoint) runs on every request, Cached keeps what the backend marks
+	// shareable.
+	"exports": {
+		"Cached": { "type": "worker", "cache": { "enabled": true } }
+	},
+	"observability": {
+		"enabled": true,
+		// exported to Grafana Cloud only (persist: false); destinations are account-level (Workers Observability)
+		"traces": { "enabled": true, "destinations": ["grafana-traces"], "persist": false },
+		"logs": { "enabled": true, "destinations": ["grafana-logs"], "persist": false }
+	},
+	"routes": [{ "pattern": "api.{{.Name}}.trieoh.com", "custom_domain": true }],
+
+	"containers": [
+		{
+			"class_name": "{{.Title}}Container",
+			"image": "../Dockerfile",
+			// The Dockerfile copies the Go workspace, so it builds from the repo root.
+			"image_build_context": "{{.BuildContext}}",
+			"instance_type": "lite",
+			"max_instances": 1,
+			// Next to Neon (São Paulo).
+			"constraints": { "regions": ["SAM"] }
+		}
+	],
+	// Shared awake-time pool that caps container spend (lib/ts/container-budget).
+	"kv_namespaces": [{ "binding": "BUDGET", "id": "{{.BudgetKV}}" }],
+	// One data point per request that had to start the container (@trieoh/container-budget).
+	"analytics_engine_datasets": [
+		{ "binding": "COLD_STARTS", "dataset": "container_cold_starts" },
+		{ "binding": "EDGE_CACHE", "dataset": "edge_cache_reads" }
+	],
+	"durable_objects": {
+		"bindings": [{ "name": "{{.Upper}}", "class_name": "{{.Title}}Container" }]
+	},
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["{{.Title}}Container"] }],
+{{- if .Jobs}}
+
+	// Background jobs: the container enqueues through the producer, the
+	// consumer delivers each job back to the container's /_jobs and applies
+	// the outcome it answers. A job the container never answered for lands
+	// on the dead-letter queue, whose consumer delivers it dead, so the
+	// container still runs its give-up.
+	"queues": {
+		"producers": [{ "queue": "{{.Name}}-jobs", "binding": "JOBS" }],
+		"consumers": [
+			{
+				"queue": "{{.Name}}-jobs",
+				"max_batch_size": 10,
+				"max_retries": 10,
+				"dead_letter_queue": "{{.Name}}-jobs-dlq"
+			},
+			{
+				"queue": "{{.Name}}-jobs-dlq",
+				"max_batch_size": 10,
+				"max_retries": 10
+			}
+		]
+	},
+
+	// Periodic jobs; must match PERIODIC in src/index.ts.
+	"triggers": { "crons": [] },
+{{- end}}
+
+	// Every string binding, var or secret, reaches the container as an
+	// environment variable (src/index.ts); the keys are those of
+	// .example.env{{if .Jobs}}, minus JOBS_URL{{end}}. Public config lives here,
+	// reviewed with the code.
+	"vars": {
+		// Keeps the Go heap under the lite instance's 256 MiB (Container only).
+		"GOMEMLIMIT": "200MiB",
+		"APP_NAME": "{{.Title}}",
+		"API_URL": "https://api.{{.Name}}.trieoh.com",
+		"CORS_ALLOWED_ORIGINS": "https://{{.Name}}.trieoh.com,https://portal.trieoh.com",
+		"CORS_ALLOWED_HEADERS": "Content-Type,X-Request-ID{{if .Auth}},Authorization,X-API-KEY{{end}}",
+{{- if .Auth}}
+		"IDENTITY_X_URL": "https://api.identityx.trieoh.com",
+		"IDENTITY_X_PROJECT_ID": "",
+{{- end}}
+{{- if .Email}}
+		"SMTP_HOST": "smtp.mx.cloudflare.net",
+		"SMTP_PORT": "465",
+		"SMTP_FROM": "{{.Name}}@trieoh.com",
+		"SMTP_TLS": "true",
+		"SMTP_MONTHLY_LIMIT": "1000",
+{{- end}}
+		// Grafana Cloud OTLP gateway; the container appends /v1/<signal> (kit/telemetry).
+		"OTEL_EXPORTER_OTLP_ENDPOINT": "https://otlp-gateway-prod-sa-east-1.grafana.net/otlp",
+		// <svc>-container in Grafana, next to the <svc>-api Worker and the <svc> front; APP_NAME stays the product name (emails, UI)
+		"OTEL_SERVICE_NAME": "{{.Name}}-container",
+	},
+	// Credentials are Worker secrets, set one at a time with
+	// `wrangler secret put NAME` and kept across deploys. Listing them makes
+	// `wrangler types` type them without reading a local .dev.vars/.env.
+	"secrets": {
+		"required": [
+{{- if .DB}}
+			"{{.EnvPrefix}}POSTGRES_HOST",
+			"{{.EnvPrefix}}POSTGRES_PORT",
+			"{{.EnvPrefix}}POSTGRES_DB",
+			"{{.EnvPrefix}}POSTGRES_USER",
+			"{{.EnvPrefix}}POSTGRES_PASSWORD",
+{{- end}}
+{{- if .Auth}}
+			"IDENTITY_X_API_KEY",
+{{- end}}
+{{- if .Email}}
+			"SMTP_USERNAME",
+			"SMTP_PASSWORD",
+{{- end}}
+			// Authorization=Basic%20<base64(instanceID:token)>, from the stack's OpenTelemetry page.
+			"OTEL_EXPORTER_OTLP_HEADERS",
+		],
+	},
+}

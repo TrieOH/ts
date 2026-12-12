@@ -1,0 +1,52 @@
+# Versions come from tools.versions: GO_VERSION as a build arg (compose and
+# the deploy workflow pass it){{if .DB}}, the codegen tools by sourcing the file{{end}}.
+ARG GO_VERSION
+FROM golang:${GO_VERSION:?build-through-just-or-pass-GO_VERSION-from-tools.versions} AS builder
+ARG TARGETARCH
+WORKDIR /app
+{{- if .DB}}
+COPY tools.versions ./
+RUN --mount=type=cache,id=go-mod,target=/go/pkg/mod,sharing=locked \
+    . ./tools.versions && \
+    curl -sSfL "https://downloads.sqlc.dev/sqlc_${SQLC_VERSION}_linux_${TARGETARCH}.tar.gz" | tar -xz -C /go/bin sqlc
+{{- end}}
+# --- Dependency layer ---
+COPY {{.Docker.Work}} ./
+{{- range .Docker.Mods}}
+COPY {{.}}
+{{- end}}
+RUN --mount=type=cache,id=go-mod,target=/go/pkg/mod,sharing=locked \
+    go mod download
+# --- Source layer ---
+{{- range .Docker.Sources}}
+COPY {{.}}
+{{- end}}
+WORKDIR /app/{{.Docker.Self}}
+# The release tag's version, stamped into the bundled spec's info.version
+# (ts gen); compose leaves it empty, keeping the placeholder.
+ARG SPEC_VERSION
+RUN --mount=type=cache,id=go-mod,target=/go/pkg/mod,sharing=locked \
+    --mount=type=cache,id=go-build,target=/root/.cache/go-build,sharing=locked \
+    go run github.com/TrieOH/ts/cmd/ts gen .
+RUN --mount=type=cache,id=go-mod,target=/go/pkg/mod,sharing=locked \
+    --mount=type=cache,id=go-build,target=/root/.cache/go-build,sharing=locked \
+    CGO_ENABLED=0 GOOS=linux go build -o {{.Name}} ./cmd/{{.Name}}
+{{- if .Docker.Healthcheck}}
+
+# Static health probe for the distroless runtime (no shell/wget/curl there).
+RUN CGO_ENABLED=0 GOOS=linux go build -o /healthcheck {{.Docker.Healthcheck}}
+{{- end}}
+
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+WORKDIR /app
+COPY --from=builder /app/{{.Docker.Self}}/{{.Name}} .
+{{- if .Docker.Healthcheck}}
+COPY --from=builder /healthcheck /usr/local/bin/healthcheck
+{{- end}}
+USER nonroot:nonroot
+EXPOSE 8080
+ENV PORT=8080
+{{- if .Docker.Healthcheck}}
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD ["/usr/local/bin/healthcheck"]
+{{- end}}
+CMD ["./{{.Name}}"]

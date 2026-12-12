@@ -1,16 +1,13 @@
 package scaffold
 
 import (
-	"bytes"
 	"embed"
 	"errors"
 	"fmt"
-	"go/format"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"text/template"
 
 	"github.com/TrieOH/ts/internal/layout"
 )
@@ -35,9 +32,10 @@ type featureData struct {
 
 // AddFeature writes a feature with no routes yet: its spec.yml (with a
 // component for its model), Operations and a test, models/<name>.go, and
-// with the db part its repo, port and queries file; with problems too, its
-// not-found error. It returns the files it wrote. Build wires the feature
-// once it has a route (ts add route runs Wire).
+// with the db part its table's migration, repo, port and queries file (one
+// query, by id); with problems too, its not-found error. It returns the
+// files it wrote. Build wires the feature once it has a route (ts add route
+// runs Wire).
 func AddFeature(root, name string) ([]string, error) {
 	if !featureName.MatchString(name) {
 		return nil, fmt.Errorf("feature name %q: lowercase words joined by underscores, plural, like widgets or api_keys", name)
@@ -94,6 +92,13 @@ func AddFeature(root, name string) ([]string, error) {
 		}
 	}
 	var written []string
+	if db {
+		rel, err := tableMigration(root, d)
+		if err != nil {
+			return nil, err
+		}
+		written = append(written, rel)
+	}
 	for rel, tmpl := range files {
 		src, err := render(tmpl, d)
 		if err != nil {
@@ -124,23 +129,25 @@ func AddFeature(root, name string) ([]string, error) {
 	return written, nil
 }
 
-// render fills a feature template; Go comes out gofmt'd.
+// tableMigration writes the feature's table, so its first query has
+// something to select from, and returns the migration's path.
+func tableMigration(root string, d featureData) (string, error) {
+	path, err := Migration(root, "create_"+d.Name)
+	if err != nil {
+		return "", err
+	}
+	src, err := render("migration.sql.tmpl", d)
+	if err != nil {
+		return "", err
+	}
+	err = os.WriteFile(path, src, 0o644) //nolint:gosec // source, readable like the rest of the tree
+	if err != nil {
+		return "", err
+	}
+	return filepath.Rel(root, path)
+}
+
+// render fills a feature template.
 func render(name string, d featureData) ([]byte, error) {
-	t, err := template.ParseFS(templates, "templates/feature/"+name)
-	if err != nil {
-		return nil, err
-	}
-	var b bytes.Buffer
-	err = t.Execute(&b, d)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", name, err)
-	}
-	if strings.HasSuffix(name, ".go.tmpl") {
-		out, err := format.Source(b.Bytes())
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w\n%s", name, err, b.String())
-		}
-		return out, nil
-	}
-	return b.Bytes(), nil
+	return renderFile("templates/feature/"+name, d)
 }

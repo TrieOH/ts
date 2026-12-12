@@ -1,0 +1,57 @@
+package main
+
+import (
+	spec "{{.Module}}"
+	"{{.Module}}/internal/app"
+	"{{.Module}}/internal/config"
+{{- if .Problems}}
+	"{{.Module}}/internal/problems"
+{{- end}}
+
+	"github.com/TrieOH/ts/kit/backend"
+{{- if .Email}}
+	"github.com/TrieOH/ts/kit/backend/email"
+{{- end}}
+{{- if .Auth}}
+	"github.com/TrieOH/ts/kit/backend/identityx"
+{{- end}}
+{{- if .Jobs}}
+	"github.com/TrieOH/ts/kit/backend/jobs"
+{{- end}}
+{{- if .DB}}
+	"github.com/TrieOH/ts/kit/backend/postgres"
+{{- end}}
+	libconfig "github.com/TrieOH/ts/kit/config"
+	"github.com/TrieOH/ts/kit/errx"
+)
+
+func main() {
+	cfg := libconfig.Load[config.Config]()
+	errx.Exit(backend.Run(backend.App{
+		Name:   cfg.AppName,
+		Spec:   spec.OpenAPISpec,
+		Server: cfg.Server,
+		CORS:   cfg.CORS,
+{{- if or .DB .Auth .Email .Jobs}}
+		Modules: []backend.Module{
+{{- if .DB}}
+			postgres.Module(cfg.Postgres, {{if .Problems}}problems.Constraints(){{else}}nil{{end}}),
+{{- end}}
+{{- if .Auth}}
+			identityx.Module(cfg.IdentityX),
+{{- end}}
+{{- if .Email}}
+			email.Module(cfg.SMTP),
+{{- end}}
+{{- if .Jobs}}
+			jobs.Module(cfg.Jobs),
+{{- end}}
+		},
+{{- end}}
+		Build: app.Build,
+{{- if .Problems}}
+		Errors:   problems.Mapper(nil),
+		Problems: problems.Docs,
+{{- end}}
+	}), "{{.Name}} exited with error")
+}

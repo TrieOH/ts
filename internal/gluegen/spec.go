@@ -23,6 +23,9 @@ type feat struct {
 
 func readFeatures(dir string) ([]feat, error) {
 	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil, nil // a new Backend, no feature yet
+	}
 	if err != nil {
 		return nil, err
 	}

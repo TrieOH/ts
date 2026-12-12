@@ -6,6 +6,7 @@
 package gen
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -74,6 +75,12 @@ func Prepare(ctx context.Context, root string) error {
 	if err != nil {
 		return err
 	}
+	// Before gluegen loads the bindings, which may import it for the first
+	// time.
+	err = requireRuntime(ctx, root)
+	if err != nil {
+		return fmt.Errorf("require %s: %w", oapiRuntimeModule, err)
+	}
 	err = gluegen.Run(root, false)
 	if err != nil {
 		return fmt.Errorf("gluegen: %w", err)
@@ -81,10 +88,6 @@ func Prepare(ctx context.Context, root string) error {
 	err = strictmount.Run(root, at(filepath.Join(layout.OpenAPIDir, "mount.gen.go")), at(filepath.Join(layout.AppDir, "server.gen.go")))
 	if err != nil {
 		return fmt.Errorf("strictmount: %w", err)
-	}
-	err = requireRuntime(ctx, root)
-	if err != nil {
-		return fmt.Errorf("require %s: %w", oapiRuntimeModule, err)
 	}
 	return nil
 }
@@ -99,6 +102,10 @@ func queries(ctx context.Context, root string) error {
 	if err != nil {
 		return fmt.Errorf("sqlc: the db part needs %s: %w", layout.SQLCFile, err)
 	}
+	found, err := hasQueries(root)
+	if err != nil || !found {
+		return err // sqlc refuses to run without one; a new Backend has none yet
+	}
 	_, err = exec.LookPath("sqlc")
 	if err != nil {
 		return errors.New("sqlc: not found on PATH; install it (https://docs.sqlc.dev/en/latest/overview/install.html)")
@@ -110,9 +117,32 @@ func queries(ctx context.Context, root string) error {
 	return nil
 }
 
+// hasQueries reports whether any file in the queries folder declares a
+// query.
+func hasQueries(root string) (bool, error) {
+	files, err := filepath.Glob(filepath.Join(root, layout.QueriesDir, "*.sql"))
+	if err != nil {
+		return false, err
+	}
+	for _, f := range files {
+		src, err := os.ReadFile(f) //nolint:gosec // the Backend's own queries
+		if err != nil {
+			return false, err
+		}
+		if bytes.Contains(src, []byte("-- name:")) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // requireRuntime adds oapi-codegen's runtime to the Backend's go.mod when it
 // is missing.
 func requireRuntime(ctx context.Context, root string) error {
+	used, err := importsRuntime(filepath.Join(root, layout.OpenAPIDir))
+	if err != nil || !used {
+		return err // bindings with no operation yet don't; tidy would drop it
+	}
 	path := filepath.Join(root, "go.mod")
 	data, err := os.ReadFile(path) //nolint:gosec // the Backend's own go.mod
 	if err != nil {
@@ -128,6 +158,25 @@ func requireRuntime(ctx context.Context, root string) error {
 		}
 	}
 	return command(ctx, root, "go", "get", oapiRuntimeModule+"@v"+oapiRuntimeVersion)
+}
+
+// importsRuntime reports whether the generated bindings in dir import
+// oapi-codegen's runtime.
+func importsRuntime(dir string) (bool, error) {
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		return false, err
+	}
+	for _, f := range files {
+		src, err := os.ReadFile(f) //nolint:gosec // generated bindings
+		if err != nil {
+			return false, err
+		}
+		if bytes.Contains(src, []byte(`"`+oapiRuntimeModule)) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // command runs name in dir, its output going to ours.

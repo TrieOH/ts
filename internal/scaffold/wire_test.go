@@ -134,3 +134,44 @@ func TestAddFeatureWithoutParts(t *testing.T) {
 		t.Error("the same feature was written twice")
 	}
 }
+
+// A new Backend's Build calls newServer() and has no q: the first feature
+// with a repo opens the call and brings q along.
+func TestWireOpensAnEmptyCallAndAddsQ(t *testing.T) {
+	root := wireRoot(t, `package app
+
+import "Svc/internal/openapi"
+
+func Build(d *backend.Deps) {
+	srv := newServer()
+	openapi.Mount(srv)
+}
+`)
+	err := os.MkdirAll(filepath.Join(root, layout.DBDir), 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.WriteFile(filepath.Join(root, "go.mod"), []byte("module Svc\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wired, err := Wire(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(wired) != 3 {
+		t.Errorf("wired %v, want all three", wired)
+	}
+	got, err := os.ReadFile(filepath.Join(root, layout.AppDir, "build.go")) //nolint:gosec // the test's own file
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"\tq := sqlc.New(d.DB)\n\tsrv := newServer(\n\t\talpha.NewHandlers(alpha.New(alpha.Deps{})),\n\t\tbeta.NewHandlers(beta.New(beta.Deps{Betas: beta.NewRepo(q)})),\n\t\tgam.NewHandlers(gam.New(gam.Deps{})),\n\t)\n\topenapi.Mount(srv)",
+		"\t\"Svc/internal/sqlc\"\n",
+	} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("build.go lacks %q:\n%s", want, got)
+		}
+	}
+}

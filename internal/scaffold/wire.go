@@ -60,19 +60,79 @@ func Wire(root string) ([]string, error) {
 		return nil, err
 	}
 	hasQ := bytes.Contains(src, []byte("q := sqlc.New("))
+	addQ := false
+	if !hasQ {
+		addQ, err = needsQ(root, params, missing)
+		if err != nil {
+			return nil, err
+		}
+		hasQ = addQ
+	}
 	exprs := make([]string, len(params))
 	for _, i := range missing {
 		exprs[i] = wireExpr(root, params[i].pkg, hasQ)
 	}
-	if !oneArgPerLine(fset, call) {
+	lines := strings.Split(string(src), "\n")
+	var edited []string
+	switch {
+	case len(call.Args) == 0:
+		edited = openCall(lines, fset, call, missing, exprs)
+	case oneArgPerLine(fset, call):
+		edited = insertArgs(lines, fset, call, params, passed, missing, exprs)
+	default:
 		var b strings.Builder
+		if addQ {
+			b.WriteString("\tq := sqlc.New(d.DB) // before the call\n")
+		}
 		for _, i := range missing {
 			b.WriteString("\t" + exprs[i] + ",\n")
 		}
 		return nil, fmt.Errorf("%w: pass these to newServer in %s, at their place in folder order:\n%s", ErrWireByHand, path, b.String())
 	}
-	edited := insertArgs(strings.Split(string(src), "\n"), fset, call, params, passed, missing, exprs)
-	return writeWired(path, edited, params, missing)
+	var imports []string
+	if addQ {
+		// Above the statement holding the call, at its indent.
+		at := fset.Position(call.Pos()).Line - 1
+		edited = slices.Insert(edited, at, leadingSpace(edited[at])+"q := sqlc.New(d.DB)")
+		module, err := layout.Module(root)
+		if err != nil {
+			return nil, err
+		}
+		imports = append(imports, module+"/internal/sqlc")
+	}
+	return writeWired(path, []byte(strings.Join(edited, "\n")), params, missing, imports)
+}
+
+// needsQ reports whether Build must open a q for the missing features: a
+// new Backend's Build has none until its first feature with a repo.
+func needsQ(root string, params []param, missing []int) (bool, error) {
+	db, err := layout.HasDB(root)
+	if err != nil || !db {
+		return false, err
+	}
+	for _, i := range missing {
+		if repoField(filepath.Join(root, layout.FeaturesDir, params[i].pkg)) != "" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func leadingSpace(line string) string { return line[:len(line)-len(strings.TrimLeft(line, " \t"))] }
+
+// openCall turns an empty newServer() into one argument per line.
+func openCall(lines []string, fset *token.FileSet, call *ast.CallExpr, missing []int, exprs []string) []string {
+	lp, rp := fset.Position(call.Lparen), fset.Position(call.Rparen)
+	at := lp.Line - 1
+	line := lines[at]
+	indent := leadingSpace(line)
+	args := make([]string, 0, len(missing)+2)
+	args = append(args, line[:lp.Column]) // up to and with the (
+	for _, i := range missing {
+		args = append(args, indent+"\t"+exprs[i]+",")
+	}
+	args = append(args, indent+line[rp.Column-1:])
+	return slices.Concat(lines[:at], args, lines[rp.Line:])
 }
 
 // oneArgPerLine reports whether the call has each argument on its own line,
@@ -92,10 +152,9 @@ func oneArgPerLine(fset *token.FileSet, call *ast.CallExpr) bool {
 
 // insertArgs puts each missing argument before the next passed one in
 // newServer's order, or before the closing parenthesis.
-func insertArgs(lines []string, fset *token.FileSet, call *ast.CallExpr, params []param, passed map[string]int, missing []int, exprs []string) []byte {
+func insertArgs(lines []string, fset *token.FileSet, call *ast.CallExpr, params []param, passed map[string]int, missing []int, exprs []string) []string {
 	line := func(p token.Pos) int { return fset.Position(p).Line }
-	first := lines[line(call.Args[0].Pos())-1]
-	indent := first[:len(first)-len(strings.TrimLeft(first, " \t"))]
+	indent := leadingSpace(lines[line(call.Args[0].Pos())-1])
 	type insert struct {
 		at   int // insert before this 0-based line
 		text string
@@ -122,12 +181,12 @@ func insertArgs(lines []string, fset *token.FileSet, call *ast.CallExpr, params 
 		}
 		lines = append(lines[:at], append(group, lines[at:]...)...)
 	}
-	return []byte(strings.Join(lines, "\n"))
+	return lines
 }
 
 // writeWired adds the wired features' imports to the edited file, formats
 // and writes it, and returns the features.
-func writeWired(path string, edited []byte, params []param, missing []int) ([]string, error) {
+func writeWired(path string, edited []byte, params []param, missing []int, imports []string) ([]string, error) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, path, edited, parser.ParseComments)
 	if err != nil {
@@ -141,6 +200,9 @@ func writeWired(path string, edited []byte, params []param, missing []int) ([]st
 		}
 		astutil.AddNamedImport(fset, file, name, params[i].path)
 		wired = append(wired, filepath.Base(params[i].path))
+	}
+	for _, imp := range imports {
+		astutil.AddImport(fset, file, imp)
 	}
 	var out bytes.Buffer
 	err = format.Node(&out, fset, file)
