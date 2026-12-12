@@ -1,0 +1,47 @@
+set shell := ["bash", "-cu"]
+
+# Every recipe is `just <command> [args]`, e.g. `just run [[.Backend]]`.
+
+# The ts checkout go.work takes the kit from; `just ts` builds ts from it
+# until ts is published.
+ts_src := "[[.TSSrc]]"
+
+default:
+    @just --list
+
+# Run ts in the current folder, e.g. `just ts add feature widgets` inside a
+# Backend.
+[no-cd]
+ts *ARGS:
+    @go build -C "{{join(justfile_directory(), ts_src)}}" -o "{{justfile_directory()}}/.bin/ts" ./cmd/ts
+    @"{{justfile_directory()}}/.bin/ts" {{ARGS}}
+
+# Make another Backend in api/, e.g. `just new-backend billing --db`.
+new-backend NAME *PARTS:
+    @just ts new backend "api/{{NAME}}" {{PARTS}}
+
+# Generate every Backend, or the ones named (api/<name>).
+gen *DIRS:
+    @just ts gen {{DIRS}}
+
+# Run a Backend with its .env, e.g. `just run [[.Backend]]`.
+run SVC:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd "api/{{SVC}}"
+    if [ -f .env ]; then set -a; source .env; set +a; fi
+    go run "./cmd/{{SVC}}"
+
+# Go tests of every Backend; arguments go to go test, e.g. `just test -short`.
+test *ARGS:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    pkgs=()
+    for mod in api/*/go.mod; do pkgs+=("./$(dirname "$mod")/..."); done
+    go test {{ARGS}} "${pkgs[@]}"
+
+# go mod tidy in every Backend.
+tidy:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for mod in api/*/go.mod; do (cd "$(dirname "$mod")" && go mod tidy); done

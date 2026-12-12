@@ -3,7 +3,8 @@
 // Package smoke is the scaffold smoke test (ADR-0025): in a temp Go
 // workspace that uses this checkout's kit, it makes Backends with
 // `ts new backend`, runs the `ts add` scaffolders on them, then `ts gen`,
-// `go build`, `go vet` and `go test`. Everything a scaffolder writes must
+// `go build`, `go vet` and `go test`; and it makes a repo with
+// `ts new app` and works in it through its justfile. Everything a scaffolder writes must
 // pass them the moment it is written, for every combination of parts.
 //
 // It is slow and needs sqlc on PATH and the Go module cache (or the
@@ -37,6 +38,10 @@ func TestSmoke(t *testing.T) {
 	t.Run("scaffold", func(t *testing.T) {
 		t.Parallel()
 		scaffoldAll(t, tsBin)
+	})
+	t.Run("app", func(t *testing.T) {
+		t.Parallel()
+		newApp(t, tsBin)
 	})
 
 	// Every part off, every part on, and each part alone.
@@ -223,6 +228,39 @@ func TestStubAnswers501(t *testing.T) {
 		if !strings.Contains(gen, want) {
 			t.Errorf("errs.gen.go lacks %s", want)
 		}
+	}
+}
+
+// newApp makes a repo with ts new app, then works in it through its
+// justfile, as its README says to.
+func newApp(t *testing.T, tsBin string) {
+	t.Helper()
+	kit, err := filepath.Abs("../../kit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := filepath.Join(workDir(t), "shop")
+	run(t, ".", tsBin, "new", "app", app, "--kit", kit, "--backend", "shopd", "--problems", "--db")
+	backend := filepath.Join(app, "api", "shopd")
+	check(t, backend)
+	for _, p := range []string{".git", "justfile", "README.md", ".gitignore", "api/problems.yml"} {
+		if _, err := os.Stat(filepath.Join(app, p)); err != nil {
+			t.Errorf("ts new app didn't make %s: %v", p, err)
+		}
+	}
+	_, err = exec.LookPath("just")
+	if err != nil {
+		t.Log("no just on PATH; skipping the justfile")
+		return
+	}
+	run(t, backend, "just", "ts", "add", "feature", "widgets")
+	run(t, backend, "just", "ts", "add", "route", "widgets", "GET", "/widgets/{widget_id}", "--response", "Widget")
+	run(t, app, "just", "new-backend", "billing")
+	run(t, app, "just", "gen")
+	run(t, app, "just", "tidy")
+	out := run(t, app, "just", "test")
+	if !strings.Contains(out, "shopd/internal/features/widgets") {
+		t.Errorf("just test didn't test the widgets feature:\n%s", out)
 	}
 }
 

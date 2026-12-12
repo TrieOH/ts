@@ -215,21 +215,7 @@ func NewBackend(w *Workspace, dir, module string, parts Parts) ([]string, error)
 			return nil, err
 		}
 	}
-	written := make([]string, 0, len(files))
-	for rel, src := range files {
-		p := filepath.Join(dir, rel)
-		err = os.MkdirAll(filepath.Dir(p), 0o750)
-		if err != nil {
-			return written, err
-		}
-		err = os.WriteFile(p, src, 0o644) //nolint:gosec // source, readable like the rest of the tree
-		if err != nil {
-			return written, err
-		}
-		written = append(written, rel)
-	}
-	slices.Sort(written)
-	return written, nil
+	return writeFiles(dir, files)
 }
 
 // renderParts renders the core and the parts that are on. email has no
@@ -330,10 +316,7 @@ func goMod(w *Workspace, dir, module string) ([]byte, error) {
 	if w.file.Go != nil {
 		goVersion = w.file.Go.Version
 	}
-	relTo := func(abs string) (string, error) {
-		r, err := filepath.Rel(dir, abs)
-		return filepath.ToSlash(r), err
-	}
+	relTo := func(abs string) (string, error) { return relPath(dir, abs) }
 	kitRel, err := relTo(w.kit)
 	if err != nil {
 		return nil, err

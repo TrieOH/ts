@@ -1,0 +1,42 @@
+# [[.Title]]
+
+Go Backends made with `ts`: each one is a folder in `api/`, starting with `api/[[.Backend]]`.
+
+## What you need
+
+- Go and [just](https://just.systems).
+- With the db part: [sqlc](https://sqlc.dev) for `just gen`, and a Postgres to run against.
+- With the cloudflare part: pnpm, for the Worker in `api/<name>/cloudflare`.
+- A ts checkout at `[[.TSSrc]]` (more below).
+
+## First run
+
+```sh
+cp api/[[.Backend]]/.example.env api/[[.Backend]]/.env   # then fill it in
+just run [[.Backend]]
+```
+
+The Backend answers `GET /health` and serves its OpenAPI spec at `GET /docs/openapi.yml` (on `PORT`, 8080 by default).
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `just gen` | Generates every Backend (sqlc, the bundled spec, the problems package, the bindings and their glue). Run it after changing a spec, a problems file or a query. |
+| `just run <name>` | Runs a Backend with its `.env`. |
+| `just test` | Runs every Backend's Go tests. |
+| `just tidy` | Runs `go mod tidy` in every Backend. |
+| `just new-backend <name> [--db ...]` | Makes another Backend in `api/`. |
+| `just ts <args>` | Runs ts in the current folder. Inside a Backend: `just ts add feature <name>`, `just ts add route <feature> GET /things/{thing_id}`, `just ts add migration <name>`, `just ts add problem <slug> ...`, `just ts add <part>`. `just ts help` lists them all. |
+
+## Layout
+
+- `api/<name>/`: a Backend. `api-spec.yml` is its root spec, each feature lives in `internal/features/<feature>/` with its own `spec.yml`, and `internal/app/build.go` wires them.
+- `api/problems.yml`: the problems every Backend shares (with the problems part).
+- `go.work`: the workspace. It lists every Backend and the kit.
+
+## Until ts is published
+
+The kit and the ts command come from a local checkout: `go.work` uses the kit at `[[.Kit]]`, and `just ts` builds ts from `[[.TSSrc]]`. Each Backend's `go.mod` replaces the kit with the same folder. If you move this repo or the checkout, update the `use` line in `go.work`, `ts_src` in the `justfile` and the `replace` lines in each Backend's `go.mod`.
+
+A Backend's Docker image builds from this repo's root, which doesn't hold the kit yet, so images build once ts is published.

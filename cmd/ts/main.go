@@ -1,6 +1,7 @@
 // Command ts makes and generates Go backends (ADR-0025).
 //
 //	ts new backend <dir> [--part...] a new Backend, with the parts named
+//	ts new app <dir> [--part...]     a repo with one Backend
 //	ts gen [--spec-only] [dir...]   generate each Backend: the one you're
 //	                                in, or every Backend below the current
 //	                                folder; or the ones named
@@ -43,6 +44,12 @@ commands:
       terminal. It joins the go.work above it, which must use the kit, gets
       generated and tidied, and builds right away. With problems, a repo
       without ../problems.yml gets one.
+  new app <dir> [--kit K] [--backend B] [--module M] [--problems] [--db] ...
+      write a repo at <dir>: a go.work using the kit, a justfile, a README
+      and a .gitignore, then its first Backend, api/<B> (default: the
+      folder's name), as new backend makes it. Until ts is published the
+      kit comes from a checkout: K, or the kit of the go.work around the
+      current folder. It becomes a git repo unless it sits inside one.
   gen [--spec-only] [dir...]
       generate each Backend: the one you're in, or every Backend below the
       current folder; or the ones named. --spec-only writes only the bundled
@@ -342,14 +349,19 @@ func wire(root string) error {
 }
 
 func runNew(ctx context.Context, args []string) error {
-	if len(args) == 0 || args[0] != "backend" {
-		return errors.New("usage: ts new backend <dir> [flags]; see ts help")
+	if len(args) == 0 || args[0] != "backend" && args[0] != "app" {
+		return errors.New("usage: ts new backend|app <dir> [flags]; see ts help")
 	}
+	what := args[0]
 	var parts scaffold.Parts
-	var module string
+	var module, kit, backend string
 	picked := false
-	fs := flag.NewFlagSet("ts new backend", flag.ContinueOnError)
-	fs.StringVar(&module, "module", "", "the Go module (default: the folder's name)")
+	fs := flag.NewFlagSet("ts new "+what, flag.ContinueOnError)
+	fs.StringVar(&module, "module", "", "the Backend's Go module (default: its folder's name)")
+	if what == "app" {
+		fs.StringVar(&kit, "kit", "", "the ts checkout's kit folder (default: the kit of the go.work around the current folder)")
+		fs.StringVar(&backend, "backend", "", "the first Backend's name (default: the app's folder name)")
+	}
 	for _, name := range scaffold.PartNames {
 		fs.BoolFunc(name, "turn the "+name+" part on", func(string) error {
 			picked = true
@@ -361,11 +373,22 @@ func runNew(ctx context.Context, args []string) error {
 		return err
 	}
 	if len(positional) != 1 {
-		return errors.New("usage: ts new backend <dir> [flags]; see ts help")
+		return fmt.Errorf("usage: ts new %s <dir> [flags]; see ts help", what)
 	}
 	dir, err := filepath.Abs(positional[0])
 	if err != nil {
 		return err
+	}
+	if what == "app" {
+		if kit == "" {
+			kit, err = scaffold.FindKit(".")
+			if err != nil {
+				return err
+			}
+		}
+		if backend == "" {
+			backend = filepath.Base(dir)
+		}
 	}
 	if !picked && interactive() {
 		parts, err = askParts()
@@ -373,6 +396,26 @@ func runNew(ctx context.Context, args []string) error {
 			return err
 		}
 	}
+	if what == "backend" {
+		return newBackend(ctx, dir, module, parts)
+	}
+	files, err := scaffold.NewApp(dir, kit, backend)
+	for _, f := range files {
+		fmt.Println("wrote", f)
+	}
+	if err != nil {
+		return err
+	}
+	err = newBackend(ctx, filepath.Join(dir, "api", backend), module, parts)
+	if err != nil {
+		return err
+	}
+	return gitInit(ctx, dir)
+}
+
+// newBackend makes a Backend at dir in the go.work above it, generated,
+// tidied and building.
+func newBackend(ctx context.Context, dir, module string, parts scaffold.Parts) error {
 	w, err := scaffold.FindWorkspace(filepath.Dir(dir))
 	if err != nil {
 		return err
@@ -404,6 +447,25 @@ func runNew(ctx context.Context, args []string) error {
 	if parts.Cloudflare {
 		fmt.Println("      pnpm install, for the Worker in", filepath.Join(self, "cloudflare"))
 	}
+	return nil
+}
+
+// gitInit makes the new app a git repo, unless it sits inside one already
+// or git isn't installed.
+func gitInit(ctx context.Context, dir string) error {
+	_, err := exec.LookPath("git")
+	if err != nil {
+		return nil //nolint:nilerr // no git, no repo; nothing else depends on it
+	}
+	inside := exec.CommandContext(ctx, "git", "-C", filepath.Dir(dir), "rev-parse", "--is-inside-work-tree") //nolint:gosec // git, on the folder ts was asked to write
+	if inside.Run() == nil {
+		return nil
+	}
+	err = run(ctx, dir, "git", "init", "--quiet")
+	if err != nil {
+		return err
+	}
+	fmt.Println("made", filepath.Base(dir), "a git repo")
 	return nil
 }
 

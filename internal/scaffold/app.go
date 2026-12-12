@@ -1,0 +1,190 @@
+package scaffold
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"text/template"
+
+	"golang.org/x/mod/modfile"
+)
+
+// appData fills the app templates. Their delimiters are [[ ]], since the
+// justfile's own are {{ }}.
+type appData struct {
+	Name    string // the repo's folder
+	Title   string
+	Backend string // the first Backend, api/<Backend>
+	Go      string // go.work's go version: the kit's
+	Kit     string // the kit's folder, relative to the repo
+	TSSrc   string // the ts module's folder (the kit's parent), relative to the repo
+}
+
+// FindKit finds the kit a new app takes: the kit module among the go.work
+// modules around dir (run from a ts checkout, or a repo using one).
+func FindKit(dir string) (string, error) {
+	w, err := FindWorkspace(dir)
+	if err != nil {
+		return "", fmt.Errorf("%w; or name the kit with --kit", err)
+	}
+	return w.kit, nil
+}
+
+// NewApp writes a repo at dir for Backends that use the kit at kit: a
+// go.work using the kit, a justfile, a README and a .gitignore. backend
+// names the first Backend, which the caller then makes in api/<backend>
+// (ts new app does). Until ts is published the kit comes from a checkout,
+// and the justfile builds ts from the same one. It returns the files it
+// wrote, relative to dir.
+func NewApp(dir, kit, backend string) ([]string, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	kit, err = filepath.Abs(kit)
+	if err != nil {
+		return nil, err
+	}
+	if !backendName.MatchString(backend) {
+		return nil, fmt.Errorf("backend name %q: one lowercase word, letters and digits, like shopd (name it with --backend)", backend)
+	}
+	_, err = os.Stat(dir)
+	if err == nil {
+		return nil, fmt.Errorf("%s already exists", dir)
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	goVersion, err := kitGo(kit)
+	if err != nil {
+		return nil, err
+	}
+	name := filepath.Base(dir)
+	d := appData{
+		Name:    name,
+		Title:   strings.ToUpper(name[:1]) + name[1:],
+		Backend: backend,
+		Go:      goVersion,
+	}
+	d.Kit, err = relPath(dir, kit)
+	if err != nil {
+		return nil, err
+	}
+	d.TSSrc, err = relPath(dir, filepath.Dir(kit))
+	if err != nil {
+		return nil, err
+	}
+
+	files, err := appFiles(d)
+	if err != nil {
+		return nil, err
+	}
+	return writeFiles(dir, files)
+}
+
+// kitGo checks that kit is the kit module inside a ts checkout (the
+// justfile builds ts from its parent) and returns its go version.
+func kitGo(kit string) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(kit, "go.mod")) //nolint:gosec // the kit's go.mod
+	if err != nil {
+		return "", fmt.Errorf("the kit at %s: %w", kit, err)
+	}
+	mod, err := modfile.Parse("go.mod", raw, nil)
+	if err != nil {
+		return "", err
+	}
+	if mod.Module == nil || mod.Module.Mod.Path != KitModule {
+		return "", fmt.Errorf("%s isn't %s", kit, KitModule)
+	}
+	if !exists(filepath.Join(filepath.Dir(kit), "cmd", "ts", "main.go")) {
+		return "", fmt.Errorf("the kit at %s isn't inside a ts checkout (no cmd/ts next to it)", kit)
+	}
+	if mod.Go == nil {
+		return "1.27", nil
+	}
+	return mod.Go.Version, nil
+}
+
+// appFiles renders the app templates, keyed by their path in the repo (a
+// dot- prefix is a leading dot).
+func appFiles(d appData) (map[string][]byte, error) {
+	base := "templates/app"
+	files := map[string][]byte{}
+	err := fs.WalkDir(templates, base, func(p string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() {
+			return err
+		}
+		rel := strings.TrimSuffix(strings.TrimPrefix(p, base+"/"), ".tmpl")
+		dirName, file := path.Split(rel)
+		if rest, ok := strings.CutPrefix(file, "dot-"); ok {
+			rel = dirName + "." + rest
+		}
+		src, err := renderDelims(p, d, "[[", "]]")
+		if err != nil {
+			return err
+		}
+		files[filepath.FromSlash(rel)] = src
+		return nil
+	})
+	return files, err
+}
+
+// writeFiles writes files below dir and returns their paths, sorted.
+func writeFiles(dir string, files map[string][]byte) ([]string, error) {
+	written := make([]string, 0, len(files))
+	for rel, src := range files {
+		p := filepath.Join(dir, rel)
+		err := os.MkdirAll(filepath.Dir(p), 0o750)
+		if err != nil {
+			return written, err
+		}
+		err = os.WriteFile(p, src, 0o644) //nolint:gosec // source, readable like the rest of the tree
+		if err != nil {
+			return written, err
+		}
+		written = append(written, rel)
+	}
+	slices.Sort(written)
+	return written, nil
+}
+
+// relPath is target as written from the folder from, with forward
+// slashes: relative, unless the two share nothing but the filesystem's
+// root, where a relative path would only climb to it.
+func relPath(from, target string) (string, error) {
+	r, err := filepath.Rel(from, target)
+	if err != nil {
+		return "", err
+	}
+	up := from
+	for seg := range strings.SplitSeq(filepath.ToSlash(r), "/") {
+		if seg != ".." {
+			break
+		}
+		up = filepath.Dir(up)
+	}
+	if filepath.Dir(up) == up {
+		return filepath.ToSlash(target), nil
+	}
+	return filepath.ToSlash(r), nil
+}
+
+// renderDelims fills one embedded template with the given delimiters.
+func renderDelims(name string, d any, left, right string) ([]byte, error) {
+	t, err := template.New(path.Base(name)).Delims(left, right).ParseFS(templates, name)
+	if err != nil {
+		return nil, err
+	}
+	var b bytes.Buffer
+	err = t.Execute(&b, d)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	return b.Bytes(), nil
+}
