@@ -55,6 +55,9 @@ func TestServerSourceEmbedsEveryFeatureWithHandlers(t *testing.T) {
 		"storeHandlers   = storefront.Handlers",
 		"\t*apiKeysHandlers\n\t*storeHandlers\n}",
 		"var _ openapi.StrictServerInterface = (*server)(nil)",
+		"func newServer(\n\tapiKeys *api_keys.Handlers,\n\tstore *storefront.Handlers,\n) *server {",
+		"apiKeysHandlers: apiKeys,",
+		"storeHandlers:   store,",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("generated source lacks %q:\n%s", want, got)

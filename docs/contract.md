@@ -16,7 +16,7 @@ There is no manifest. A backend is the folder that holds `api-spec.yml`; the too
 | `internal/features/<name>/handlers.go` | You, only for a handler the generator can't write. A hand-written handler always wins. |
 | `internal/features/<name>/handlers.gen.go` | Generated (gluegen): handlers that only translate between the request and the operation. |
 | `internal/app/build.go` | You: the wiring, in plain Go. |
-| `internal/app/server.gen.go` | Generated (strictmount): the server type embedding every feature's handlers. |
+| `internal/app/server.gen.go` | Generated (strictmount): the server type embedding every feature's handlers, and `newServer`, one parameter per feature, so a feature left out of `Build` is a compile error. |
 | `internal/openapi/*.gen.go` | Generated (oapi-codegen, strictmount): types, routes, the strict server, `Mount`. |
 | `api-spec.gen.yml` | Generated (problemgen): the bundled spec. |
 | `problems.yml` | You: the backend's own problems. Its presence turns the problems part on. |
