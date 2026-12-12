@@ -106,8 +106,7 @@ func (w *world) stub(fp *featPkg, name string) (stub, error) {
 		return stub{}, err
 	}
 	results, ret := "error", ""
-	if !emptyStruct(success.Type()) {
-		t := w.resultType(success)
+	if t, named := w.resultType(success); named || !emptyStruct(success.Type()) {
 		if empty != nil {
 			if _, ok := t.(*types.Pointer); !ok {
 				t = types.NewPointer(t)
@@ -129,9 +128,10 @@ func (w *world) stub(fp *featPkg, name string) (stub, error) {
 
 // resultType is what an Operations method returns for the success
 // response: the named type oapi-codegen built the response from (as a
-// pointer when it is a struct), the field of a one-field envelope, or the
-// response type itself.
-func (w *world) resultType(success types.Object) types.Type {
+// pointer when it is a struct; named reports this case, even for a model
+// with no fields yet), the field of a one-field envelope, or the response
+// type itself.
+func (w *world) resultType(success types.Object) (t types.Type, named bool) {
 	for _, file := range w.api.Syntax {
 		for _, d := range file.Decls {
 			gd, ok := d.(*ast.GenDecl)
@@ -147,18 +147,18 @@ func (w *world) resultType(success types.Object) types.Type {
 					if obj := w.api.Types.Scope().Lookup(id.Name); obj != nil {
 						t := types.Unalias(obj.Type())
 						if _, isStruct := t.Underlying().(*types.Struct); isStruct {
-							return types.NewPointer(t)
+							return types.NewPointer(t), true
 						}
-						return t
+						return t, true
 					}
 				}
 			}
 		}
 	}
 	if st, ok := success.Type().Underlying().(*types.Struct); ok && st.NumFields() == 1 {
-		return st.Field(0).Type()
+		return st.Field(0).Type(), false
 	}
-	return success.Type()
+	return success.Type(), false
 }
 
 // zero is the zero value of t as Go source.

@@ -1,0 +1,13 @@
+# The {{.Name}} feature's operations, and the components and problems only
+# they use. ts gen bundles them into api-spec.gen.yml; ts add route adds an
+# operation.
+paths: {}
+
+components:
+  schemas:
+    {{.Type}}:
+      x-go-type: models.{{.Type}}
+      x-go-type-import:
+        path: {{.Module}}/models
+      type: object
+      description: {{.Article}} {{.Words}}. Mirrors `models.{{.Type}}`.

@@ -6,6 +6,7 @@
 //	ts add migration <name>         the next goose migration
 //	ts add problem <slug> ...       a problem, or a named error answered by
 //	                                a shared one (--shared)
+//	ts add feature <name>           a feature with no routes yet
 //	ts add route <feature> <METHOD> <path> ...
 //	                                an operation, its Operations stub and
 //	                                the handler
@@ -18,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/TrieOH/ts/internal/gluegen"
@@ -41,11 +43,16 @@ commands:
       declare a problem in problems.yml, or in the feature's spec.yml.
   add problem <slug> --shared --error ErrX --detail TEXT [--constraint c]...
       answer a named error with the shared problem <slug> (x-shared-errors).
+  add feature <name>
+      write a feature with no routes yet: spec.yml, operations.go and a test,
+      models/<name>.go, and with db its repo, port and queries; with problems
+      too, its not-found error. Its first route wires it into Build.
   add route <feature> <METHOD> <path> [--op name] [--body Schema] [--response Schema]
       declare the operation in the feature's spec.yml, then gen; an operation
       with no Operations method gets a stub that fails until written, and
       the next gen writes its handler. --body and --response name component
-      schemas; with no --response it answers 204.
+      schemas; with no --response it answers 204. A feature's first route
+      also passes the feature to newServer in Build.
 
 add runs in the Backend you're in.`
 
@@ -135,7 +142,7 @@ func backends(dirs []string) ([]string, error) {
 
 func runAdd(args []string) error {
 	if len(args) == 0 {
-		return errors.New("add: name what to add (migration, problem, route); see ts help")
+		return errors.New("add: name what to add (migration, problem, feature, route); see ts help")
 	}
 	root, err := layout.FindRoot(".")
 	if err != nil {
@@ -156,8 +163,10 @@ func runAdd(args []string) error {
 		return addProblem(root, args[1:])
 	case "route":
 		return addRoute(root, args[1:])
+	case "feature":
+		return addFeature(root, args[1:])
 	default:
-		return fmt.Errorf("add: unknown kind %q (migration, problem, route)", args[0])
+		return fmt.Errorf("add: unknown kind %q (migration, problem, feature, route)", args[0])
 	}
 }
 
@@ -222,7 +231,52 @@ func addRoute(root string, args []string) error {
 	for _, s := range stubs {
 		fmt.Println("stubbed", s)
 	}
+	// Again, for the stubs' handlers and a new feature's newServer parameter.
+	err = gen.Prepare(ctx, root)
+	if err != nil {
+		return err
+	}
+	err = wire(root)
+	if err != nil {
+		return err
+	}
 	return gen.Backend(ctx, root)
+}
+
+func addFeature(root string, args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: ts add feature <name>")
+	}
+	files, err := scaffold.AddFeature(root, args[0])
+	if err != nil {
+		return err
+	}
+	slices.Sort(files)
+	for _, f := range files {
+		fmt.Println("wrote", f)
+	}
+	err = gen.Backend(context.Background(), root)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("next: ts add route %s <METHOD> <path>\n", args[0])
+	return nil
+}
+
+// wire passes new features to newServer in Build, or prints the lines.
+func wire(root string) error {
+	wired, err := scaffold.Wire(root)
+	if errors.Is(err, scaffold.ErrWireByHand) {
+		fmt.Fprintln(os.Stderr, err)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, f := range wired {
+		fmt.Println("wired", f, "into newServer")
+	}
+	return nil
 }
 
 // parseInterspersed parses flags wherever they sit among the positional

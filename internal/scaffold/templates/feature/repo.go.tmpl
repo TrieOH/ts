@@ -1,0 +1,24 @@
+package {{.Pkg}}
+
+import (
+{{- if .Problems}}
+	"{{.Module}}/errs"
+{{- end}}
+	"{{.Module}}/internal/sqlc"
+	"{{.Module}}/ports"
+
+	"github.com/TrieOH/ts/kit/database"
+)
+
+// Repo is the {{.Name}} feature's storage, over the queries in
+// db/queries/{{.Name}}.sql.
+type Repo struct {
+	q   *sqlc.Queries
+	dbe database.ErrorHandler
+}
+
+var _ ports.{{.Type}}Repo = (*Repo)(nil)
+
+func NewRepo(q *sqlc.Queries) *Repo {
+	return &Repo{q: q, dbe: database.NewErrorHandler({{if .Problems}}errs.Err{{.Type}}NotFound{{else}}database.ErrNotFound{{end}})}
+}

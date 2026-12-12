@@ -1,0 +1,13 @@
+// Package {{.Pkg}} is the {{.Name}} feature: its operations{{if .DB}} and repo{{end}}. Build
+// wires it once it has a route.
+package {{.Pkg}}
+{{if .DB}}
+import "{{.Module}}/ports"
+{{end}}
+{{if .DB}}type Deps struct {
+	{{.Plural}} ports.{{.Type}}Repo
+}{{else}}type Deps struct{}{{end}}
+
+type Operations struct{ Deps }
+
+func New(d Deps) *Operations { return &Operations{Deps: d} }

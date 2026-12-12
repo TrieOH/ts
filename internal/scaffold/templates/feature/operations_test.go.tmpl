@@ -1,0 +1,9 @@
+package {{.Pkg}}
+
+import "testing"
+
+func TestNew(t *testing.T) {
+	if New(Deps{}) == nil {
+		t.Fatal("New returned nil")
+	}
+}

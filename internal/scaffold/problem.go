@@ -28,6 +28,9 @@ type Problem struct {
 	Shared bool
 }
 
+// ErrExists says the problem or named error is already declared.
+var ErrExists = errors.New("already declared")
+
 var slugPattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 // AddProblem writes p into the Backend at root, then bundles the spec to
@@ -108,7 +111,7 @@ func (f *yamlFile) addProblem(p Problem) error {
 		return f.reparseThen(func() error { return f.addProblem(p) })
 	}
 	if existing, _ := child(schemas, name); existing != nil {
-		return fmt.Errorf("%s already declares %s", f.path, name)
+		return fmt.Errorf("%w: %s already declares %s", ErrExists, f.path, name)
 	}
 	in := indentOf(schemasKey, schemas)
 	at := func(depth int, s string) string { return strings.Repeat(" ", in+2*depth) + s }
@@ -147,7 +150,7 @@ func (f *yamlFile) addSharedError(p Problem) error {
 		return f.reparseThen(func() error { return f.addSharedError(p) })
 	}
 	if existing, _ := child(bySlug, p.Error); existing != nil {
-		return fmt.Errorf("%s already lists %s under x-shared-errors.%s", f.path, p.Error, p.Slug)
+		return fmt.Errorf("%w: %s already lists %s under x-shared-errors.%s", ErrExists, f.path, p.Error, p.Slug)
 	}
 	in := strings.Repeat(" ", indentOf(slugKey, bySlug))
 	entry := []string{in + p.Error + ": " + quote(p.Detail)}

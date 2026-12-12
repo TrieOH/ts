@@ -64,6 +64,9 @@ DROP TABLE widgets;
 	run(t, backend, "go", "mod", "tidy", "-e")
 	ts("add", "route", "gadgets", "POST", "/gadgets", "--body", "Gadget", "--response", "Gadget")
 	ts("add", "route", "gadgets", "DELETE", "/gadgets/{gadget_id}")
+	ts("add", "feature", "widgets")
+	ts("add", "route", "widgets", "POST", "/widgets", "--response", "Widget")
+	ts("add", "route", "widgets", "GET", "/widgets/{widget_id}", "--response", "Widget")
 	ts("gen")
 	run(t, backend, "go", "mod", "tidy")
 	run(t, backend, "go", "build", "./...")
@@ -79,11 +82,21 @@ DROP TABLE widgets;
 			t.Errorf("operations.go lacks %q:\n%s", want, ops)
 		}
 	}
+	widgetOps := read(t, filepath.Join(backend, "internal", "features", "widgets", "operations.go"))
+	if want := "func (o *Operations) CreateWidget(ctx context.Context) (*models.Widget, error) {"; !strings.Contains(widgetOps, want) {
+		t.Errorf("widgets/operations.go lacks %q:\n%s", want, widgetOps)
+	}
 	handlers := read(t, filepath.Join(backend, "internal", "features", "gadgets", "handlers.gen.go"))
 	for _, want := range []string{"func (h *Handlers) CreateGadget(", "func (h *Handlers) DeleteGadget("} {
 		if !strings.Contains(handlers, want) {
 			t.Errorf("handlers.gen.go lacks %s", want)
 		}
+	}
+
+	build := read(t, filepath.Join(backend, "internal", "app", "build.go"))
+	wired := "\t\tgadgets.NewHandlers(gadgets.New(gadgets.Deps{Gadgets: gadgetsRepo})),\n\t\twidgets.NewHandlers(widgets.New(widgets.Deps{Widgets: widgets.NewRepo(q)})),\n\t)"
+	if !strings.Contains(build, wired) || !strings.Contains(build, `"Shopd/internal/features/widgets"`) {
+		t.Errorf("build.go doesn't pass widgets to newServer after gadgets:\n%s", build)
 	}
 
 	gen := read(t, filepath.Join(backend, "errs", "errs.gen.go"))
