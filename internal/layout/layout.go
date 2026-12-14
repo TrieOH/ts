@@ -16,6 +16,9 @@ import (
 )
 
 // The files and folders of a Backend, relative to its root.
+// KitModule is the runtime kit every Backend requires.
+const KitModule = "github.com/TrieOH/ts/kit"
+
 const (
 	// SpecFile is the Backend's root spec; its folder is the Backend's root.
 	SpecFile = "api-spec.yml"
