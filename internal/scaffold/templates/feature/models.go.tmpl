@@ -1,11 +1,11 @@
 package models
 {{if .DB}}
-import "time"
-
-// {{.Type}} is one {{.Words}}, a row of the {{.Name}} table.
+// {{.Type}} is one {{.Words}}, a row of the {{.Name}} table. Add the
+// columns you need here and in the repo's mapping: their Go types depend
+// on the Backend's sqlc.yaml (timestamptz is time.Time with an override,
+// pgtype.Timestamptz without).
 type {{.Type}} struct {
-	ID        int64
-	CreatedAt time.Time
+	ID int64
 }
 {{- else}}
 // {{.Type}} is one {{.Words}}.

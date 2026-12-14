@@ -424,12 +424,14 @@ func (g *gen) response(sig *types.Signature, success types.Object, op string) (s
 	return ret, nil
 }
 
-// convert wraps a result of type r into the success response s.
+// convert wraps a result of type r into the success response s. A
+// one-field s is an envelope unless r has its very shape (a model with
+// one field).
 func convert(r, s types.Type, sName string) (string, bool) {
-	if p, ok := r.(*types.Pointer); ok && types.ConvertibleTo(p.Elem(), s) && !wrapper(s) {
+	if p, ok := r.(*types.Pointer); ok && types.ConvertibleTo(p.Elem(), s) && (!wrapper(s) || sameShape(p.Elem(), s)) {
 		return sName + "(*res)", true
 	}
-	if types.ConvertibleTo(r, s) && !wrapper(s) {
+	if types.ConvertibleTo(r, s) && (!wrapper(s) || sameShape(r, s)) {
 		return sName + "(res)", true
 	}
 	if st, ok := s.Underlying().(*types.Struct); ok && st.NumFields() == 1 && types.AssignableTo(r, st.Field(0).Type()) {
@@ -444,6 +446,11 @@ func sameBasic(a, b types.Type) bool {
 	ba, ok1 := a.Underlying().(*types.Basic)
 	bb, ok2 := b.Underlying().(*types.Basic)
 	return ok1 && ok2 && ba.Kind() == bb.Kind() && ba.Info()&(types.IsString|types.IsInteger) != 0
+}
+
+// sameShape reports whether a and b are the same struct, field for field.
+func sameShape(a, b types.Type) bool {
+	return types.Identical(a.Underlying(), b.Underlying())
 }
 
 // wrapper reports whether s is a one-field envelope ({items: [...]}), which

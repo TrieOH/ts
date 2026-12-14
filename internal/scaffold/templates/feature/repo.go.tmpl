@@ -31,5 +31,5 @@ func (r *Repo) Get(ctx context.Context, id int64) (*models.{{.Type}}, error) {
 	if err != nil {
 		return nil, r.dbe(err)
 	}
-	return &models.{{.Type}}{ID: row.ID, CreatedAt: row.CreatedAt.Time}, nil
+	return &models.{{.Type}}{ID: row.ID}, nil
 }
