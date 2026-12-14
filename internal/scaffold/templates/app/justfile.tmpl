@@ -10,11 +10,12 @@ default:
     @just --list
 
 # Run ts in the current folder, e.g. `just ts add feature widgets` inside a
-# Backend.
+# Backend. Arguments pass through as given, spaces included.
 [no-cd]
+[positional-arguments]
 ts *ARGS:
     @go build -C "{{join(justfile_directory(), ts_src)}}" -o "{{justfile_directory()}}/.bin/ts" ./cmd/ts
-    @"{{justfile_directory()}}/.bin/ts" {{ARGS}}
+    @"{{justfile_directory()}}/.bin/ts" "$@"
 
 # Make another Backend in api/, e.g. `just new-backend billing --db`.
 new-backend NAME *PARTS:

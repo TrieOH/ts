@@ -257,6 +257,12 @@ func newApp(t *testing.T, tsBin string) {
 	}
 	run(t, backend, "just", "ts", "add", "feature", "widgets")
 	run(t, backend, "just", "ts", "add", "route", "widgets", "GET", "/widgets/{widget_id}", "--response", "Widget")
+	// An argument with spaces and a ; reaches ts as one argument.
+	detail := "this widget is sold out; pick another"
+	run(t, backend, "just", "ts", "add", "problem", "widget-sold-out", "--feature", "widgets", "--status", "409", "--detail", detail)
+	if spec := read(t, filepath.Join(backend, "internal", "features", "widgets", "spec.yml")); !strings.Contains(spec, detail) {
+		t.Errorf("the detail didn't reach ts whole:\n%s", spec)
+	}
 	run(t, app, "just", "new-backend", "billing")
 	run(t, app, "just", "gen")
 	run(t, app, "just", "tidy")
