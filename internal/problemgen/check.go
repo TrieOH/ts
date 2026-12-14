@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TrieOH/ts/internal/layout"
 	"github.com/TrieOH/ts/kit/openapispec"
 
 	"golang.org/x/tools/go/callgraph/cha"
@@ -99,7 +100,10 @@ func check(specPath string) error {
 }
 
 // loadBackend loads the Backend's packages and builds their SSA. workspace
-// are the packages of the go.work modules: the code the analysis follows.
+// are the packages the analysis follows: those of the go.work modules, and
+// the kit's, whose errors (an access check's insufficient-role) are the
+// Backend's answers too, whether the kit is a workspace module or a
+// downloaded release.
 func loadBackend(dir string) ([]*packages.Package, *ssa.Program, map[string]bool, error) {
 	cfg := &packages.Config{
 		Mode: packages.LoadAllSyntax | packages.NeedModule,
@@ -114,7 +118,7 @@ func loadBackend(dir string) ([]*packages.Package, *ssa.Program, map[string]bool
 	}
 	workspace := map[string]bool{}
 	packages.Visit(pkgs, nil, func(p *packages.Package) {
-		if p.Module != nil && p.Module.Main {
+		if p.Module != nil && (p.Module.Main || p.Module.Path == layout.KitModule) {
 			workspace[p.PkgPath] = true
 		}
 	})

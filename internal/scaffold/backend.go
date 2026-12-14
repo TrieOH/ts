@@ -20,7 +20,7 @@ import (
 )
 
 // KitModule is the runtime kit every Backend requires.
-const KitModule = "github.com/TrieOH/ts/kit"
+const KitModule = layout.KitModule
 
 // Parts are a Backend's optional parts (ADR-0025). The core is always on.
 type Parts struct {
