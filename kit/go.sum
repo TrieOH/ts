@@ -8,6 +8,8 @@ github.com/Microsoft/go-winio v0.6.4 h1:kJF2pamtYCWXf0xAT8sAkwKC0pMl2HYBrRPHAqyU
 github.com/Microsoft/go-winio v0.6.4/go.mod h1:1xl5JXG4ze/m74GH6Dc4Mwxfc3VL5siRVQjIAlHH07U=
 github.com/MintzyG/problematic v1.1.0 h1:QLCjIOoL4unwDFzSfExLAlML88vxv9VHsCCKO0QaIT8=
 github.com/MintzyG/problematic v1.1.0/go.mod h1:k1uy9WZxSNVwb8h6+2Wj4jG9knn2/nHLcgD9WLXVNow=
+github.com/TrieOH/TheTree/sdk/go/IdentityX v0.1.0 h1:8iRiCgmC1tbf1kY4M5KoIvr3xCGaBAATsiMVWfj1UrU=
+github.com/TrieOH/TheTree/sdk/go/IdentityX v0.1.0/go.mod h1:3lpCaxzHAxVuhs2y208TWVyrAQ426auDKr6TFBT+SIU=
 github.com/caarlos0/env/v11 v11.4.2 h1:fosEVW/SjFBBzATf+buI6vsAfOzXxPrchST/RNzmBWQ=
 github.com/caarlos0/env/v11 v11.4.2/go.mod h1:sH0CUPGS25jkIKlk2q4qs0c+C7y++K7W3crU70JVB/k=
 github.com/cenkalti/backoff/v4 v4.3.0 h1:MyRJ/UdXutAwSAT+s3wNd7MfTIcy71VQueUuFK343L8=

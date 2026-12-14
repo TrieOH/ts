@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/MintzyG/problematic v1.1.0
-	github.com/TrieOH/TheTree/sdk/go/IdentityX v0.0.0
+	github.com/TrieOH/TheTree/sdk/go/IdentityX v0.1.0
 	github.com/caarlos0/env/v11 v11.4.2
 	github.com/exaring/otelpgx v0.14.0
 	github.com/go-chi/chi/v5 v5.5.0
@@ -101,5 +101,3 @@ require (
 	google.golang.org/protobuf v1.36.12 // indirect
 	resty.dev/v3 v3.0.0-rc.4 // indirect
 )
-
-replace github.com/TrieOH/TheTree/sdk/go/IdentityX => ../../sdk/go/IdentityX
