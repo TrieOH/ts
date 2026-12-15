@@ -16,6 +16,7 @@
 //	ts gen [--spec-only] [dir...]      generate each Backend: the one you're
 //	                                   in, or every Backend below the current
 //	                                   folder; or the ones named
+//	ts version                         show ts's version
 package main
 
 import (
@@ -23,6 +24,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -60,11 +62,26 @@ answers' defaults; -y takes them without asking.
   ts add migration [name]
   ts add [part...]                     problems db auth jobs email cloudflare
   ts gen [--spec-only] [dir...]        the backend you're in, or all below
+  ts version                           show ts's version
 
   -y, --yes      never ask: take the arguments, flags and defaults; fail
                  when something required is missing. Without a terminal
                  ts needs it.
-  --verbose      show the tools' own output instead of spinners`
+  --verbose      show the tools' own output instead of spinners
+  -v, --version  show ts's version`
+
+// version may be set at build time with -ldflags "-X main.version=v1.2.3".
+var version string
+
+func tsVersion() string {
+	if version != "" {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return "dev"
+}
 
 func main() {
 	err := runCLI(os.Args[1:])
@@ -104,6 +121,8 @@ func parse(args []string) (*cli, error) {
 			c.verbose = true
 		case a == "-h" || a == "--help":
 			c.bools["help"] = true
+		case a == "-v" || a == "--version":
+			c.bools["version"] = true
 		case strings.HasPrefix(a, "--"):
 			name, v, hasValue := strings.Cut(a[2:], "=")
 			switch {
@@ -170,6 +189,10 @@ func runCLI(args []string) error {
 	prompt.Verbose = c.verbose
 	if c.bools["help"] || c.arg(0) == "help" {
 		fmt.Println(usage)
+		return nil
+	}
+	if c.bools["version"] || c.arg(0) == "version" {
+		fmt.Println("ts " + tsVersion())
 		return nil
 	}
 	if c.arg(0) == "gen" {

@@ -16,13 +16,26 @@ import (
 // it back.
 var Verbose bool
 
+// isTTY is overridden in tests to exercise both TTY and non-TTY paths.
+var isTTY = term.IsTerminal
+
+// canSpin reports whether animated spinner frames should be emitted:
+// stderr, stdout, and stdin must all be terminals, and neither TERM=dumb
+// nor CI may be set.
+func canSpin(out *os.File) bool {
+	if os.Getenv("TERM") == "dumb" || os.Getenv("CI") != "" {
+		return false
+	}
+	return isTTY(int(out.Fd())) && isTTY(int(os.Stdout.Fd())) && isTTY(int(os.Stdin.Fd()))
+}
+
 // Spin runs fn behind a spinner labelled label, then leaves a ✔ or ✖ line
 // with the time it took. What fn prints, and what the commands it runs
 // print, is held back and shown only when it fails (or with Verbose). When
 // ctx is cancelled (Ctrl+C) it returns ErrCancelled.
 func Spin(ctx context.Context, label string, fn func() error) error {
 	out := os.Stderr
-	tty := term.IsTerminal(int(out.Fd()))
+	tty := canSpin(out)
 	start := time.Now()
 	if Verbose {
 		fmt.Fprintln(out, Orange("›")+" "+label)
@@ -43,33 +56,35 @@ func Spin(ctx context.Context, label string, fn func() error) error {
 		close(copied)
 	}()
 
-	stop := make(chan struct{})
-	spun := make(chan struct{})
-	go func() {
-		defer close(spun)
-		if !tty {
-			return
-		}
-		frames := []string{"◐", "◓", "◑", "◒"}
-		t := time.NewTicker(90 * time.Millisecond)
-		defer t.Stop()
-		for i := 0; ; i++ {
-			fmt.Fprint(out, "\r\x1b[K"+Orange(frames[i%len(frames)])+" "+label)
-			select {
-			case <-stop:
-				return
-			case <-t.C:
+	var stop, spun chan struct{}
+	if tty {
+		stop = make(chan struct{})
+		spun = make(chan struct{})
+		go func() {
+			defer close(spun)
+			frames := []string{"◐", "◓", "◑", "◒"}
+			t := time.NewTicker(90 * time.Millisecond)
+			defer t.Stop()
+			for i := 0; ; i++ {
+				fmt.Fprint(out, "\r\x1b[K"+Orange(frames[i%len(frames)])+" "+label)
+				select {
+				case <-stop:
+					return
+				case <-t.C:
+				}
 			}
-		}
-	}()
+		}()
+	}
 
 	err = fn()
 	os.Stdout, os.Stderr = stdout, stderr
 	_ = w.Close()
 	<-copied
 	_ = r.Close()
-	close(stop)
-	<-spun
+	if tty {
+		close(stop)
+		<-spun
+	}
 	return finish(ctx, out, label, start, err, &held, tty)
 }
 

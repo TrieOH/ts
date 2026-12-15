@@ -160,7 +160,7 @@ func NewBackend(w *Workspace, dir, module string, parts Parts) ([]string, error)
 	}
 	name := filepath.Base(dir)
 	if !backendName.MatchString(name) {
-		return nil, fmt.Errorf("backend name %q: one lowercase word, letters and digits, like shopd", name)
+		return nil, fmt.Errorf("backend name %q: one lowercase word: start with a lowercase letter, then lowercase letters or digits, like shopd", name)
 	}
 	if module == "" {
 		module = name

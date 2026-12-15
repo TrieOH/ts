@@ -179,20 +179,10 @@ func choice(id, label, required string, opts ...prompt.Option) prompt.Step {
 
 // menuStep asks which flow f is, when it's only a kind of one; nil for a
 // flow picked already.
-func menuStep(f flowName) []prompt.Step {
+func (p *place) menuStep(f flowName) []prompt.Step {
 	switch f {
 	case flowMenu:
-		return []prompt.Step{choice("menu", "What do you want to do?", "a command",
-			prompt.Option{Value: flowNewApp, Label: "Create a new app", Hint: "a repo with its first backend"},
-			prompt.Option{Value: flowNewBE, Label: "Create a new backend"},
-			prompt.Option{Value: flowFeature, Label: "Add a feature", Hint: "in a backend"},
-			prompt.Option{Value: flowRoute, Label: "Add a route", Hint: "in a backend"},
-			prompt.Option{Value: flowProblem, Label: "Add a problem", Hint: "in a backend"},
-			prompt.Option{Value: flowMigration, Label: "Add a migration", Hint: "in a backend"},
-			prompt.Option{Value: flowParts, Label: "Turn on parts", Hint: "in a backend"},
-			prompt.Option{Value: flowGen, Label: "Generate code", Hint: "sqlc, problemgen, oapi-codegen, gluegen, strictmount"},
-			prompt.Option{Value: flowHelp, Label: "Show help"},
-		)}
+		return []prompt.Step{choice("menu", "What do you want to do?", "a command", p.menuOptions()...)}
 	case flowNew:
 		return []prompt.Step{choice("newKind", "Create what?", "what to create: ts new app or ts new backend",
 			prompt.Option{Value: flowNewApp, Label: "An app", Hint: "a repo with its first backend"},
@@ -206,6 +196,55 @@ func menuStep(f flowName) []prompt.Step {
 			prompt.Option{Value: flowParts, Label: "Parts"})}
 	}
 	return nil
+}
+
+// menuOptions orders the bare `ts` menu based on where ts is run:
+// inside a Backend, inside a workspace/repo root, or elsewhere.
+func (p *place) menuOptions() []prompt.Option {
+	switch {
+	case p.root != "":
+		return []prompt.Option{
+			{Value: flowRoute, Label: "Add a route"},
+			{Value: flowFeature, Label: "Add a feature"},
+			{Value: flowProblem, Label: "Add a problem"},
+			{Value: flowMigration, Label: "Add a migration"},
+			{Value: flowParts, Label: "Turn on parts"},
+			{Value: flowGen, Label: "Generate code", Hint: "sqlc, problemgen, oapi-codegen, gluegen, strictmount"},
+			{Value: flowNewBE, Label: "Create a new backend"},
+			{Value: flowNewApp, Label: "Create a new app", Hint: "a repo with its first backend"},
+			{Value: flowHelp, Label: "Show help"},
+		}
+	case p.ws != nil || len(p.below) > 0:
+		opts := []prompt.Option{
+			{Value: flowGen, Label: "Generate code", Hint: "sqlc, problemgen, oapi-codegen, gluegen, strictmount"},
+			{Value: flowNewBE, Label: "Create a new backend"},
+		}
+		if len(p.below) > 0 {
+			opts = append(opts,
+				prompt.Option{Value: flowRoute, Label: "Add a route", Hint: "in a backend"},
+				prompt.Option{Value: flowFeature, Label: "Add a feature", Hint: "in a backend"},
+				prompt.Option{Value: flowProblem, Label: "Add a problem", Hint: "in a backend"},
+				prompt.Option{Value: flowMigration, Label: "Add a migration", Hint: "in a backend"},
+				prompt.Option{Value: flowParts, Label: "Turn on parts", Hint: "in a backend"},
+			)
+		}
+		return append(opts,
+			prompt.Option{Value: flowNewApp, Label: "Create a new app", Hint: "a repo with its first backend"},
+			prompt.Option{Value: flowHelp, Label: "Show help"},
+		)
+	default:
+		return []prompt.Option{
+			{Value: flowNewApp, Label: "Create a new app", Hint: "a repo with its first backend"},
+			{Value: flowNewBE, Label: "Create a new backend"},
+			{Value: flowFeature, Label: "Add a feature", Hint: "in a backend"},
+			{Value: flowRoute, Label: "Add a route", Hint: "in a backend"},
+			{Value: flowProblem, Label: "Add a problem", Hint: "in a backend"},
+			{Value: flowMigration, Label: "Add a migration", Hint: "in a backend"},
+			{Value: flowParts, Label: "Turn on parts", Hint: "in a backend"},
+			{Value: flowGen, Label: "Generate code", Hint: "sqlc, problemgen, oapi-codegen, gluegen, strictmount"},
+			{Value: flowHelp, Label: "Show help"},
+		}
+	}
 }
 
 // addSteps is an add flow's questions about the Backend at root.
@@ -231,7 +270,7 @@ func (p *place) addSteps(f flowName, a *prompt.Answers) []prompt.Step {
 
 // steps is every flow's questions, ending with the preview to confirm.
 func (p *place) steps(f flowName, a *prompt.Answers) []prompt.Step {
-	s := menuStep(f)
+	s := p.menuStep(f)
 	if len(s) > 0 && !has(a, s[0].ID) {
 		return s
 	}
@@ -284,7 +323,7 @@ func has(a *prompt.Answers, id string) bool {
 }
 
 func (p *place) pickBackend() prompt.Step {
-	return prompt.Step{ID: "be", Label: "Which backend?", Kind: prompt.Select, Required: "a backend: run it inside one", Options: func(*prompt.Answers) []prompt.Option {
+	return prompt.Step{ID: "be", Label: "Which backend?", Kind: prompt.Select, MissingErr: "no Backend here: run this inside a Backend folder (one with " + layout.SpecFile + ")", Options: func(*prompt.Answers) []prompt.Option {
 		var opts []prompt.Option
 		for _, b := range p.below {
 			opts = append(opts, prompt.Option{Value: b, Label: filepath.Base(b), Hint: p.rel(b)})
@@ -306,7 +345,7 @@ func (p *place) appSteps(a *prompt.Answers) []prompt.Step {
 	s := []prompt.Step{
 		{ID: "appName", Label: "Project name", Kind: prompt.Text, Validate: func(v string, a *prompt.Answers) string {
 			if !regexp.MustCompile(`^[a-z][a-z0-9_-]*$`).MatchString(v) {
-				return "lowercase letters, digits, - and _"
+				return "start with a lowercase letter, then lowercase letters, digits, - or _"
 			}
 			if dir := p.newAppDir(prompt.NewAnswers(map[string]any{"appName": v, "appDir": a.Str("appDir")})); exists(dir) {
 				return p.rel(dir) + " already exists"
@@ -360,7 +399,7 @@ func (p *place) backendSteps() []prompt.Step {
 
 func backendNameErr(v string, _ *prompt.Answers) string {
 	if !scaffold.BackendNamePattern.MatchString(v) {
-		return "one lowercase word, letters and digits, like shopd"
+		return "one lowercase word: start with a lowercase letter, then lowercase letters or digits, like shopd"
 	}
 	return ""
 }

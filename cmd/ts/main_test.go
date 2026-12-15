@@ -1,7 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"io"
+	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/TrieOH/ts/internal/prompt"
@@ -125,5 +129,153 @@ func TestParse(t *testing.T) {
 	_, err = parse([]string{"add", "route", "--op"})
 	if err == nil {
 		t.Error("a flag without its value was accepted")
+	}
+}
+
+func captureStdout(t *testing.T, fn func() error) (string, error) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := os.Stdout
+	os.Stdout = w
+	runErr := fn()
+	os.Stdout = orig
+	_ = w.Close()
+	var buf bytes.Buffer
+	_, _ = io.Copy(&buf, r)
+	_ = r.Close()
+	return buf.String(), runErr
+}
+
+func TestVersion(t *testing.T) {
+	orig := version
+	t.Cleanup(func() { version = orig })
+
+	for _, args := range [][]string{{"version"}, {"--version"}, {"-v"}} {
+		version = ""
+		out, err := captureStdout(t, func() error { return runCLI(args) })
+		if err != nil {
+			t.Fatalf("runCLI(%v): %v", args, err)
+		}
+		if strings.TrimSpace(out) != "ts dev" {
+			t.Errorf("runCLI(%v) = %q, want %q", args, strings.TrimSpace(out), "ts dev")
+		}
+
+		version = "v1.2.3"
+		out, err = captureStdout(t, func() error { return runCLI(args) })
+		if err != nil {
+			t.Fatalf("runCLI(%v) with override: %v", args, err)
+		}
+		if strings.TrimSpace(out) != "ts v1.2.3" {
+			t.Errorf("runCLI(%v) with override = %q, want %q", args, strings.TrimSpace(out), "ts v1.2.3")
+		}
+	}
+
+	if !strings.Contains(usage, "ts version") || !strings.Contains(usage, "--version") {
+		t.Errorf("usage does not document ts version / --version:\n%s", usage)
+	}
+}
+
+func TestContextAwareMenu(t *testing.T) {
+	optionValues := func(p *place) []string {
+		st := p.menuStep(flowMenu)
+		if len(st) != 1 {
+			t.Fatalf("expected 1 menu step, got %d", len(st))
+		}
+		opts := st[0].Options(prompt.NewAnswers(nil))
+		vals := make([]string, len(opts))
+		for i, o := range opts {
+			vals[i] = o.Value.(string)
+		}
+		return vals
+	}
+
+	// Inside a backend: day-2 backend commands first, create commands at bottom.
+	inBackend := &place{root: "/repo/api/shopd", ws: &scaffold.Workspace{Root: "/repo"}}
+	got := optionValues(inBackend)
+	wantBackend := []string{flowRoute, flowFeature, flowProblem, flowMigration, flowParts, flowGen, flowNewBE, flowNewApp, flowHelp}
+	if !reflect.DeepEqual(got, wantBackend) {
+		t.Errorf("inside backend menu = %v, want %v", got, wantBackend)
+	}
+
+	// Inside a workspace/repo root with no backends yet: gen and new backend first, then new app and help.
+	inWorkspace := &place{ws: &scaffold.Workspace{Root: "/repo"}}
+	got = optionValues(inWorkspace)
+	wantWS := []string{flowGen, flowNewBE, flowNewApp, flowHelp}
+	if !reflect.DeepEqual(got, wantWS) {
+		t.Errorf("inside workspace (no backends) menu = %v, want %v", got, wantWS)
+	}
+
+	// Inside a workspace/repo root with backends below: gen and new backend first, new app and help at bottom.
+	inRepoWithBackends := &place{ws: &scaffold.Workspace{Root: "/repo"}, below: []string{"/repo/api/shopd"}}
+	got = optionValues(inRepoWithBackends)
+	if len(got) < 4 || got[0] != flowGen || got[1] != flowNewBE || got[len(got)-2] != flowNewApp || got[len(got)-1] != flowHelp {
+		t.Errorf("inside repo with backends menu = %v, want gen & new-backend first and new-app & help last", got)
+	}
+
+	// Elsewhere / empty dir: Create a new app first.
+	elsewhere := &place{cwd: t.TempDir()}
+	got = optionValues(elsewhere)
+	if len(got) == 0 || got[0] != flowNewApp {
+		t.Errorf("elsewhere menu = %v, want %s first", got, flowNewApp)
+	}
+}
+
+func TestMissingBackendWithYes(t *testing.T) {
+	want := "no Backend here: run this inside a Backend folder (one with api-spec.yml)"
+	for _, args := range [][]string{
+		{"add", "feature", "widgets", "-y"},
+		{"add", "route", "widgets", "GET", "/widgets", "-y"},
+		{"add", "problem", "widget-missing", "-y"},
+		{"add", "migration", "add_widgets", "-y"},
+		{"add", "db", "-y"},
+	} {
+		c, err := parse(args)
+		if err != nil {
+			t.Fatalf("parse(%v): %v", args, err)
+		}
+		f, init, err := c.request()
+		if err != nil {
+			t.Fatalf("request(%v): %v", args, err)
+		}
+		p := &place{cwd: t.TempDir(), ws: &scaffold.Workspace{Root: "/repo"}, below: []string{"/repo/api/shopd"}}
+		err = prompt.Auto(func(a *prompt.Answers) []prompt.Step { return p.steps(f, a) }, prompt.NewAnswers(init))
+		if err == nil || err.Error() != want {
+			t.Errorf("ts %s: got %v, want %q", strings.Join(args, " "), err, want)
+		}
+	}
+}
+
+func TestNameValidationMessages(t *testing.T) {
+	// Project name starting with a digit.
+	c, err := parse([]string{"new", "app", "01-minimal", "-y"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, init, err := c.request()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &place{cwd: t.TempDir()}
+	err = prompt.Auto(func(a *prompt.Answers) []prompt.Step { return p.steps(f, a) }, prompt.NewAnswers(init))
+	if err == nil || !strings.Contains(err.Error(), "start with a lowercase letter") {
+		t.Errorf("project name 01-minimal: got %v, want message mentioning 'start with a lowercase letter'", err)
+	}
+
+	// Backend name starting with a digit.
+	c, err = parse([]string{"new", "backend", "api/01api", "-y"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, init, err = c.request()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p = &place{cwd: t.TempDir(), ws: &scaffold.Workspace{Root: "/repo"}}
+	err = prompt.Auto(func(a *prompt.Answers) []prompt.Step { return p.steps(f, a) }, prompt.NewAnswers(init))
+	if err == nil || !strings.Contains(err.Error(), "start with a lowercase letter") {
+		t.Errorf("backend name 01api: got %v, want message mentioning 'start with a lowercase letter'", err)
 	}
 }
