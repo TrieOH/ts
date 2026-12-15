@@ -4,6 +4,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"go/token"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,7 +16,45 @@ import (
 //go:embed templates
 var templates embed.FS
 
-var featureName = regexp.MustCompile(`^[a-z][a-z0-9_]*s$`)
+var featureName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+var irregularSingular = map[string]string{
+	"people":   "person",
+	"children": "child",
+	"men":      "man",
+	"women":    "woman",
+}
+
+// CheckFeatureName says what's wrong with a feature name, or nil.
+func CheckFeatureName(name string) error {
+	if !featureName.MatchString(name) {
+		return fmt.Errorf("feature name %q: lowercase words joined by _, like widgets, auth or api_keys", name)
+	}
+	if token.IsKeyword(name) {
+		return fmt.Errorf("feature name %q: Go keyword; pick another package name", name)
+	}
+	return nil
+}
+
+// Singular turns a snake_case feature name into its singular snake_case form:
+// widgets → widget, api_keys → api_key, people → person, auth → auth,
+// status → status, categories → category.
+func Singular(name string) string {
+	parts := strings.Split(name, "_")
+	last := parts[len(parts)-1]
+	switch {
+	case irregularSingular[last] != "":
+		parts[len(parts)-1] = irregularSingular[last]
+	case len(last) > 3 && strings.HasSuffix(last, "ies"):
+		parts[len(parts)-1] = strings.TrimSuffix(last, "ies") + "y"
+	case len(last) > 1 && strings.HasSuffix(last, "s") &&
+		!strings.HasSuffix(last, "ss") &&
+		!strings.HasSuffix(last, "us") &&
+		!strings.HasSuffix(last, "is"):
+		parts[len(parts)-1] = strings.TrimSuffix(last, "s")
+	}
+	return strings.Join(parts, "_")
+}
 
 // featureData fills the feature templates.
 type featureData struct {
@@ -36,9 +75,32 @@ type featureData struct {
 // query, by id); with problems too, its not-found error. It returns the
 // files it wrote. Build wires the feature once it has a route (ts add route
 // runs Wire).
+func buildFeatureData(name, module string, db, problems bool) featureData {
+	plural := pascal(strings.ReplaceAll(name, "_", "-"))
+	singular := Singular(name)
+	single := pascal(strings.ReplaceAll(singular, "_", "-"))
+	words := strings.ToLower(strings.ReplaceAll(singular, "_", " "))
+	article := "A"
+	if words != "" && strings.ContainsAny(words[:1], "aeiou") {
+		article = "An"
+	}
+	return featureData{
+		Name:     name,
+		Pkg:      name,
+		Type:     single,
+		Plural:   plural,
+		Words:    words,
+		Article:  article,
+		Module:   module,
+		DB:       db,
+		Problems: problems,
+	}
+}
+
 func AddFeature(root, name string) ([]string, error) {
-	if !featureName.MatchString(name) {
-		return nil, fmt.Errorf("feature name %q: lowercase words joined by underscores, plural, like widgets or api_keys", name)
+	err := CheckFeatureName(name)
+	if err != nil {
+		return nil, err
 	}
 	module, err := layout.Module(root)
 	if err != nil {
@@ -52,24 +114,8 @@ func AddFeature(root, name string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	plural := pascal(strings.ReplaceAll(name, "_", "-"))
-	single := strings.TrimSuffix(plural, "s")
-	words := strings.ToLower(strings.TrimSuffix(strings.ReplaceAll(name, "_", " "), "s"))
-	article := "A"
-	if strings.ContainsAny(words[:1], "aeiou") {
-		article = "An"
-	}
-	d := featureData{
-		Name:     name,
-		Pkg:      name,
-		Type:     single,
-		Plural:   plural,
-		Words:    words,
-		Article:  article,
-		Module:   module,
-		DB:       db,
-		Problems: problems,
-	}
+	d := buildFeatureData(name, module, db, problems)
+	single := d.Type
 	dir := filepath.Join(layout.FeaturesDir, name)
 	files := map[string]string{
 		filepath.Join(dir, layout.FeatureSpec):   "spec.yml.tmpl",

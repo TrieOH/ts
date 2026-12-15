@@ -121,7 +121,31 @@ func (r Route) check(method string) error {
 	if r.Cache && (!r.Public || method != "get") {
 		return errors.New("x-cache: shared is for a public GET")
 	}
+	if r.Public && r.Scope != "" {
+		return errors.New("x-scope can't be used on a public route (security: [])")
+	}
 	return nil
+}
+
+// UndeclaredScopeError returns a clear actionable error when a route's x-scope
+// isn't declared in api-spec.yml under x-before-handler.scopes.
+func UndeclaredScopeError(scope string, declared []string) error {
+	if len(declared) > 0 {
+		return fmt.Errorf("scope %q is not declared in %s under x-before-handler.scopes (declared: %s); add it there first", scope, layout.SpecFile, strings.Join(declared, ", "))
+	}
+	return fmt.Errorf("scope %q is not declared in %s under x-before-handler.scopes; add it there first (e.g. `%s: [forbidden]`)", scope, layout.SpecFile, scope)
+}
+
+func declaredScopes(spec string) ([]string, error) {
+	f, err := readYAML(spec)
+	if err != nil {
+		return nil, err
+	}
+	bh, _ := child(f.root, "x-before-handler")
+	if bh == nil {
+		return nil, nil
+	}
+	return keys(mustChild(bh, "scopes")), nil
 }
 
 // AddRoute writes the operation into the feature's spec.yml, then bundles
@@ -152,6 +176,15 @@ func AddRoute(root string, r Route) (string, error) {
 	problems, err := layout.HasProblems(root)
 	if err != nil {
 		return "", err
+	}
+	if problems && r.Scope != "" {
+		scopes, err := declaredScopes(filepath.Join(root, layout.SpecFile))
+		if err != nil {
+			return "", err
+		}
+		if !slices.Contains(scopes, r.Scope) {
+			return "", UndeclaredScopeError(r.Scope, scopes)
+		}
 	}
 	shared, err := sharedParameters(filepath.Join(root, layout.SpecFile))
 	if err != nil {

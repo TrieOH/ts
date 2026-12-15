@@ -51,8 +51,11 @@ type Step struct {
 	// Required names what's missing when -y meets a step with no answer
 	// and no default; without it the first option or "" is taken.
 	Required string
-	Preview  func(*Answers) []string // lines shown above a Confirm
-	Final    bool                    // an Info that ends the questions
+	// MissingErr, when set, is the exact error returned by Auto when this
+	// step has no answer and no default.
+	MissingErr string
+	Preview    func(*Answers) []string // lines shown above a Confirm
+	Final      bool                    // an Info that ends the questions
 }
 
 // Flow lists the steps for the answers so far: a step can depend on an
@@ -225,10 +228,15 @@ func auto(st Step, a *Answers) error {
 	case Select:
 		opts := enabled(st.options(a))
 		if v == nil {
-			if st.Required != "" || len(opts) == 0 {
+			if st.Required != "" || st.MissingErr != "" || len(opts) == 0 {
 				return missing(st)
 			}
 			v = opts[0].Value
+		}
+		if st.Validate != nil {
+			if e := st.Validate(fmt.Sprint(v), a); e != "" {
+				return fmt.Errorf("%s %q: %s", strings.ToLower(st.Label), fmt.Sprint(v), e)
+			}
 		}
 		hit := slices.IndexFunc(opts, func(o Option) bool {
 			return o.Value == v || strings.EqualFold(fmt.Sprint(o.Value), fmt.Sprint(v))
@@ -259,6 +267,9 @@ func notAnOption(st Step, v any, opts []Option) error {
 }
 
 func missing(st Step) error {
+	if st.MissingErr != "" {
+		return errors.New(st.MissingErr)
+	}
 	what := st.Required
 	if what == "" {
 		what = strings.ToLower(st.Label)

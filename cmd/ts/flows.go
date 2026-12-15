@@ -70,17 +70,38 @@ func (p *place) rel(path string) string {
 	return r
 }
 
-// newBackendDir is where a new Backend named name goes: api/<name> in the
-// workspace, or where the argument to ts new backend said.
+func isBareBackendName(arg string) bool {
+	return arg != "" && arg != "." && arg != ".." && !strings.ContainsAny(arg, `/\`)
+}
+
+func sanitizeBackendName(s string) string {
+	n := regexp.MustCompile(`[^a-z0-9]`).ReplaceAllString(strings.ToLower(s), "")
+	return strings.TrimLeft(n, "0123456789")
+}
+
+// newBackendDir is where a new Backend goes: api/<name> for a bare name (or
+// <cwd>/<name> when already inside api/), or the exact path given when the
+// argument contains a path separator or is "." / "..".
 func (p *place) newBackendDir(a *prompt.Answers) string {
-	if d := a.Str("nbDir"); d != "" {
-		return abs(d)
+	arg := a.Str("nbArg")
+	if arg != "" && !isBareBackendName(arg) {
+		if filepath.IsAbs(arg) {
+			return filepath.Clean(arg)
+		}
+		return filepath.Clean(filepath.Join(p.cwd, arg))
+	}
+	name := arg
+	if name == "" {
+		name = a.Str("nbName")
+	}
+	if filepath.Base(p.cwd) == "api" {
+		return filepath.Join(p.cwd, name)
 	}
 	root := p.cwd
 	if p.ws != nil {
 		root = p.ws.Root
 	}
-	return filepath.Join(root, "api", a.Str("nbName"))
+	return filepath.Join(root, "api", name)
 }
 
 // newAppDir is where the new app goes: the argument to ts new app, or the
@@ -179,20 +200,10 @@ func choice(id, label, required string, opts ...prompt.Option) prompt.Step {
 
 // menuStep asks which flow f is, when it's only a kind of one; nil for a
 // flow picked already.
-func menuStep(f flowName) []prompt.Step {
+func (p *place) menuStep(f flowName) []prompt.Step {
 	switch f {
 	case flowMenu:
-		return []prompt.Step{choice("menu", "What do you want to do?", "a command",
-			prompt.Option{Value: flowNewApp, Label: "Create a new app", Hint: "a repo with its first backend"},
-			prompt.Option{Value: flowNewBE, Label: "Create a new backend"},
-			prompt.Option{Value: flowFeature, Label: "Add a feature", Hint: "in a backend"},
-			prompt.Option{Value: flowRoute, Label: "Add a route", Hint: "in a backend"},
-			prompt.Option{Value: flowProblem, Label: "Add a problem", Hint: "in a backend"},
-			prompt.Option{Value: flowMigration, Label: "Add a migration", Hint: "in a backend"},
-			prompt.Option{Value: flowParts, Label: "Turn on parts", Hint: "in a backend"},
-			prompt.Option{Value: flowGen, Label: "Generate code", Hint: "sqlc, problemgen, oapi-codegen, gluegen, strictmount"},
-			prompt.Option{Value: flowHelp, Label: "Show help"},
-		)}
+		return []prompt.Step{choice("menu", "What do you want to do?", "a command", p.menuOptions()...)}
 	case flowNew:
 		return []prompt.Step{choice("newKind", "Create what?", "what to create: ts new app or ts new backend",
 			prompt.Option{Value: flowNewApp, Label: "An app", Hint: "a repo with its first backend"},
@@ -206,6 +217,55 @@ func menuStep(f flowName) []prompt.Step {
 			prompt.Option{Value: flowParts, Label: "Parts"})}
 	}
 	return nil
+}
+
+// menuOptions orders the bare `ts` menu based on where ts is run:
+// inside a Backend, inside a workspace/repo root, or elsewhere.
+func (p *place) menuOptions() []prompt.Option {
+	switch {
+	case p.root != "":
+		return []prompt.Option{
+			{Value: flowRoute, Label: "Add a route"},
+			{Value: flowFeature, Label: "Add a feature"},
+			{Value: flowProblem, Label: "Add a problem"},
+			{Value: flowMigration, Label: "Add a migration"},
+			{Value: flowParts, Label: "Turn on parts"},
+			{Value: flowGen, Label: "Generate code", Hint: "sqlc, problemgen, oapi-codegen, gluegen, strictmount"},
+			{Value: flowNewBE, Label: "Create a new backend"},
+			{Value: flowNewApp, Label: "Create a new app", Hint: "a repo with its first backend"},
+			{Value: flowHelp, Label: "Show help"},
+		}
+	case p.ws != nil || len(p.below) > 0:
+		opts := []prompt.Option{
+			{Value: flowGen, Label: "Generate code", Hint: "sqlc, problemgen, oapi-codegen, gluegen, strictmount"},
+			{Value: flowNewBE, Label: "Create a new backend"},
+		}
+		if len(p.below) > 0 {
+			opts = append(opts,
+				prompt.Option{Value: flowRoute, Label: "Add a route", Hint: "in a backend"},
+				prompt.Option{Value: flowFeature, Label: "Add a feature", Hint: "in a backend"},
+				prompt.Option{Value: flowProblem, Label: "Add a problem", Hint: "in a backend"},
+				prompt.Option{Value: flowMigration, Label: "Add a migration", Hint: "in a backend"},
+				prompt.Option{Value: flowParts, Label: "Turn on parts", Hint: "in a backend"},
+			)
+		}
+		return append(opts,
+			prompt.Option{Value: flowNewApp, Label: "Create a new app", Hint: "a repo with its first backend"},
+			prompt.Option{Value: flowHelp, Label: "Show help"},
+		)
+	default:
+		return []prompt.Option{
+			{Value: flowNewApp, Label: "Create a new app", Hint: "a repo with its first backend"},
+			{Value: flowNewBE, Label: "Create a new backend"},
+			{Value: flowFeature, Label: "Add a feature", Hint: "in a backend"},
+			{Value: flowRoute, Label: "Add a route", Hint: "in a backend"},
+			{Value: flowProblem, Label: "Add a problem", Hint: "in a backend"},
+			{Value: flowMigration, Label: "Add a migration", Hint: "in a backend"},
+			{Value: flowParts, Label: "Turn on parts", Hint: "in a backend"},
+			{Value: flowGen, Label: "Generate code", Hint: "sqlc, problemgen, oapi-codegen, gluegen, strictmount"},
+			{Value: flowHelp, Label: "Show help"},
+		}
+	}
 }
 
 // addSteps is an add flow's questions about the Backend at root.
@@ -231,7 +291,7 @@ func (p *place) addSteps(f flowName, a *prompt.Answers) []prompt.Step {
 
 // steps is every flow's questions, ending with the preview to confirm.
 func (p *place) steps(f flowName, a *prompt.Answers) []prompt.Step {
-	s := menuStep(f)
+	s := p.menuStep(f)
 	if len(s) > 0 && !has(a, s[0].ID) {
 		return s
 	}
@@ -240,16 +300,8 @@ func (p *place) steps(f flowName, a *prompt.Answers) []prompt.Step {
 	case flowHelp, flowGen:
 		return s
 	case flowNewApp:
-		s = append(s, p.appSteps(a)...)
+		s = append(s, p.appSteps()...)
 	case flowNewBE:
-		if p.ws == nil && a.Str("nbDir") == "" {
-			s = append(s, prompt.Step{ID: "noApp", Kind: prompt.Confirm, Label: "No app here (no go.work using the kit above). Make a new app, with its first backend?"})
-			if !a.Bool("noApp") {
-				return s
-			}
-			s = append(s, p.appSteps(a)...)
-			break
-		}
 		s = append(s, p.backendSteps()...)
 	default:
 		if p.root == "" {
@@ -261,7 +313,7 @@ func (p *place) steps(f flowName, a *prompt.Answers) []prompt.Step {
 			case optNew:
 				s = append(s, p.backendSteps()...)
 			case optNewApp:
-				s = append(s, p.appSteps(a)...)
+				s = append(s, p.appSteps()...)
 			}
 		}
 		s = append(s, p.addSteps(f, a)...)
@@ -284,7 +336,7 @@ func has(a *prompt.Answers, id string) bool {
 }
 
 func (p *place) pickBackend() prompt.Step {
-	return prompt.Step{ID: "be", Label: "Which backend?", Kind: prompt.Select, Required: "a backend: run it inside one", Options: func(*prompt.Answers) []prompt.Option {
+	return prompt.Step{ID: "be", Label: "Which backend?", Kind: prompt.Select, MissingErr: "no Backend here: run this inside a Backend folder (one with " + layout.SpecFile + ")", Options: func(*prompt.Answers) []prompt.Option {
 		var opts []prompt.Option
 		for _, b := range p.below {
 			opts = append(opts, prompt.Option{Value: b, Label: filepath.Base(b), Hint: p.rel(b)})
@@ -302,11 +354,11 @@ func (p *place) pickBackend() prompt.Step {
 	}}
 }
 
-func (p *place) appSteps(a *prompt.Answers) []prompt.Step {
-	s := []prompt.Step{
+func (p *place) appSteps() []prompt.Step {
+	return []prompt.Step{
 		{ID: "appName", Label: "Project name", Kind: prompt.Text, Validate: func(v string, a *prompt.Answers) string {
 			if !regexp.MustCompile(`^[a-z][a-z0-9_-]*$`).MatchString(v) {
-				return "lowercase letters, digits, - and _"
+				return "start with a lowercase letter, then lowercase letters, digits, - or _"
 			}
 			if dir := p.newAppDir(prompt.NewAnswers(map[string]any{"appName": v, "appDir": a.Str("appDir")})); exists(dir) {
 				return p.rel(dir) + " already exists"
@@ -314,8 +366,7 @@ func (p *place) appSteps(a *prompt.Answers) []prompt.Step {
 			return ""
 		}},
 		{ID: "appBackend", Label: "First backend", Kind: prompt.Text, Default: func(a *prompt.Answers) any {
-			n := regexp.MustCompile(`[^a-z0-9]`).ReplaceAllString(a.Str("appName"), "")
-			n = strings.TrimLeft(n, "0123456789")
+			n := sanitizeBackendName(a.Str("appName"))
 			if n == "" {
 				n = "api"
 			}
@@ -324,35 +375,37 @@ func (p *place) appSteps(a *prompt.Answers) []prompt.Step {
 		{ID: "appModule", Label: "Go module", Kind: prompt.Text, Default: func(a *prompt.Answers) any { return a.Str("appBackend") }, Validate: moduleErr, Hint: hint("the backend's module")},
 		partsStep("appParts", "Parts", nil),
 	}
-	kit, err := scaffold.FindKit(p.cwd)
-	switch {
-	case a.Str("appKit") != "":
-	case err == nil:
-		s = append(s, prompt.Step{ID: "kitFound", Kind: prompt.Info, Label: "Kit: " + p.rel(kit) + " (found in the go.work around here)"})
-	default:
-		s = append(s, prompt.Step{ID: "appKit", Label: "ts kit folder", Kind: prompt.Text, Validate: func(v string, _ *prompt.Answers) string {
-			mod, err := layout.Module(abs(v))
-			if err != nil || mod != layout.KitModule {
-				return "not a checkout of " + layout.KitModule
-			}
-			return ""
-		}, Hint: hint("the kit/ folder of a ts checkout")})
-	}
-	return s
 }
 
 func (p *place) backendSteps() []prompt.Step {
 	return []prompt.Step{
-		{ID: "nbName", Label: "Backend name", Kind: prompt.Text, Validate: func(v string, a *prompt.Answers) string {
+		{ID: "nbName", Label: "Backend name", Kind: prompt.Text, Default: func(a *prompt.Answers) any {
+			arg := a.Str("nbArg")
+			if arg == "" {
+				return nil
+			}
+			if arg == "." || arg == ".." {
+				base := filepath.Base(p.newBackendDir(a))
+				if scaffold.BackendNamePattern.MatchString(base) {
+					return base
+				}
+				if clean := sanitizeBackendName(base); clean != "" {
+					return clean
+				}
+				return nil
+			}
+			return filepath.Base(arg)
+		}, Validate: func(v string, a *prompt.Answers) string {
 			if e := backendNameErr(v, a); e != "" {
 				return e
 			}
-			a2 := prompt.NewAnswers(map[string]any{"nbName": v, "nbDir": a.Str("nbDir")})
-			if dir := p.newBackendDir(a2); exists(dir) {
+			a2 := prompt.NewAnswers(map[string]any{"nbName": v, "nbArg": a.Str("nbArg")})
+			dir := p.newBackendDir(a2)
+			if exists(filepath.Join(dir, layout.SpecFile)) || exists(filepath.Join(dir, "go.mod")) {
 				return p.rel(dir) + " already exists"
 			}
 			return ""
-		}, Hint: hint("one lowercase word; it goes in api/<name>")},
+		}, Hint: hint("one lowercase word; goes in api/<name> by default")},
 		{ID: "nbModule", Label: "Go module", Kind: prompt.Text, Default: func(a *prompt.Answers) any { return a.Str("nbName") }, Validate: moduleErr},
 		partsStep("nbParts", "Parts", nil),
 	}
@@ -360,7 +413,7 @@ func (p *place) backendSteps() []prompt.Step {
 
 func backendNameErr(v string, _ *prompt.Answers) string {
 	if !scaffold.BackendNamePattern.MatchString(v) {
-		return "one lowercase word, letters and digits, like shopd"
+		return "one lowercase word: start with a lowercase letter, then lowercase letters or digits, like shopd"
 	}
 	return ""
 }
@@ -374,14 +427,15 @@ func moduleErr(v string, _ *prompt.Answers) string {
 
 func featureNameStep(id string, info *scaffold.Info) prompt.Step {
 	return prompt.Step{ID: id, Label: "Feature name", Kind: prompt.Text, Validate: func(v string, _ *prompt.Answers) string {
-		if !scaffold.FeatureNamePattern.MatchString(v) {
-			return "lowercase words joined by _, plural, like widgets or api_keys"
+		err := scaffold.CheckFeatureName(v)
+		if err != nil {
+			return strings.TrimPrefix(err.Error(), fmt.Sprintf("feature name %q: ", v))
 		}
 		if slices.Contains(info.Features, v) {
 			return "the feature " + v + " exists already"
 		}
 		return ""
-	}, Hint: hint("plural, like widgets or api_keys")}
+	}, Hint: hint("lowercase words joined by _, like widgets, auth or api_keys")}
 }
 
 // --- ts add route ---
@@ -475,8 +529,11 @@ func paramSteps(a *prompt.Answers, path string, fromPath []string, info *scaffol
 	for i := range 50 {
 		id := "rQ" + strconv.Itoa(i)
 		suggest := ""
-		if i < len(fromPath) {
-			suggest = fromPath[i]
+		for _, fp := range fromPath {
+			if !used[fp] {
+				suggest = fp
+				break
+			}
 		}
 		taken := copySet(used)
 		s = append(s, prompt.Step{ID: id, Label: "Query param", Kind: prompt.Text, Optional: true, Loop: true, Default: def(suggest),
@@ -527,20 +584,52 @@ func operationSteps(info *scaffold.Info) []prompt.Step {
 // accessSteps asks who can call the route: security, x-scope and x-cache.
 func accessSteps(a *prompt.Answers, info *scaffold.Info) []prompt.Step {
 	var s []prompt.Step
-	if len(info.Schemes) > 0 {
-		s = append(s, prompt.Step{ID: "rAuth", Label: "Who can call it?", Kind: prompt.Select, Default: def(optDefault), Options: func(*prompt.Answers) []prompt.Option {
-			opts := []prompt.Option{{Value: optDefault, Label: "the spec's default", Hint: strings.Join(info.Default, " or ")}, {Value: optPublic, Label: "anyone", Hint: "security: []"}}
-			for _, sc := range info.Schemes {
-				opts = append(opts, prompt.Option{Value: sc, Label: sc})
-			}
-			if len(info.Schemes) > 1 {
-				all := strings.Join(info.Schemes, ",")
-				opts = append(opts, prompt.Option{Value: all, Label: strings.Join(info.Schemes, " or ")})
-			}
-			return withAnswer(opts, a.Str("rAuth"))
-		}})
-		if a.Str("rAuth") != optPublic && len(info.Scopes) > 0 {
-			s = append(s, prompt.Step{ID: "rScope", Label: "Scope", Kind: prompt.Select, Default: def(""), Options: func(*prompt.Answers) []prompt.Option {
+	if len(info.Schemes) == 0 {
+		if a.Str("rScope") != "" {
+			s = append(s, prompt.Step{ID: "rScope", Label: "Scope", Kind: prompt.Select,
+				Validate: func(v string, _ *prompt.Answers) string {
+					if v != "" {
+						return "requires the auth part (no securitySchemes in " + layout.SpecFile + ")"
+					}
+					return ""
+				},
+				Options: func(*prompt.Answers) []prompt.Option {
+					return withAnswer([]prompt.Option{{Value: "", Label: "none"}}, a.Str("rScope"))
+				}})
+		}
+		return s
+	}
+	s = append(s, prompt.Step{ID: "rAuth", Label: "Who can call it?", Kind: prompt.Select, Default: def(optDefault), Options: func(*prompt.Answers) []prompt.Option {
+		opts := []prompt.Option{{Value: optDefault, Label: "the spec's default", Hint: strings.Join(info.Default, " or ")}, {Value: optPublic, Label: "anyone", Hint: "security: []"}}
+		for _, sc := range info.Schemes {
+			opts = append(opts, prompt.Option{Value: sc, Label: sc})
+		}
+		if len(info.Schemes) > 1 {
+			all := strings.Join(info.Schemes, ",")
+			opts = append(opts, prompt.Option{Value: all, Label: strings.Join(info.Schemes, " or ")})
+		}
+		return withAnswer(opts, a.Str("rAuth"))
+	}})
+	if a.Str("rAuth") == optPublic && a.Str("rScope") != "" {
+		s = append(s, prompt.Step{ID: "rScope", Label: "Scope", Kind: prompt.Select,
+			Validate: func(v string, _ *prompt.Answers) string {
+				if v != "" {
+					return "can't be used on a public route (security: [])"
+				}
+				return ""
+			},
+			Options: func(*prompt.Answers) []prompt.Option {
+				return withAnswer([]prompt.Option{{Value: "", Label: "none"}}, a.Str("rScope"))
+			}})
+	} else if a.Str("rAuth") != optPublic && (len(info.Scopes) > 0 || a.Str("rScope") != "") {
+		s = append(s, prompt.Step{ID: "rScope", Label: "Scope", Kind: prompt.Select, Default: def(""),
+			Validate: func(v string, _ *prompt.Answers) string {
+				if v != "" && info.Parts.Problems && !slices.Contains(info.Scopes, v) {
+					return strings.TrimPrefix(scaffold.UndeclaredScopeError(v, info.Scopes).Error(), fmt.Sprintf("scope %q ", v))
+				}
+				return ""
+			},
+			Options: func(*prompt.Answers) []prompt.Option {
 				opts := make([]prompt.Option, 0, 1+len(info.Scopes))
 				opts = append(opts, prompt.Option{Value: "", Label: "none"})
 				for _, sc := range info.Scopes {
@@ -548,21 +637,34 @@ func accessSteps(a *prompt.Answers, info *scaffold.Info) []prompt.Step {
 				}
 				return withAnswer(opts, a.Str("rScope"))
 			}})
-		}
-		if a.Str("rAuth") == optPublic && a.Str("rMethod") == "GET" {
-			s = append(s, prompt.Step{ID: "rCache", Label: "Edge cache", Kind: prompt.Select, Default: def(false), Options: func(*prompt.Answers) []prompt.Option {
-				return []prompt.Option{{Value: false, Label: "no"}, {Value: true, Label: "yes", Hint: "x-cache: shared"}}
-			}})
-		}
+	}
+	if a.Str("rAuth") == optPublic && a.Str("rMethod") == "GET" {
+		s = append(s, prompt.Step{ID: "rCache", Label: "Edge cache", Kind: prompt.Select, Default: def(false), Options: func(*prompt.Answers) []prompt.Option {
+			return []prompt.Option{{Value: false, Label: "no"}, {Value: true, Label: "yes", Hint: "x-cache: shared"}}
+		}})
 	}
 	return s
+}
+
+func schemaNameValidator(local []string, info *scaffold.Info) func(string, *prompt.Answers) string {
+	return func(v string, _ *prompt.Answers) string {
+		if v == "" || v == optNew || slices.Contains(local, v) || slices.Contains(info.Schemas, v) {
+			return ""
+		}
+		if !scaffold.SchemaNamePattern.MatchString(v) {
+			return "PascalCase, like NewWidget (undeclared schemas are stubbed in the feature's spec.yml)"
+		}
+		return ""
+	}
 }
 
 // answerSteps asks the body, the response and how it's answered.
 func answerSteps(a *prompt.Answers, feature string, info *scaffold.Info, local []string) []prompt.Step {
 	var s []prompt.Step
+	schemaErr := schemaNameValidator(local, info)
 	if slices.Contains([]string{"POST", "PUT", "PATCH"}, a.Str("rMethod")) {
 		s = append(s, prompt.Step{ID: "rBody", Label: "Request body", Kind: prompt.Select, Default: func(a *prompt.Answers) any { return guessBody(a, local) },
+			Validate: schemaErr,
 			Options: func(a *prompt.Answers) []prompt.Option {
 				return append(schemaOptions(a, local, info, "rBody"), prompt.Option{Value: "", Label: "none"})
 			}})
@@ -571,6 +673,7 @@ func answerSteps(a *prompt.Answers, feature string, info *scaffold.Info, local [
 		}
 	}
 	s = append(s, prompt.Step{ID: "rResp", Label: "Response", Kind: prompt.Select, Default: func(a *prompt.Answers) any { return guessResponse(a, local) },
+		Validate: schemaErr,
 		Options: func(a *prompt.Answers) []prompt.Option {
 			return append([]prompt.Option{{Value: "", Label: "none", Hint: "204 No Content"}}, schemaOptions(a, local, info, "rResp")...)
 		}})
@@ -653,7 +756,7 @@ func guessPath(a *prompt.Answers, info *scaffold.Info) string {
 		return ""
 	}
 	col := "/" + strings.ReplaceAll(f, "_", "-")
-	item := col + "/{" + strings.TrimSuffix(f, "s") + "_id}"
+	item := col + "/{" + scaffold.Singular(f) + "_id}"
 	switch a.Str("rMethod") {
 	case "POST":
 		return col
@@ -768,7 +871,11 @@ func schemaOptions(a *prompt.Answers, local []string, info *scaffold.Info, id st
 	for _, sc := range info.Schemas {
 		opts = append(opts, prompt.Option{Value: sc, Label: sc, Hint: "api-spec.yml"})
 	}
-	return withAnswer(opts, a.Str(id))
+	v := a.Str(id)
+	if v != "" && !slices.ContainsFunc(opts, func(o prompt.Option) bool { return fmt.Sprint(o.Value) == v }) {
+		return append(opts, prompt.Option{Value: v, Label: v, Hint: "new — will stub in spec.yml"})
+	}
+	return opts
 }
 
 func newSchemaStep(id, label, which string, local []string, info *scaffold.Info) prompt.Step {
@@ -859,12 +966,17 @@ func problemSteps(a *prompt.Answers, info *scaffold.Info) []prompt.Step {
 		}
 		return ""
 	}, Hint: hint("what the service returns")}
-	detail := prompt.Step{ID: "pDetail", Label: "Detail", Kind: prompt.Text, Validate: func(v string, _ *prompt.Answers) string {
-		if strings.TrimSpace(v) == "" {
-			return "required"
+	detail := prompt.Step{ID: "pDetail", Label: "Detail", Kind: prompt.Text, Validate: func(v string, a *prompt.Answers) string {
+		title := a.Str("pTitle")
+		if a.Str("pWhere") == "shared" {
+			title = scaffold.TitleCase(a.Str("pShared"))
+		}
+		err := scaffold.CheckProblemDetail(v, title)
+		if err != nil {
+			return err.Error()
 		}
 		return ""
-	}, Hint: hint("what clients read: lowercase, no final punctuation")}
+	}, Hint: hint(`lowercase, no trailing punctuation, like "widget is archived"`)}
 	if a.Str("pWhere") == "shared" {
 		s = append(s, prompt.Step{ID: "pShared", Label: "Shared problem", Kind: prompt.Select, Required: "the shared problem's slug", Options: func(*prompt.Answers) []prompt.Option {
 			var opts []prompt.Option

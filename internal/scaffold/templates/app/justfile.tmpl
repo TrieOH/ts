@@ -1,10 +1,11 @@
 set shell := ["bash", "-cu"]
 
 # Every recipe is `just <command> [args]`, e.g. `just run [[.Backend]]`.
+[[- if .TSSrc]]
 
-# The ts checkout go.work takes the kit from; `just ts` builds ts from it
-# until ts is published.
+# The ts checkout go.work takes the kit from; `just ts` builds ts from it.
 ts_src := "[[.TSSrc]]"
+[[- end]]
 
 default:
     @just --list
@@ -14,14 +15,18 @@ default:
 [no-cd]
 [positional-arguments]
 ts *ARGS:
+[[- if .TSSrc]]
     @go build -C "{{join(justfile_directory(), ts_src)}}" -o "{{justfile_directory()}}/.bin/ts" ./cmd/ts
     @"{{justfile_directory()}}/.bin/ts" "$@"
+[[- else]]
+    @if command -v ts >/dev/null 2>&1; then ts "$@"; else go run github.com/TrieOH/ts/cmd/ts@latest "$@"; fi
+[[- end]]
 
-# Make another Backend in api/, e.g. `just new-backend billing --db`.
+# Make another Backend (in api/<name> by default), e.g. `just new-backend billing --db`.
 new-backend NAME *PARTS:
-    @just ts new backend "api/{{NAME}}" {{PARTS}}
+    @just ts new backend "{{NAME}}" {{PARTS}}
 
-# Generate every Backend, or the ones named (api/<name>).
+# Generate every Backend, or the ones named.
 gen *DIRS:
     @just ts gen {{DIRS}}
 
@@ -29,20 +34,56 @@ gen *DIRS:
 run SVC:
     #!/usr/bin/env bash
     set -euo pipefail
-    cd "api/{{SVC}}"
+    dir=""
+    if [ -f "{{SVC}}/api-spec.yml" ]; then
+        dir="{{SVC}}"
+    else
+        while IFS= read -r spec; do
+            d="${spec%/api-spec.yml}"
+            if [ "$(basename "$d")" = "{{SVC}}" ]; then
+                dir="$d"
+                break
+            fi
+        done < <(find . -mindepth 1 \( -name '.*' -o -name node_modules \) -prune -o -name api-spec.yml -print | sort)
+    fi
+    if [ -z "$dir" ]; then
+        echo "no backend named '{{SVC}}' found (looked for api-spec.yml)" >&2
+        exit 1
+    fi
+    cd "$dir"
     if [ -f .env ]; then set -a; source .env; set +a; fi
-    go run "./cmd/{{SVC}}"
+    cmd_name="$(basename "$PWD")"
+    if [ -d "./cmd/$cmd_name" ]; then
+        go run "./cmd/$cmd_name"
+    else
+        cmd_dir=$(find ./cmd -mindepth 1 -maxdepth 1 -type d | head -n 1)
+        go run "$cmd_dir"
+    fi
 
 # Go tests of every Backend; arguments go to go test, e.g. `just test -short`.
 test *ARGS:
     #!/usr/bin/env bash
     set -euo pipefail
     pkgs=()
-    for mod in api/*/go.mod; do pkgs+=("./$(dirname "$mod")/..."); done
+    while IFS= read -r spec; do
+        dir="${spec%/api-spec.yml}"
+        if [ -f "$dir/go.mod" ]; then
+            pkgs+=("$dir/...")
+        fi
+    done < <(find . -mindepth 1 \( -name '.*' -o -name node_modules \) -prune -o -name api-spec.yml -print | sort)
+    if [ ${#pkgs[@]} -eq 0 ]; then
+        echo "no backends found" >&2
+        exit 1
+    fi
     go test {{ARGS}} "${pkgs[@]}"
 
 # go mod tidy in every Backend.
 tidy:
     #!/usr/bin/env bash
     set -euo pipefail
-    for mod in api/*/go.mod; do (cd "$(dirname "$mod")" && go mod tidy); done
+    while IFS= read -r spec; do
+        dir="${spec%/api-spec.yml}"
+        if [ -f "$dir/go.mod" ]; then
+            (cd "$dir" && go mod tidy)
+        fi
+    done < <(find . -mindepth 1 \( -name '.*' -o -name node_modules \) -prune -o -name api-spec.yml -print | sort)

@@ -16,6 +16,7 @@
 //	ts gen [--spec-only] [dir...]      generate each Backend: the one you're
 //	                                   in, or every Backend below the current
 //	                                   folder; or the ones named
+//	ts version                         show ts's version
 package main
 
 import (
@@ -23,6 +24,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,8 +43,8 @@ answers' defaults; -y takes them without asking.
   ts                                   pick what to do from a menu
   ts new app [dir]                     a repo with its first backend
       --backend B  --module M  --kit K  --problems --db --auth --jobs --email --cloudflare
-  ts new backend [dir]                 a backend in this repo, api/<name> by default
-      --module M  --problems --db --auth --jobs --email --cloudflare
+  ts new backend [dir]                 a backend, api/<name> by default ('.' for here; works without go.work)
+      --name N  --module M  --kit K  --problems --db --auth --jobs --email --cloudflare
   ts add feature [name]                a feature with no routes yet
   ts add route [feature] [METHOD] [path]
       path: /widgets/{widget_id}, and ?name&other for query params
@@ -60,11 +62,26 @@ answers' defaults; -y takes them without asking.
   ts add migration [name]
   ts add [part...]                     problems db auth jobs email cloudflare
   ts gen [--spec-only] [dir...]        the backend you're in, or all below
+  ts version                           show ts's version
 
   -y, --yes      never ask: take the arguments, flags and defaults; fail
                  when something required is missing. Without a terminal
                  ts needs it.
-  --verbose      show the tools' own output instead of spinners`
+  --verbose      show the tools' own output instead of spinners
+  -v, --version  show ts's version`
+
+// version may be set at build time with -ldflags "-X main.version=v1.2.3".
+var version string
+
+func tsVersion() string {
+	if version != "" {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return "dev"
+}
 
 func main() {
 	err := runCLI(os.Args[1:])
@@ -88,7 +105,7 @@ type cli struct {
 }
 
 var (
-	valued   = []string{"module", "kit", "backend", "op", "body", "response", "status", "title", "description", "error", "detail", "feature", "scope", "security", "tag"}
+	valued   = []string{"module", "kit", "backend", "name", "op", "body", "response", "status", "title", "description", "error", "detail", "feature", "scope", "security", "tag"}
 	repeated = []string{"param", "query", "constraint"}
 	switches = append([]string{"spec-only", "shared", "one", "list", "optional", "cache"}, scaffold.PartNames...)
 )
@@ -104,6 +121,8 @@ func parse(args []string) (*cli, error) {
 			c.verbose = true
 		case a == "-h" || a == "--help":
 			c.bools["help"] = true
+		case a == "-v" || a == "--version":
+			c.bools["version"] = true
 		case strings.HasPrefix(a, "--"):
 			name, v, hasValue := strings.Cut(a[2:], "=")
 			switch {
@@ -172,6 +191,10 @@ func runCLI(args []string) error {
 		fmt.Println(usage)
 		return nil
 	}
+	if c.bools["version"] || c.arg(0) == "version" {
+		fmt.Println("ts " + tsVersion())
+		return nil
+	}
 	if c.arg(0) == "gen" {
 		return genCmd(c.pos[1:], c.bools["spec-only"])
 	}
@@ -228,8 +251,14 @@ func (c *cli) request() (flowName, map[string]any, error) {
 			return flowNewApp, init, nil
 		case "backend":
 			init["nbModule"], init["nbParts"] = c.flag("module"), c.parts()
+			if k := c.flag("kit"); k != nil {
+				init["nbKit"] = abs(k.(string))
+			}
+			if n := c.flag("name"); n != nil {
+				init["nbName"] = n
+			}
 			if d := c.arg(2); d != nil {
-				init["nbDir"], init["nbName"] = abs(d.(string)), filepath.Base(d.(string))
+				init["nbArg"] = d.(string)
 			}
 			return flowNewBE, init, nil
 		}
@@ -296,17 +325,58 @@ func (c *cli) routeAnswers(init map[string]any) map[string]any {
 		name, t, _ := strings.Cut(p, "=")
 		setType(init, "rParam_"+name, t)
 	}
-	for i, q := range c.multi["query"] {
+	mergeRouteQueries(init, c.multi["query"], c.yes)
+	return init
+}
+
+// mergeRouteQueries combines path query shorthand (?status&limit) with --query
+// flags, preserving order, avoiding duplicates, and letting --query override
+// types/requiredness without dropping path-only params.
+func mergeRouteQueries(init map[string]any, flags []string, yes bool) {
+	type querySpec struct {
+		name     string
+		typ      string
+		required bool
+		fromFlag bool
+	}
+	var merged []querySpec
+	idxByName := map[string]int{}
+	if p, ok := init["rPath"].(string); ok {
+		_, fromPath := splitPath(p)
+		for _, name := range fromPath {
+			if _, exists := idxByName[name]; !exists {
+				idxByName[name] = len(merged)
+				merged = append(merged, querySpec{name: name})
+			}
+		}
+	}
+	for _, q := range flags {
 		spec, required := strings.CutSuffix(q, ",required")
 		name, t, _ := strings.Cut(spec, "=")
+		if idx, exists := idxByName[name]; exists {
+			if t != "" {
+				merged[idx].typ = t
+			}
+			if required {
+				merged[idx].required = true
+			}
+			merged[idx].fromFlag = true
+		} else {
+			idxByName[name] = len(merged)
+			merged = append(merged, querySpec{name: name, typ: t, required: required, fromFlag: true})
+		}
+	}
+	for i, q := range merged {
 		id := "rQ" + strconv.Itoa(i)
-		init[id], init[id+"r"] = name, required
-		setType(init, id+"t", t)
+		init[id] = q.name
+		if q.fromFlag {
+			init[id+"r"] = q.required
+			setType(init, id+"t", q.typ)
+		}
 	}
-	if n := len(c.multi["query"]); n > 0 && c.yes {
-		init["rQ"+strconv.Itoa(n)] = "" // no more
+	if len(merged) > 0 && yes {
+		init["rQ"+strconv.Itoa(len(merged))] = "" // no more
 	}
-	return init
 }
 
 // setType answers a type question: a type the menu has, or another Go

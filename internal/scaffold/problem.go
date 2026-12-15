@@ -33,6 +33,13 @@ var ErrExists = errors.New("already declared")
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
+// CheckProblemDetail checks a problem error's detail text against the same
+// rules as bundling: non-empty, not repeating the title, lowercase, no
+// trailing punctuation.
+func CheckProblemDetail(detail, title string) error {
+	return problemgen.CheckDetail(detail, title)
+}
+
 // AddProblem writes p into the Backend at root, then bundles the spec to
 // check it; when that fails, the file is put back as it was. It returns
 // the file it wrote to.
@@ -40,8 +47,13 @@ func AddProblem(root string, p Problem) (string, error) {
 	if !slugPattern.MatchString(p.Slug) {
 		return "", fmt.Errorf("slug %q: use lowercase words joined by hyphens, like widget-name-taken", p.Slug)
 	}
-	if strings.TrimSpace(p.Detail) == "" {
-		return "", errors.New("--detail is required: the error's text that clients read, lowercase with no final punctuation")
+	title := p.Title
+	if title == "" {
+		title = titleCase(p.Slug)
+	}
+	err := CheckProblemDetail(p.Detail, title)
+	if err != nil {
+		return "", fmt.Errorf("--detail %q: %w", p.Detail, err)
 	}
 	on, err := layout.HasProblems(root)
 	if err != nil {

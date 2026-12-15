@@ -160,3 +160,96 @@ func TestAddSharedError(t *testing.T) {
 		t.Errorf("got:\n%s", got)
 	}
 }
+
+func TestCheckFeatureNameAndSingular(t *testing.T) {
+	for _, valid := range []string{"auth", "billing", "people", "checkin", "search", "health", "widgets", "api_keys", "status", "v2"} {
+		err := CheckFeatureName(valid)
+		if err != nil {
+			t.Errorf("CheckFeatureName(%q) = %v, want nil", valid, err)
+		}
+	}
+	for _, bad := range []string{"", "Widgets", "01auth", "api-keys", "_auth", "type", "func", "map", "select", "package"} {
+		err := CheckFeatureName(bad)
+		if err == nil {
+			t.Errorf("CheckFeatureName(%q) = nil, want error", bad)
+		}
+	}
+	for _, tc := range []struct {
+		in, singular, model string
+	}{
+		{"widgets", "widget", "Widget"},
+		{"api_keys", "api_key", "ApiKey"},
+		{"people", "person", "Person"},
+		{"auth", "auth", "Auth"},
+		{"billing", "billing", "Billing"},
+		{"checkin", "checkin", "Checkin"},
+		{"search", "search", "Search"},
+		{"health", "health", "Health"},
+		{"status", "status", "Status"},
+		{"address", "address", "Address"},
+		{"categories", "category", "Category"},
+		{"s", "s", "S"},
+	} {
+		if got := Singular(tc.in); got != tc.singular {
+			t.Errorf("Singular(%q) = %q, want %q", tc.in, got, tc.singular)
+		}
+		if got := ModelType(tc.in); got != tc.model {
+			t.Errorf("ModelType(%q) = %q, want %q", tc.in, got, tc.model)
+		}
+	}
+}
+
+func TestAddFeatureNonPlural(t *testing.T) {
+	root := t.TempDir()
+	err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/shop\n\ngo 1.25\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.WriteFile(filepath.Join(root, layout.SpecFile), []byte("openapi: 3.1.0\npaths: {}\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, wantType, wantDesc string
+	}{
+		{"auth", "type Auth struct{}", "An auth. Mirrors `models.Auth`."},
+		{"people", "type Person struct{}", "A person. Mirrors `models.Person`."},
+		{"billing", "type Billing struct{}", "A billing. Mirrors `models.Billing`."},
+	} {
+		files, err := AddFeature(root, tc.name)
+		if err != nil {
+			t.Fatalf("AddFeature(%q): %v", tc.name, err)
+		}
+		if len(files) == 0 {
+			t.Fatalf("AddFeature(%q) wrote no files", tc.name)
+		}
+		model, err := os.ReadFile(filepath.Join(root, "models", tc.name+".go")) //nolint:gosec // test file
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(model), tc.wantType) {
+			t.Errorf("models/%s.go:\n%s\nwant %q", tc.name, model, tc.wantType)
+		}
+		spec, err := os.ReadFile(filepath.Join(root, layout.FeaturesDir, tc.name, layout.FeatureSpec)) //nolint:gosec // test file
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(spec), tc.wantDesc) {
+			t.Errorf("spec.yml for %s:\n%s\nwant %q", tc.name, spec, tc.wantDesc)
+		}
+	}
+}
+
+func TestAddProblemValidatesDetailUpfront(t *testing.T) {
+	root := t.TempDir()
+	for _, detail := range []string{
+		"This widget cannot be modified.",
+		"widget cannot be modified.",
+		"widget archived",
+	} {
+		_, err := AddProblem(root, Problem{Slug: "widget-archived", Status: 409, Detail: detail})
+		if err == nil || !strings.Contains(err.Error(), "--detail") {
+			t.Errorf("AddProblem(detail=%q) = %v, want upfront --detail error", detail, err)
+		}
+	}
+}

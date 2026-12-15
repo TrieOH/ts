@@ -8,6 +8,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"text/template"
@@ -15,44 +17,70 @@ import (
 	"golang.org/x/mod/modfile"
 )
 
+// DefaultKitVersion is the published version of KitModule used when no local
+// kit checkout is configured.
+const DefaultKitVersion = "v0.1.0"
+
+var goVersionPattern = regexp.MustCompile(`^\d+\.\d+(\.\d+)?$`)
+
+// KitVersion returns the version of KitModule this ts binary was built against,
+// falling back to DefaultKitVersion.
+func KitVersion() string {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, dep := range info.Deps {
+			if dep.Path == KitModule && dep.Version != "" && dep.Version != "(devel)" && dep.Version != "v0.0.0" {
+				return dep.Version
+			}
+		}
+	}
+	return DefaultKitVersion
+}
+
+func defaultGoVersion() string {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		if v, ok := strings.CutPrefix(info.GoVersion, "go"); ok && goVersionPattern.MatchString(v) {
+			return v
+		}
+	}
+	return "1.27"
+}
+
 // appData fills the app templates. Their delimiters are [[ ]], since the
 // justfile's own are {{ }}.
 type appData struct {
 	Name    string // the repo's folder
 	Title   string
 	Backend string // the first Backend, api/<Backend>
-	Go      string // go.work's go version: the kit's
-	Kit     string // the kit's folder, relative to the repo
-	TSSrc   string // the ts module's folder (the kit's parent), relative to the repo
+	Go      string // go.work's go version
+	Kit     string // the kit's folder, relative to the repo (empty when using published kit)
+	TSSrc   string // the ts module's folder (the kit's parent), relative to the repo (empty when using published kit)
 }
 
-// FindKit finds the kit a new app takes: the kit module among the go.work
-// modules around dir (run from a ts checkout, or a repo using one).
+// FindKit finds a local kit checkout among the go.work modules around dir.
 func FindKit(dir string) (string, error) {
 	w, err := FindWorkspace(dir)
 	if err != nil {
 		return "", fmt.Errorf("%w; or name the kit with --kit", err)
 	}
+	if w.kit == "" {
+		return "", fmt.Errorf("%s uses no local %s module; pass --kit to use a local checkout", filepath.Join(w.Root, "go.work"), KitModule)
+	}
 	return w.kit, nil
 }
 
-// NewApp writes a repo at dir for Backends that use the kit at kit: a
-// go.work using the kit, a justfile, a README and a .gitignore. backend
-// names the first Backend, which the caller then makes in api/<backend>
-// (ts new app does). Until ts is published the kit comes from a checkout,
-// and the justfile builds ts from the same one. It returns the files it
-// wrote, relative to dir.
+// NewApp writes a repo at dir: a go.work, a justfile, a README and a
+// .gitignore. backend names the first Backend, which the caller then makes in
+// api/<backend> (ts new app does). When kit is empty, the repo uses the
+// published kit module; when kit is a local checkout path, go.work uses it and
+// the justfile builds ts from its parent. It returns the files it wrote,
+// relative to dir.
 func NewApp(dir, kit, backend string) ([]string, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
 	}
-	kit, err = filepath.Abs(kit)
-	if err != nil {
-		return nil, err
-	}
 	if !backendName.MatchString(backend) {
-		return nil, fmt.Errorf("backend name %q: one lowercase word, letters and digits, like shopd (name it with --backend)", backend)
+		return nil, fmt.Errorf("backend name %q: one lowercase word: start with a lowercase letter, then lowercase letters or digits, like shopd (name it with --backend)", backend)
 	}
 	_, err = os.Stat(dir)
 	if err == nil {
@@ -61,10 +89,7 @@ func NewApp(dir, kit, backend string) ([]string, error) {
 	if !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	goVersion, err := kitGo(kit)
-	if err != nil {
-		return nil, err
-	}
+	goVersion := defaultGoVersion()
 	name := filepath.Base(dir)
 	d := appData{
 		Name:    name,
@@ -72,13 +97,23 @@ func NewApp(dir, kit, backend string) ([]string, error) {
 		Backend: backend,
 		Go:      goVersion,
 	}
-	d.Kit, err = relPath(dir, kit)
-	if err != nil {
-		return nil, err
-	}
-	d.TSSrc, err = relPath(dir, filepath.Dir(kit))
-	if err != nil {
-		return nil, err
+	if kit != "" {
+		kit, err = filepath.Abs(kit)
+		if err != nil {
+			return nil, err
+		}
+		d.Go, err = kitGo(kit)
+		if err != nil {
+			return nil, err
+		}
+		d.Kit, err = relPath(dir, kit)
+		if err != nil {
+			return nil, err
+		}
+		d.TSSrc, err = relPath(dir, filepath.Dir(kit))
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	files, err := appFiles(d)

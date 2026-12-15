@@ -40,8 +40,8 @@ func check(specPath string) error {
 	if err != nil {
 		return err
 	}
-	if !b.problemsOn {
-		return nil // no x-problems lists to check
+	if !b.problemsOn || (len(b.operations) == 0 && len(b.constraints) == 0) {
+		return nil // no x-problems lists or constraints to check
 	}
 	slugOf := map[string]string{}
 	for _, p := range b.problems {
@@ -104,25 +104,47 @@ func check(specPath string) error {
 // the kit's, whose errors (an access check's insufficient-role) are the
 // Backend's answers too, whether the kit is a workspace module or a
 // downloaded release.
+//
+// Loading runs in two passes so we only parse, type-check from source, and
+// build SSA for workspace packages (not the entire stdlib and third-party
+// transitive graph, which flow analysis never enters).
 func loadBackend(dir string) ([]*packages.Package, *ssa.Program, map[string]bool, error) {
-	cfg := &packages.Config{
-		Mode: packages.LoadAllSyntax | packages.NeedModule,
+	metaCfg := &packages.Config{
+		Mode: packages.NeedName | packages.NeedImports | packages.NeedDeps | packages.NeedModule,
 		Dir:  dir,
 	}
-	pkgs, err := packages.Load(cfg, "./...")
+	meta, err := packages.Load(metaCfg, "./...")
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if packages.PrintErrors(meta) > 0 {
+		return nil, nil, nil, errors.New("the Backend doesn't build")
+	}
+	workspace := map[string]bool{}
+	var patterns []string
+	packages.Visit(meta, nil, func(p *packages.Package) {
+		if p.Module != nil && (p.Module.Main || p.Module.Path == layout.KitModule) {
+			if !workspace[p.PkgPath] {
+				workspace[p.PkgPath] = true
+				patterns = append(patterns, p.PkgPath)
+			}
+		}
+	})
+	if len(patterns) == 0 {
+		return nil, nil, nil, errors.New("no workspace packages found")
+	}
+	cfg := &packages.Config{
+		Mode: packages.LoadSyntax | packages.NeedModule,
+		Dir:  dir,
+	}
+	pkgs, err := packages.Load(cfg, patterns...)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	if packages.PrintErrors(pkgs) > 0 {
 		return nil, nil, nil, errors.New("the Backend doesn't build")
 	}
-	workspace := map[string]bool{}
-	packages.Visit(pkgs, nil, func(p *packages.Package) {
-		if p.Module != nil && (p.Module.Main || p.Module.Path == layout.KitModule) {
-			workspace[p.PkgPath] = true
-		}
-	})
-	prog, _ := ssautil.AllPackages(pkgs, ssa.InstantiateGenerics)
+	prog, _ := ssautil.Packages(pkgs, ssa.InstantiateGenerics)
 	prog.Build()
 	return pkgs, prog, workspace, nil
 }
