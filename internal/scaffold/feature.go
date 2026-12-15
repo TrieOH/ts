@@ -71,10 +71,10 @@ type featureData struct {
 
 // AddFeature writes a feature with no routes yet: its spec.yml (with a
 // component for its model), Operations and a test, models/<name>.go, and
-// with the db part its table's migration, repo, port and queries file (one
-// query, by id); with problems too, its not-found error. It returns the
-// files it wrote. Build wires the feature once it has a route (ts add route
-// runs Wire).
+// with the db part its migration skeleton, empty repo, port and queries
+// file; with problems too, its not-found error. It returns the files it
+// wrote. Build wires the feature once it has a route (ts add route runs
+// Wire).
 func buildFeatureData(name, module string, db, problems bool) featureData {
 	plural := pascal(strings.ReplaceAll(name, "_", "-"))
 	singular := Singular(name)
@@ -175,8 +175,8 @@ func AddFeature(root, name string) ([]string, error) {
 	return written, nil
 }
 
-// tableMigration writes the feature's table, so its first query has
-// something to select from, and returns the migration's path.
+// tableMigration writes an empty migration skeleton for the feature's table
+// and returns the migration's path.
 func tableMigration(root string, d featureData) (string, error) {
 	path, err := Migration(root, "create_"+d.Name)
 	if err != nil {

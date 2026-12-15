@@ -54,6 +54,8 @@ const (
 	QueriesDir = DBDir + "/queries"
 	// SQLCFile is sqlc's config. The db part needs it.
 	SQLCFile = "sqlc.yaml"
+	// SQLCDir is sqlc's generated package.
+	SQLCDir = "internal/sqlc"
 	// CloudflareDir holds the Backend's Worker. It turns the cloudflare
 	// part on.
 	CloudflareDir = "cloudflare"

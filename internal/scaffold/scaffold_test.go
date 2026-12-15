@@ -253,3 +253,80 @@ func TestAddProblemValidatesDetailUpfront(t *testing.T) {
 		}
 	}
 }
+
+func TestAddFeatureDBEmptySkeleton(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		withProblems bool
+		wantErr      string
+	}{
+		{"no-problems", false, "database.ErrNotFound"},
+		{"with-problems", true, "errs.ErrWidgetNotFound"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkFeatureDBEmptySkeleton(t, tc.withProblems, tc.wantErr)
+		})
+	}
+}
+
+func checkFeatureDBEmptySkeleton(t *testing.T, withProblems bool, wantErr string) {
+	t.Helper()
+	root := t.TempDir()
+	mustWrite := func(rel, content string) {
+		p := filepath.Join(root, rel)
+		err := os.MkdirAll(filepath.Dir(p), 0o750)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = os.WriteFile(p, []byte(content), 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite("go.mod", "module example.com/shop\n\ngo 1.27\n")
+	mustWrite(layout.SpecFile, "openapi: 3.1.0\npaths: {}\n")
+	mustWrite(filepath.Join(layout.MigrationsDir, ".gitkeep"), "")
+	mustWrite(filepath.Join(layout.QueriesDir, ".gitkeep"), "")
+	if withProblems {
+		mustWrite(layout.ProblemsFile, "components:\n  schemas:\n    NotFound:\n      x-problem:\n        slug: not-found\n        status: 404\n        title: Not Found\n        description: Resource not found.\n")
+	}
+
+	_, err := AddFeature(root, "widgets")
+	if err != nil {
+		t.Fatalf("AddFeature(widgets): %v", err)
+	}
+
+	read := func(rel string) string {
+		b, err := os.ReadFile(filepath.Join(root, rel)) //nolint:gosec // test file
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		return string(b)
+	}
+
+	assertContains(t, "models/widgets.go", read("models/widgets.go"), []string{"type Widget struct{}"}, []string{"int64"})
+	assertContains(t, "ports/widgets.go", read("ports/widgets.go"), []string{"type WidgetRepo interface{}"}, []string{"Get(", "import"})
+	assertContains(t, "repo.go", read(filepath.Join(layout.FeaturesDir, "widgets", "repo.go")),
+		[]string{"type Repo struct", "var _ ports.WidgetRepo = (*Repo)(nil)", "func NewRepo(q *sqlc.Queries) *Repo", wantErr},
+		[]string{"func (r *Repo) Get(", "int64", `"context"`, `"example.com/shop/models"`})
+	assertContains(t, "001_create_widgets.sql", read(filepath.Join(layout.MigrationsDir, "001_create_widgets.sql")),
+		[]string{"-- +goose Up", "-- +goose Down"},
+		[]string{"bigserial", "CREATE TABLE"})
+	assertContains(t, "queries/widgets.sql", read(filepath.Join(layout.QueriesDir, "widgets.sql")),
+		nil,
+		[]string{"-- name:", "GetWidget"})
+}
+
+func assertContains(t *testing.T, name, body string, want, forbid []string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(body, w) {
+			t.Errorf("%s lacks %q:\n%s", name, w, body)
+		}
+	}
+	for _, f := range forbid {
+		if strings.Contains(body, f) {
+			t.Errorf("%s should not contain %q:\n%s", name, f, body)
+		}
+	}
+}
