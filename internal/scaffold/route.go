@@ -133,7 +133,7 @@ func UndeclaredScopeError(scope string, declared []string) error {
 	if len(declared) > 0 {
 		return fmt.Errorf("scope %q is not declared in %s under x-before-handler.scopes (declared: %s); add it there first", scope, layout.SpecFile, strings.Join(declared, ", "))
 	}
-	return fmt.Errorf("scope %q is not declared in %s under x-before-handler.scopes; add it there first (e.g. `%s: [forbidden]`)", scope, layout.SpecFile, scope)
+	return fmt.Errorf("scope %q is not declared in %s under x-before-handler.scopes; add it there first (e.g. `%s: [insufficient-role]`)", scope, layout.SpecFile, scope)
 }
 
 func declaredScopes(spec string) ([]string, error) {
@@ -159,7 +159,7 @@ func AddRoute(root string, r Route) (string, error) {
 	}
 	op := r.Op
 	if op == "" {
-		op = defaultOp(method, r.Path)
+		op = defaultOp(method, r.Path, r.Optional)
 	}
 	if !opPattern.MatchString(op) {
 		return "", fmt.Errorf("operationId %q: lowerCamelCase, like createWidget", op)
@@ -563,9 +563,11 @@ func scalar(s string) string {
 // defaultOp names an operation after its method and its last literal path
 // segment: GET /widgets → listWidgets, GET /widgets/{id} → getWidget,
 // POST /widgets → createWidget, PUT or PATCH → updateWidget, DELETE →
-// deleteWidget. A :verb names it too: GET /widgets/{code}:by-code →
-// getWidgetByCode, POST /widgets/{id}:archive → archiveWidget.
-func defaultOp(method, path string) string {
+// deleteWidget. When singleItem is true (e.g. --one or --optional), GET
+// without a trailing path parameter names get<Single> instead of list<Plural>.
+// A :verb names it too: GET /widgets/{code}:by-code → getWidgetByCode,
+// POST /widgets/{id}:archive → archiveWidget.
+func defaultOp(method, path string, singleItem bool) string {
 	segs := strings.Split(strings.Trim(path, "/"), "/")
 	last, verb := "", ""
 	for _, s := range segs {
@@ -574,8 +576,9 @@ func defaultOp(method, path string) string {
 			last = s
 		}
 	}
-	plural := pascal(strings.NewReplacer("_", "-", ".", "-").Replace(last))
-	single := strings.TrimSuffix(plural, "s")
+	norm := strings.NewReplacer("-", "_", ".", "_").Replace(last)
+	plural := pascal(strings.ReplaceAll(norm, "_", "-"))
+	single := pascal(strings.ReplaceAll(Singular(norm), "_", "-"))
 	byParam := strings.HasPrefix(segs[len(segs)-1], "{")
 	by := ""
 	if v := pascal(strings.ReplaceAll(verb, "_", "-")); strings.HasPrefix(v, "By") {
@@ -585,7 +588,7 @@ func defaultOp(method, path string) string {
 	}
 	switch method {
 	case "get":
-		if byParam {
+		if byParam || singleItem {
 			return "get" + single + by
 		}
 		return "list" + plural

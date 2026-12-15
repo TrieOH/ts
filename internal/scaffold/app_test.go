@@ -242,3 +242,24 @@ func TestNewBackendStandaloneWithLocalKit(t *testing.T) {
 		t.Errorf("standalone --kit go.mod lacks replace:\n%s", gomod)
 	}
 }
+
+func TestBackendNameRejectsGoKeywords(t *testing.T) {
+	for _, kw := range []string{"type", "func", "map", "chan", "select", "package"} {
+		err := CheckBackendName(kw)
+		if err == nil || !strings.Contains(err.Error(), "Go keyword") {
+			t.Errorf("CheckBackendName(%q) = %v, want Go keyword error", kw, err)
+		}
+		_, err = NewBackend(nil, filepath.Join(t.TempDir(), kw), BackendOptions{})
+		if err == nil || !strings.Contains(err.Error(), "Go keyword") {
+			t.Errorf("NewBackend(%q) = %v, want Go keyword error", kw, err)
+		}
+		_, err = NewApp(filepath.Join(t.TempDir(), "myapp"), "", kw)
+		if err == nil || !strings.Contains(err.Error(), "Go keyword") {
+			t.Errorf("NewApp(--backend %q) = %v, want Go keyword error", kw, err)
+		}
+	}
+	err := CheckBackendName("shopd")
+	if err != nil {
+		t.Errorf("CheckBackendName(shopd) = %v, want nil", err)
+	}
+}

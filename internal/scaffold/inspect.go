@@ -201,7 +201,11 @@ var (
 )
 
 // DefaultOp is the operationId ts add route suggests for a method and path.
-func DefaultOp(method, path string) string { return defaultOp(strings.ToLower(method), path) }
+// When singleItem is true (e.g. --one or --optional), GET without a trailing
+// path parameter suggests get<Single> instead of list<Plural>.
+func DefaultOp(method, path string, singleItem bool) string {
+	return defaultOp(strings.ToLower(method), path, singleItem)
+}
 
 // ModelType is the feature's model type: widgets → Widget, api_keys →
 // ApiKey, people → Person, auth → Auth.

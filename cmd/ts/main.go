@@ -409,7 +409,7 @@ func (c *cli) problemAnswers(init map[string]any) map[string]any {
 		init["pWhere"], init["pFeature"] = "feature", c.flag("feature")
 	}
 	if cs := c.multi["constraint"]; len(cs) > 0 {
-		init["pConstraints"] = cs
+		init["pConstraint"] = strings.Join(cs, ", ")
 	}
 	return init
 }

@@ -530,9 +530,12 @@ func problemOp(root string, a *prompt.Answers) op {
 		Error:  a.Str("pError"),
 	}
 	if c := a.Str("pConstraint"); c != "" {
-		p.Constraints = []string{c}
+		for part := range strings.SplitSeq(c, ",") {
+			if name := strings.TrimSpace(part); name != "" {
+				p.Constraints = append(p.Constraints, name)
+			}
+		}
 	}
-	p.Constraints = append(p.Constraints, a.List("pConstraints")...)
 	file := filepath.Join(root, layout.ProblemsFile)
 	note := ""
 	switch a.Str("pWhere") {

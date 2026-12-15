@@ -611,7 +611,7 @@ func TestAddRouteScopeValidation(t *testing.T) {
 	noScopes := shopd()
 	noScopes.Scopes = nil
 	err = answerErr(t, noScopes, "add", "route", "widgets", "GET", "/items", "--scope", "widgets:write", "--response", "none")
-	if err == nil || !strings.Contains(err.Error(), "x-before-handler.scopes") || !strings.Contains(err.Error(), "widgets:write: [forbidden]") {
+	if err == nil || !strings.Contains(err.Error(), "x-before-handler.scopes") || !strings.Contains(err.Error(), "widgets:write: [insufficient-role]") {
 		t.Errorf("undeclared scope (no scopes): got %v", err)
 	}
 
@@ -636,5 +636,95 @@ func TestAddRouteScopeValidation(t *testing.T) {
 	a = answer(t, noProblems, "add", "route", "widgets", "GET", "/items", "--scope", "widgets:write", "--response", "none")
 	if r, _ := route(a); r.Scope != "widgets:write" {
 		t.Errorf("scope without problems: got %q, want widgets:write", r.Scope)
+	}
+}
+
+func TestNewBackendAndAppRejectGoKeywords(t *testing.T) {
+	p := &place{cwd: t.TempDir(), infos: map[string]*scaffold.Info{}}
+	for _, args := range [][]string{
+		{"new", "backend", "type", "-y"},
+		{"new", "app", "myapp", "--backend", "type", "-y"},
+		{"new", "app", "myapp", "--backend", "func", "-y"},
+	} {
+		c, err := parse(args)
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		flow, init, err := c.request()
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		a := prompt.NewAnswers(init)
+		err = prompt.Auto(func(a *prompt.Answers) []prompt.Step { return p.steps(flow, a) }, a)
+		if err == nil || !strings.Contains(err.Error(), "Go keyword") {
+			t.Errorf("ts %s: got %v, want Go keyword error", strings.Join(args, " "), err)
+		}
+	}
+
+	// ts new app type -y falls back its default backend name from "type" to "api".
+	c, err := parse([]string{"new", "app", "type", "-y"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	flow, init, err := c.request()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := prompt.NewAnswers(init)
+	err = prompt.Auto(func(a *prompt.Answers) []prompt.Step { return p.steps(flow, a) }, a)
+	if err != nil {
+		t.Fatalf("ts new app type -y: %v", err)
+	}
+	if got := a.Str("appBackend"); got != "api" {
+		t.Errorf("ts new app type -y: appBackend = %q, want api", got)
+	}
+}
+
+func TestAddProblemConstraintSummaryEcho(t *testing.T) {
+	info := shopd()
+	a := answer(t, info, "add", "problem", "duplicate-widget",
+		"--status", "409", "--detail", "widget name already exists",
+		"--error", "ErrDuplicateWidget", "--constraint", "widgets_name_key")
+	if got := a.Str("pConstraint"); got != "widgets_name_key" {
+		t.Errorf("pConstraint = %q, want widgets_name_key", got)
+	}
+	steps := problemSteps(a, info)
+	var constraintStep prompt.Step
+	for _, st := range steps {
+		if st.ID == "pConstraint" {
+			constraintStep = st
+		}
+	}
+	line := prompt.DoneLine(constraintStep, a)
+	if !strings.Contains(line, "widgets_name_key") || strings.Contains(line, "(none)") {
+		t.Errorf("DoneLine(pConstraint) = %q, want widgets_name_key (not (none))", line)
+	}
+
+	// Multiple --constraint flags echo comma-separated and validate each.
+	a2 := answer(t, info, "add", "problem", "duplicate-widget",
+		"--status", "409", "--detail", "widget name already exists",
+		"--error", "ErrDuplicateWidget", "--constraint", "widgets_name_key", "--constraint", "widgets_slug_key")
+	if got := a2.Str("pConstraint"); got != "widgets_name_key, widgets_slug_key" {
+		t.Errorf("multi pConstraint = %q, want %q", got, "widgets_name_key, widgets_slug_key")
+	}
+}
+
+func TestAddRouteInferredOpForOptionalAndIrregular(t *testing.T) {
+	info := shopd()
+	info.Features = append(info.Features, "people")
+
+	a := answer(t, info, "add", "route", "widgets", "GET", "/widgets/{widget_id}/draft", "--optional", "--response", "Widget")
+	if r, _ := route(a); r.Op != "getDraft" || !r.Optional {
+		t.Errorf("--optional GET draft: op=%q optional=%v, want getDraft/true", r.Op, r.Optional)
+	}
+
+	a = answer(t, info, "add", "route", "widgets", "GET", "/widgets/{widget_id}/draft", "--one", "--response", "Widget")
+	if r, _ := route(a); r.Op != "getDraft" || r.List || r.Optional {
+		t.Errorf("--one GET draft: op=%q list=%v optional=%v, want getDraft/false/false", r.Op, r.List, r.Optional)
+	}
+
+	a = answer(t, info, "add", "route", "people", "GET", "/people/{person_id}", "--one", "--response", "Person")
+	if r, _ := route(a); r.Op != "getPerson" {
+		t.Errorf("GET /people/{person_id}: op=%q, want getPerson", r.Op)
 	}
 }

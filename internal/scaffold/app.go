@@ -79,8 +79,9 @@ func NewApp(dir, kit, backend string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !backendName.MatchString(backend) {
-		return nil, fmt.Errorf("backend name %q: one lowercase word: start with a lowercase letter, then lowercase letters or digits, like shopd (name it with --backend)", backend)
+	err = CheckBackendName(backend)
+	if err != nil {
+		return nil, fmt.Errorf("%w (name it with --backend)", err)
 	}
 	_, err = os.Stat(dir)
 	if err == nil {

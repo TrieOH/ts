@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"go/format"
+	"go/token"
 	"io/fs"
 	"os"
 	"path"
@@ -52,6 +53,17 @@ func (p *Parts) Set(name string) error {
 }
 
 var backendName = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
+
+// CheckBackendName says what's wrong with a backend name, or nil.
+func CheckBackendName(name string) error {
+	if !backendName.MatchString(name) {
+		return fmt.Errorf("backend name %q: one lowercase word: start with a lowercase letter, then lowercase letters or digits, like shopd", name)
+	}
+	if token.IsKeyword(name) {
+		return fmt.Errorf("backend name %q: Go keyword; pick another name", name)
+	}
+	return nil
+}
 
 // backendData fills the backend templates.
 type backendData struct {
@@ -202,8 +214,9 @@ func NewBackend(w *Workspace, dir string, opts BackendOptions) ([]string, error)
 	if name == "" {
 		name = filepath.Base(dir)
 	}
-	if !backendName.MatchString(name) {
-		return nil, fmt.Errorf("backend name %q: one lowercase word: start with a lowercase letter, then lowercase letters or digits, like shopd", name)
+	err = CheckBackendName(name)
+	if err != nil {
+		return nil, err
 	}
 	module := opts.Module
 	if module == "" {
