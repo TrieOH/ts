@@ -32,6 +32,10 @@ const (
 	oapiRuntimeVersion = "1.10.0"
 )
 
+// Step runs each phase of generating, named as the tool that does it. The
+// CLI replaces it to show the phases behind spinners.
+var Step = func(name string, fn func() error) error { return fn() }
+
 // Spec bundles the Backend's spec and writes its problems package, the part
 // of Backend that the TypeScript clients need.
 func Spec(root string) error {
@@ -49,7 +53,7 @@ func Backend(ctx context.Context, root string) error {
 	if err != nil {
 		return err
 	}
-	err = problemgen.Check(filepath.Join(root, layout.SpecFile))
+	err = Step("problemgen check", func() error { return problemgen.Check(filepath.Join(root, layout.SpecFile)) })
 	if err != nil {
 		return fmt.Errorf("problemgen check: %w", err)
 	}
@@ -63,15 +67,21 @@ func Prepare(ctx context.Context, root string) error {
 	at := func(rel string) string { return filepath.Join(root, rel) }
 	bundle := at(layout.BundleFile)
 
-	err := queries(ctx, root)
+	db, err := layout.HasDB(root)
 	if err != nil {
 		return err
 	}
-	err = Spec(root)
+	if db {
+		err = Step("sqlc", func() error { return queries(ctx, root) })
+		if err != nil {
+			return err
+		}
+	}
+	err = Step("problemgen", func() error { return Spec(root) })
 	if err != nil {
 		return err
 	}
-	err = bindings(bundle, at(layout.OpenAPIDir))
+	err = Step("oapi-codegen", func() error { return bindings(bundle, at(layout.OpenAPIDir)) })
 	if err != nil {
 		return err
 	}
@@ -81,11 +91,13 @@ func Prepare(ctx context.Context, root string) error {
 	if err != nil {
 		return fmt.Errorf("require %s: %w", oapiRuntimeModule, err)
 	}
-	err = gluegen.Run(root, false)
+	err = Step("gluegen", func() error { return gluegen.Run(root, false) })
 	if err != nil {
 		return fmt.Errorf("gluegen: %w", err)
 	}
-	err = strictmount.Run(root, at(filepath.Join(layout.OpenAPIDir, "mount.gen.go")), at(filepath.Join(layout.AppDir, "server.gen.go")))
+	err = Step("strictmount", func() error {
+		return strictmount.Run(root, at(filepath.Join(layout.OpenAPIDir, "mount.gen.go")), at(filepath.Join(layout.AppDir, "server.gen.go")))
+	})
 	if err != nil {
 		return fmt.Errorf("strictmount: %w", err)
 	}
