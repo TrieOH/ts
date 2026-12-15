@@ -1,8 +1,13 @@
 package scaffold
 
 import (
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/TrieOH/ts/internal/layout"
 )
 
 func TestDefaultOp(t *testing.T) {
@@ -242,5 +247,70 @@ func TestAddSchema(t *testing.T) {
 	got = edit(t, featureSpec, func(f *yamlFile) error { return f.addSchema("WidgetPatch", "x", "shop/models") })
 	if !strings.HasSuffix(got, "    Widget:\n      type: object\n    WidgetPatch:\n      x-go-type: models.WidgetPatch\n      x-go-type-import:\n        path: shop/models\n      type: object\n      description: x\n      properties: {}\n") {
 		t.Errorf("got:\n%s", got)
+	}
+}
+
+func TestAddRouteScopeChecksAndInspect(t *testing.T) {
+	root := t.TempDir()
+	spec := `openapi: 3.1.0
+x-before-handler:
+  schemes:
+    bearerAuth: [unauthenticated]
+  scopes:
+    platform-only: [forbidden]
+paths: {}
+components:
+  schemas: {}
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+`
+	err := os.WriteFile(filepath.Join(root, layout.SpecFile), []byte(spec), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.WriteFile(filepath.Join(root, layout.ProblemsFile), []byte("components:\n  schemas: {}\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmdDir := filepath.Join(root, "cmd", "shopd")
+	err = os.MkdirAll(cmdDir, 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.WriteFile(filepath.Join(cmdDir, "main.go"), []byte("package main\nfunc main() {}\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	featDir := filepath.Join(root, layout.FeaturesDir, "widgets")
+	err = os.MkdirAll(featDir, 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.WriteFile(filepath.Join(featDir, layout.FeatureSpec), []byte("paths: {}\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Inspect reads x-before-handler.scopes even when no route uses them yet.
+	info, err := Inspect(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(info.Scopes, "platform-only") {
+		t.Errorf("Inspect scopes = %v, want platform-only", info.Scopes)
+	}
+
+	// Undeclared scope fails upfront before touching feature spec.
+	_, err = AddRoute(root, Route{Feature: "widgets", Method: "GET", Path: "/widgets", Scope: "widgets:write"})
+	if err == nil || !strings.Contains(err.Error(), "x-before-handler.scopes") || !strings.Contains(err.Error(), "platform-only") {
+		t.Errorf("undeclared scope: got %v", err)
+	}
+
+	// Public route with scope fails upfront.
+	_, err = AddRoute(root, Route{Feature: "widgets", Method: "GET", Path: "/widgets", Public: true, Scope: "platform-only"})
+	if err == nil || !strings.Contains(err.Error(), "public route") {
+		t.Errorf("public route with scope: got %v", err)
 	}
 }

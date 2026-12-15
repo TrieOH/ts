@@ -55,6 +55,7 @@ func TestRouteFromFlags(t *testing.T) {
 		Params: []scaffold.Param{
 			{Name: "shop_id", In: "path", Type: "param:ShopID"},
 			{Name: "widget_id", In: "path", Type: "int64"},
+			{Name: "dry_run", In: "query", Type: "string"},
 			{Name: "tags", In: "query", Type: "[]string", Required: true},
 			{Name: "since", In: "query", Type: "civil.Date", Import: "cloud.google.com/go/civil"},
 		},
@@ -413,5 +414,227 @@ func TestNewBackendDirAndStandaloneResolution(t *testing.T) {
 				t.Errorf("nbName = %q, want %q", a.Str("nbName"), tc.wantName)
 			}
 		})
+	}
+}
+
+func answerErr(t *testing.T, info *scaffold.Info, args ...string) error {
+	t.Helper()
+	c, err := parse(append(args, "-y"))
+	if err != nil {
+		return err
+	}
+	f, init, err := c.request()
+	if err != nil {
+		return err
+	}
+	p := &place{cwd: t.TempDir(), root: "/shop/api/shopd", infos: map[string]*scaffold.Info{"/shop/api/shopd": info}}
+	return prompt.Auto(func(a *prompt.Answers) []prompt.Step { return p.steps(f, a) }, prompt.NewAnswers(init))
+}
+
+func TestRouteQueryMerge(t *testing.T) {
+	// Path query shorthand + --query override merges in order without dropping or duplicating.
+	a := answer(t, shopd(), "add", "route", "widgets", "GET", "/items?status&limit", "--query", "limit=int32")
+	r, _ := route(a)
+	want := []scaffold.Param{
+		{Name: "status", In: "query", Type: "string"},
+		{Name: "limit", In: "query", Type: "int32"},
+	}
+	if !reflect.DeepEqual(r.Params, want) {
+		t.Errorf("override merge: got %+v, want %+v", r.Params, want)
+	}
+
+	// Override + additional --query flag + required.
+	a = answer(t, shopd(), "add", "route", "widgets", "GET", "/items?status&limit", "--query", "limit=int32,required", "--query", "q=string")
+	r, _ = route(a)
+	want = []scaffold.Param{
+		{Name: "status", In: "query", Type: "string"},
+		{Name: "limit", In: "query", Type: "int32", Required: true},
+		{Name: "q", In: "query", Type: "string"},
+	}
+	if !reflect.DeepEqual(r.Params, want) {
+		t.Errorf("override+add merge: got %+v, want %+v", r.Params, want)
+	}
+
+	// --query name,required without =type preserves smart default (int for limit).
+	a = answer(t, shopd(), "add", "route", "widgets", "GET", "/items?limit", "--query", "limit,required")
+	r, _ = route(a)
+	want = []scaffold.Param{
+		{Name: "limit", In: "query", Type: "int", Required: true},
+	}
+	if !reflect.DeepEqual(r.Params, want) {
+		t.Errorf("required-only override: got %+v, want %+v", r.Params, want)
+	}
+
+	// Duplicate in path shorthand is deduplicated.
+	a = answer(t, shopd(), "add", "route", "widgets", "GET", "/items?status&status")
+	r, _ = route(a)
+	want = []scaffold.Param{
+		{Name: "status", In: "query", Type: "string"},
+	}
+	if !reflect.DeepEqual(r.Params, want) {
+		t.Errorf("dedup path shorthand: got %+v, want %+v", r.Params, want)
+	}
+}
+
+func TestAddFeatureRelaxedNames(t *testing.T) {
+	for _, name := range []string{"auth", "billing", "people", "checkin", "search", "health", "api_keys"} {
+		a := answer(t, shopd(), "add", "feature", name)
+		if a.Str("fName") != name {
+			t.Errorf("feature %q: got %q", name, a.Str("fName"))
+		}
+	}
+	for _, bad := range []struct {
+		name string
+		want string
+	}{
+		{"type", "Go keyword"},
+		{"func", "Go keyword"},
+		{"select", "Go keyword"},
+		{"Widgets", "lowercase words"},
+		{"01auth", "lowercase words"},
+		{"api-keys", "lowercase words"},
+		{"widgets", "exists already"},
+	} {
+		err := answerErr(t, shopd(), "add", "feature", bad.name)
+		if err == nil || !strings.Contains(err.Error(), bad.want) {
+			t.Errorf("feature %q: got %v, want error containing %q", bad.name, err, bad.want)
+		}
+	}
+}
+
+func TestAddProblemDetailValidation(t *testing.T) {
+	// Valid details pass upfront validation.
+	for _, detail := range []string{"widget is archived", "OAuth token expired"} {
+		a := answer(t, shopd(), "add", "problem", "widget-archived", "--detail", detail)
+		if a.Str("pDetail") != detail {
+			t.Errorf("detail %q: got %q", detail, a.Str("pDetail"))
+		}
+	}
+	// Invalid details fail upfront before any file is touched.
+	for _, tc := range []struct {
+		slug, detail, want string
+	}{
+		{"widget-archived", "This widget cannot be modified.", "lowercase, no trailing punctuation"},
+		{"widget-archived", "widget cannot be modified.", "lowercase, no trailing punctuation"},
+		{"widget-archived", "widget cannot be modified!", "lowercase, no trailing punctuation"},
+		{"widget-archived", "widget archived", "repeats the title"},
+	} {
+		err := answerErr(t, shopd(), "add", "problem", tc.slug, "--detail", tc.detail)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("detail %q: got %v, want error containing %q", tc.detail, err, tc.want)
+		}
+	}
+}
+
+func TestAddRouteUndeclaredSchemaAutoStub(t *testing.T) {
+	root := t.TempDir()
+	specDir := filepath.Join(root, "internal", "features", "widgets")
+	err := os.MkdirAll(specDir, 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.WriteFile(filepath.Join(root, "api-spec.yml"), []byte("openapi: 3.1.0\ncomponents:\n  schemas:\n    UUID:\n      type: string\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.WriteFile(filepath.Join(specDir, "spec.yml"), []byte("paths: {}\ncomponents:\n  schemas:\n    Widget:\n      type: object\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	info := shopd()
+	c, err := parse([]string{"add", "route", "widgets", "POST", "/widgets", "--body", "CreateWidget", "--response", "Widget", "-y"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, init, err := c.request()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &place{cwd: root, root: root, infos: map[string]*scaffold.Info{root: info}}
+	a := prompt.NewAnswers(init)
+	err = prompt.Auto(func(a *prompt.Answers) []prompt.Step { return p.steps(f, a) }, a)
+	if err != nil {
+		t.Fatalf("Auto failed for undeclared schema: %v", err)
+	}
+	o := routeOp(root, a, info)
+	var sawSchemaChange bool
+	for _, ch := range o.changes {
+		if strings.Contains(ch.note, "+ schema CreateWidget") {
+			sawSchemaChange = true
+		}
+		if strings.Contains(ch.note, "+ schema Widget") {
+			t.Errorf("declared schema Widget should not be stubbed: %+v", ch)
+		}
+	}
+	if !sawSchemaChange {
+		t.Errorf("expected + schema CreateWidget in changes, got %+v", o.changes)
+	}
+	notes := o.notes()
+	if len(notes) != 1 || !strings.Contains(notes[0], "stubbed schema CreateWidget") {
+		t.Errorf("notes = %v, want stubbed schema CreateWidget note", notes)
+	}
+
+	// Same undeclared schema for body and response is deduplicated.
+	r := scaffold.Route{Feature: "widgets", Body: "CreateWidget", Response: "CreateWidget"}
+	if got := undeclaredSchemas(root, r, info, false); !reflect.DeepEqual(got, []string{"CreateWidget"}) {
+		t.Errorf("dedup undeclaredSchemas = %v, want [CreateWidget]", got)
+	}
+
+	// Shared schema from api-spec.yml is not stubbed.
+	r = scaffold.Route{Feature: "widgets", Response: "UUID"}
+	if got := undeclaredSchemas(root, r, info, false); len(got) != 0 {
+		t.Errorf("shared schema UUID should not be stubbed: %v", got)
+	}
+
+	// Invalid (non-PascalCase) undeclared schema fails upfront.
+	err = answerErr(t, info, "add", "route", "widgets", "POST", "/widgets", "--body", "create_widget")
+	if err == nil || !strings.Contains(err.Error(), "PascalCase") {
+		t.Errorf("invalid schema name: got %v, want PascalCase error", err)
+	}
+}
+
+func TestAddRouteScopeValidation(t *testing.T) {
+	// Declared scope succeeds.
+	a := answer(t, shopd(), "add", "route", "widgets", "GET", "/items", "--scope", "platform-only", "--response", "none")
+	if r, _ := route(a); r.Scope != "platform-only" {
+		t.Errorf("declared scope: got %q, want platform-only", r.Scope)
+	}
+
+	// Undeclared scope with known scopes fails upfront with actionable message.
+	err := answerErr(t, shopd(), "add", "route", "widgets", "GET", "/items", "--scope", "widgets:write", "--response", "none")
+	if err == nil || !strings.Contains(err.Error(), "x-before-handler.scopes") || !strings.Contains(err.Error(), "platform-only") {
+		t.Errorf("undeclared scope (with known): got %v", err)
+	}
+
+	// Undeclared scope when no scopes exist yet fails upfront with example.
+	noScopes := shopd()
+	noScopes.Scopes = nil
+	err = answerErr(t, noScopes, "add", "route", "widgets", "GET", "/items", "--scope", "widgets:write", "--response", "none")
+	if err == nil || !strings.Contains(err.Error(), "x-before-handler.scopes") || !strings.Contains(err.Error(), "widgets:write: [forbidden]") {
+		t.Errorf("undeclared scope (no scopes): got %v", err)
+	}
+
+	// Scope on public route fails upfront.
+	err = answerErr(t, shopd(), "add", "route", "widgets", "GET", "/items", "--security", "public", "--scope", "platform-only", "--response", "none")
+	if err == nil || !strings.Contains(err.Error(), "public route") {
+		t.Errorf("public route with scope: got %v", err)
+	}
+
+	// Scope without auth part fails upfront.
+	noAuth := shopd()
+	noAuth.Schemes = nil
+	err = answerErr(t, noAuth, "add", "route", "widgets", "GET", "/items", "--scope", "widgets:write", "--response", "none")
+	if err == nil || !strings.Contains(err.Error(), "auth part") {
+		t.Errorf("scope without auth: got %v", err)
+	}
+
+	// Scope with problems part off is allowed (no x-before-handler).
+	noProblems := shopd()
+	noProblems.Parts.Problems = false
+	noProblems.Scopes = nil
+	a = answer(t, noProblems, "add", "route", "widgets", "GET", "/items", "--scope", "widgets:write", "--response", "none")
+	if r, _ := route(a); r.Scope != "widgets:write" {
+		t.Errorf("scope without problems: got %q, want widgets:write", r.Scope)
 	}
 }

@@ -346,8 +346,60 @@ func describeParams(r scaffold.Route) string {
 	return " (" + strings.Join(ps, "; ") + ")"
 }
 
+// undeclaredSchemas returns any body or response schema names on r that aren't
+// declared in the feature's spec.yml or root api-spec.yml, so routeOp can
+// auto-stub them before adding the route.
+func undeclaredSchemas(root string, r scaffold.Route, info *scaffold.Info, newFeature bool) []string {
+	known := map[string]bool{}
+	for _, sc := range info.Schemas {
+		known[sc] = true
+	}
+	if root != "" && r.Feature != "" {
+		names, err := scaffold.Schemas(root, r.Feature)
+		if err == nil {
+			for _, sc := range names.Local {
+				known[sc] = true
+			}
+			for _, sc := range names.Shared {
+				known[sc] = true
+			}
+		}
+	}
+	if newFeature && r.Feature != "" {
+		known[scaffold.ModelType(r.Feature)] = true
+	}
+	var out []string
+	for _, name := range []string{r.Body, r.Response} {
+		if name != "" && !known[name] && !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+func resolveFreshSchemas(root string, r scaffold.Route, info *scaffold.Info, newFeature bool, fresh []string) (all, autoStubbed []string) {
+	all = fresh
+	for _, s := range undeclaredSchemas(root, r, info, newFeature) {
+		if !slices.Contains(all, s) {
+			all = append(all, s)
+			autoStubbed = append(autoStubbed, s)
+		}
+	}
+	return all, autoStubbed
+}
+
+func stubbedSchemaNotes(root, spec, feature string, schemas []string) []string {
+	notes := make([]string, 0, len(schemas))
+	modelsPath := filepath.Join(root, "models", feature+".go")
+	for _, s := range schemas {
+		notes = append(notes, fmt.Sprintf("stubbed schema %s in %s and %s — add its fields", s, relOr(root, spec), relOr(root, modelsPath)))
+	}
+	return notes
+}
+
 func routeOp(root string, a *prompt.Answers, info *scaffold.Info) op {
 	r, fresh := route(a)
+	fresh, autoStubbed := resolveFreshSchemas(root, r, info, a.Str("rFeature") == optNew, fresh)
 	spec := filepath.Join(root, layout.FeaturesDir, r.Feature, layout.FeatureSpec)
 	ops := filepath.Join(root, layout.FeaturesDir, r.Feature, "operations.go")
 	changes := []change{{"~", spec, "+ " + r.Method + " " + r.Path + " → " + r.Op + describeParams(r)}}
@@ -359,7 +411,7 @@ func routeOp(root string, a *prompt.Answers, info *scaffold.Info) op {
 	if first {
 		changes = append(changes, change{"~", filepath.Join(root, layout.AppDir, "build.go"), "passes " + r.Feature + " to newServer"})
 	}
-	var notes []string
+	notes := stubbedSchemaNotes(root, spec, r.Feature, autoStubbed)
 	stubbed := true
 	o := op{
 		title:   "route " + r.Op,

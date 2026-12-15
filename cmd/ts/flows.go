@@ -427,14 +427,15 @@ func moduleErr(v string, _ *prompt.Answers) string {
 
 func featureNameStep(id string, info *scaffold.Info) prompt.Step {
 	return prompt.Step{ID: id, Label: "Feature name", Kind: prompt.Text, Validate: func(v string, _ *prompt.Answers) string {
-		if !scaffold.FeatureNamePattern.MatchString(v) {
-			return "lowercase words joined by _, plural, like widgets or api_keys"
+		err := scaffold.CheckFeatureName(v)
+		if err != nil {
+			return strings.TrimPrefix(err.Error(), fmt.Sprintf("feature name %q: ", v))
 		}
 		if slices.Contains(info.Features, v) {
 			return "the feature " + v + " exists already"
 		}
 		return ""
-	}, Hint: hint("plural, like widgets or api_keys")}
+	}, Hint: hint("lowercase words joined by _, like widgets, auth or api_keys")}
 }
 
 // --- ts add route ---
@@ -528,8 +529,11 @@ func paramSteps(a *prompt.Answers, path string, fromPath []string, info *scaffol
 	for i := range 50 {
 		id := "rQ" + strconv.Itoa(i)
 		suggest := ""
-		if i < len(fromPath) {
-			suggest = fromPath[i]
+		for _, fp := range fromPath {
+			if !used[fp] {
+				suggest = fp
+				break
+			}
 		}
 		taken := copySet(used)
 		s = append(s, prompt.Step{ID: id, Label: "Query param", Kind: prompt.Text, Optional: true, Loop: true, Default: def(suggest),
@@ -580,20 +584,52 @@ func operationSteps(info *scaffold.Info) []prompt.Step {
 // accessSteps asks who can call the route: security, x-scope and x-cache.
 func accessSteps(a *prompt.Answers, info *scaffold.Info) []prompt.Step {
 	var s []prompt.Step
-	if len(info.Schemes) > 0 {
-		s = append(s, prompt.Step{ID: "rAuth", Label: "Who can call it?", Kind: prompt.Select, Default: def(optDefault), Options: func(*prompt.Answers) []prompt.Option {
-			opts := []prompt.Option{{Value: optDefault, Label: "the spec's default", Hint: strings.Join(info.Default, " or ")}, {Value: optPublic, Label: "anyone", Hint: "security: []"}}
-			for _, sc := range info.Schemes {
-				opts = append(opts, prompt.Option{Value: sc, Label: sc})
-			}
-			if len(info.Schemes) > 1 {
-				all := strings.Join(info.Schemes, ",")
-				opts = append(opts, prompt.Option{Value: all, Label: strings.Join(info.Schemes, " or ")})
-			}
-			return withAnswer(opts, a.Str("rAuth"))
-		}})
-		if a.Str("rAuth") != optPublic && len(info.Scopes) > 0 {
-			s = append(s, prompt.Step{ID: "rScope", Label: "Scope", Kind: prompt.Select, Default: def(""), Options: func(*prompt.Answers) []prompt.Option {
+	if len(info.Schemes) == 0 {
+		if a.Str("rScope") != "" {
+			s = append(s, prompt.Step{ID: "rScope", Label: "Scope", Kind: prompt.Select,
+				Validate: func(v string, _ *prompt.Answers) string {
+					if v != "" {
+						return "requires the auth part (no securitySchemes in " + layout.SpecFile + ")"
+					}
+					return ""
+				},
+				Options: func(*prompt.Answers) []prompt.Option {
+					return withAnswer([]prompt.Option{{Value: "", Label: "none"}}, a.Str("rScope"))
+				}})
+		}
+		return s
+	}
+	s = append(s, prompt.Step{ID: "rAuth", Label: "Who can call it?", Kind: prompt.Select, Default: def(optDefault), Options: func(*prompt.Answers) []prompt.Option {
+		opts := []prompt.Option{{Value: optDefault, Label: "the spec's default", Hint: strings.Join(info.Default, " or ")}, {Value: optPublic, Label: "anyone", Hint: "security: []"}}
+		for _, sc := range info.Schemes {
+			opts = append(opts, prompt.Option{Value: sc, Label: sc})
+		}
+		if len(info.Schemes) > 1 {
+			all := strings.Join(info.Schemes, ",")
+			opts = append(opts, prompt.Option{Value: all, Label: strings.Join(info.Schemes, " or ")})
+		}
+		return withAnswer(opts, a.Str("rAuth"))
+	}})
+	if a.Str("rAuth") == optPublic && a.Str("rScope") != "" {
+		s = append(s, prompt.Step{ID: "rScope", Label: "Scope", Kind: prompt.Select,
+			Validate: func(v string, _ *prompt.Answers) string {
+				if v != "" {
+					return "can't be used on a public route (security: [])"
+				}
+				return ""
+			},
+			Options: func(*prompt.Answers) []prompt.Option {
+				return withAnswer([]prompt.Option{{Value: "", Label: "none"}}, a.Str("rScope"))
+			}})
+	} else if a.Str("rAuth") != optPublic && (len(info.Scopes) > 0 || a.Str("rScope") != "") {
+		s = append(s, prompt.Step{ID: "rScope", Label: "Scope", Kind: prompt.Select, Default: def(""),
+			Validate: func(v string, _ *prompt.Answers) string {
+				if v != "" && info.Parts.Problems && !slices.Contains(info.Scopes, v) {
+					return strings.TrimPrefix(scaffold.UndeclaredScopeError(v, info.Scopes).Error(), fmt.Sprintf("scope %q ", v))
+				}
+				return ""
+			},
+			Options: func(*prompt.Answers) []prompt.Option {
 				opts := make([]prompt.Option, 0, 1+len(info.Scopes))
 				opts = append(opts, prompt.Option{Value: "", Label: "none"})
 				for _, sc := range info.Scopes {
@@ -601,21 +637,34 @@ func accessSteps(a *prompt.Answers, info *scaffold.Info) []prompt.Step {
 				}
 				return withAnswer(opts, a.Str("rScope"))
 			}})
-		}
-		if a.Str("rAuth") == optPublic && a.Str("rMethod") == "GET" {
-			s = append(s, prompt.Step{ID: "rCache", Label: "Edge cache", Kind: prompt.Select, Default: def(false), Options: func(*prompt.Answers) []prompt.Option {
-				return []prompt.Option{{Value: false, Label: "no"}, {Value: true, Label: "yes", Hint: "x-cache: shared"}}
-			}})
-		}
+	}
+	if a.Str("rAuth") == optPublic && a.Str("rMethod") == "GET" {
+		s = append(s, prompt.Step{ID: "rCache", Label: "Edge cache", Kind: prompt.Select, Default: def(false), Options: func(*prompt.Answers) []prompt.Option {
+			return []prompt.Option{{Value: false, Label: "no"}, {Value: true, Label: "yes", Hint: "x-cache: shared"}}
+		}})
 	}
 	return s
+}
+
+func schemaNameValidator(local []string, info *scaffold.Info) func(string, *prompt.Answers) string {
+	return func(v string, _ *prompt.Answers) string {
+		if v == "" || v == optNew || slices.Contains(local, v) || slices.Contains(info.Schemas, v) {
+			return ""
+		}
+		if !scaffold.SchemaNamePattern.MatchString(v) {
+			return "PascalCase, like NewWidget (undeclared schemas are stubbed in the feature's spec.yml)"
+		}
+		return ""
+	}
 }
 
 // answerSteps asks the body, the response and how it's answered.
 func answerSteps(a *prompt.Answers, feature string, info *scaffold.Info, local []string) []prompt.Step {
 	var s []prompt.Step
+	schemaErr := schemaNameValidator(local, info)
 	if slices.Contains([]string{"POST", "PUT", "PATCH"}, a.Str("rMethod")) {
 		s = append(s, prompt.Step{ID: "rBody", Label: "Request body", Kind: prompt.Select, Default: func(a *prompt.Answers) any { return guessBody(a, local) },
+			Validate: schemaErr,
 			Options: func(a *prompt.Answers) []prompt.Option {
 				return append(schemaOptions(a, local, info, "rBody"), prompt.Option{Value: "", Label: "none"})
 			}})
@@ -624,6 +673,7 @@ func answerSteps(a *prompt.Answers, feature string, info *scaffold.Info, local [
 		}
 	}
 	s = append(s, prompt.Step{ID: "rResp", Label: "Response", Kind: prompt.Select, Default: func(a *prompt.Answers) any { return guessResponse(a, local) },
+		Validate: schemaErr,
 		Options: func(a *prompt.Answers) []prompt.Option {
 			return append([]prompt.Option{{Value: "", Label: "none", Hint: "204 No Content"}}, schemaOptions(a, local, info, "rResp")...)
 		}})
@@ -706,7 +756,7 @@ func guessPath(a *prompt.Answers, info *scaffold.Info) string {
 		return ""
 	}
 	col := "/" + strings.ReplaceAll(f, "_", "-")
-	item := col + "/{" + strings.TrimSuffix(f, "s") + "_id}"
+	item := col + "/{" + scaffold.Singular(f) + "_id}"
 	switch a.Str("rMethod") {
 	case "POST":
 		return col
@@ -821,7 +871,11 @@ func schemaOptions(a *prompt.Answers, local []string, info *scaffold.Info, id st
 	for _, sc := range info.Schemas {
 		opts = append(opts, prompt.Option{Value: sc, Label: sc, Hint: "api-spec.yml"})
 	}
-	return withAnswer(opts, a.Str(id))
+	v := a.Str(id)
+	if v != "" && !slices.ContainsFunc(opts, func(o prompt.Option) bool { return fmt.Sprint(o.Value) == v }) {
+		return append(opts, prompt.Option{Value: v, Label: v, Hint: "new — will stub in spec.yml"})
+	}
+	return opts
 }
 
 func newSchemaStep(id, label, which string, local []string, info *scaffold.Info) prompt.Step {
@@ -912,12 +966,17 @@ func problemSteps(a *prompt.Answers, info *scaffold.Info) []prompt.Step {
 		}
 		return ""
 	}, Hint: hint("what the service returns")}
-	detail := prompt.Step{ID: "pDetail", Label: "Detail", Kind: prompt.Text, Validate: func(v string, _ *prompt.Answers) string {
-		if strings.TrimSpace(v) == "" {
-			return "required"
+	detail := prompt.Step{ID: "pDetail", Label: "Detail", Kind: prompt.Text, Validate: func(v string, a *prompt.Answers) string {
+		title := a.Str("pTitle")
+		if a.Str("pWhere") == "shared" {
+			title = scaffold.TitleCase(a.Str("pShared"))
+		}
+		err := scaffold.CheckProblemDetail(v, title)
+		if err != nil {
+			return err.Error()
 		}
 		return ""
-	}, Hint: hint("what clients read: lowercase, no final punctuation")}
+	}, Hint: hint(`lowercase, no trailing punctuation, like "widget is archived"`)}
 	if a.Str("pWhere") == "shared" {
 		s = append(s, prompt.Step{ID: "pShared", Label: "Shared problem", Kind: prompt.Select, Required: "the shared problem's slug", Options: func(*prompt.Answers) []prompt.Option {
 			var opts []prompt.Option

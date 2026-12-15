@@ -325,17 +325,58 @@ func (c *cli) routeAnswers(init map[string]any) map[string]any {
 		name, t, _ := strings.Cut(p, "=")
 		setType(init, "rParam_"+name, t)
 	}
-	for i, q := range c.multi["query"] {
+	mergeRouteQueries(init, c.multi["query"], c.yes)
+	return init
+}
+
+// mergeRouteQueries combines path query shorthand (?status&limit) with --query
+// flags, preserving order, avoiding duplicates, and letting --query override
+// types/requiredness without dropping path-only params.
+func mergeRouteQueries(init map[string]any, flags []string, yes bool) {
+	type querySpec struct {
+		name     string
+		typ      string
+		required bool
+		fromFlag bool
+	}
+	var merged []querySpec
+	idxByName := map[string]int{}
+	if p, ok := init["rPath"].(string); ok {
+		_, fromPath := splitPath(p)
+		for _, name := range fromPath {
+			if _, exists := idxByName[name]; !exists {
+				idxByName[name] = len(merged)
+				merged = append(merged, querySpec{name: name})
+			}
+		}
+	}
+	for _, q := range flags {
 		spec, required := strings.CutSuffix(q, ",required")
 		name, t, _ := strings.Cut(spec, "=")
+		if idx, exists := idxByName[name]; exists {
+			if t != "" {
+				merged[idx].typ = t
+			}
+			if required {
+				merged[idx].required = true
+			}
+			merged[idx].fromFlag = true
+		} else {
+			idxByName[name] = len(merged)
+			merged = append(merged, querySpec{name: name, typ: t, required: required, fromFlag: true})
+		}
+	}
+	for i, q := range merged {
 		id := "rQ" + strconv.Itoa(i)
-		init[id], init[id+"r"] = name, required
-		setType(init, id+"t", t)
+		init[id] = q.name
+		if q.fromFlag {
+			init[id+"r"] = q.required
+			setType(init, id+"t", q.typ)
+		}
 	}
-	if n := len(c.multi["query"]); n > 0 && c.yes {
-		init["rQ"+strconv.Itoa(n)] = "" // no more
+	if len(merged) > 0 && yes {
+		init["rQ"+strconv.Itoa(len(merged))] = "" // no more
 	}
-	return init
 }
 
 // setType answers a type question: a type the menu has, or another Go

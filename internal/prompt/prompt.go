@@ -233,6 +233,11 @@ func auto(st Step, a *Answers) error {
 			}
 			v = opts[0].Value
 		}
+		if st.Validate != nil {
+			if e := st.Validate(fmt.Sprint(v), a); e != "" {
+				return fmt.Errorf("%s %q: %s", strings.ToLower(st.Label), fmt.Sprint(v), e)
+			}
+		}
 		hit := slices.IndexFunc(opts, func(o Option) bool {
 			return o.Value == v || strings.EqualFold(fmt.Sprint(o.Value), fmt.Sprint(v))
 		})

@@ -1090,6 +1090,22 @@ func checkDetail(name, detail, title string) error {
 	return nil
 }
 
+// CheckDetail checks a problem error's detail text against the same rules as
+// bundling: non-empty, not repeating the title, lowercase, no trailing
+// punctuation.
+func CheckDetail(detail, title string) error {
+	detail = oneLine(detail)
+	switch {
+	case strings.TrimSpace(detail) == "":
+		return errors.New(`required: lowercase, no trailing punctuation, like "widget is archived"`)
+	case title != "" && sameText(detail, title):
+		return errors.New("repeats the title; say what went wrong and what to do about it")
+	case strings.ContainsAny(detail[len(detail)-1:], ".!?:\n") || capitalized(detail):
+		return errors.New(`lowercase, no trailing punctuation, like "widget is archived"`)
+	}
+	return nil
+}
+
 // capitalized reports whether s starts with a capitalized word, the way
 // the linters judge an error string: a word with another capital (IdentityX,
 // OAuth) is a name, not a capitalized word.

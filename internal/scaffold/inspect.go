@@ -58,13 +58,7 @@ func Inspect(root string) (*Info, error) {
 	if err != nil {
 		return nil, err
 	}
-	components, _ := child(spec.root, "components")
-	info.Schemes = keys(mustChild(components, "securitySchemes"))
-	if sec, _ := child(spec.root, "security"); sec != nil {
-		for _, block := range sec.Content {
-			info.Default = append(info.Default, keys(block)...)
-		}
-	}
+	info.readRootSecurity(spec.root)
 
 	entries, err := os.ReadDir(filepath.Join(root, layout.FeaturesDir))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -106,6 +100,23 @@ func Inspect(root string) (*Info, error) {
 		}
 	}
 	return info, nil
+}
+
+func (info *Info) readRootSecurity(root *yaml.Node) {
+	components, _ := child(root, "components")
+	info.Schemes = keys(mustChild(components, "securitySchemes"))
+	if sec, _ := child(root, "security"); sec != nil {
+		for _, block := range sec.Content {
+			info.Default = append(info.Default, keys(block)...)
+		}
+	}
+	if bh, _ := child(root, "x-before-handler"); bh != nil {
+		for _, sc := range keys(mustChild(bh, "scopes")) {
+			if !slices.Contains(info.Scopes, sc) {
+				info.Scopes = append(info.Scopes, sc)
+			}
+		}
+	}
 }
 
 func (info *Info) readFeature(name string, f *yamlFile) {
@@ -193,9 +204,9 @@ var (
 func DefaultOp(method, path string) string { return defaultOp(strings.ToLower(method), path) }
 
 // ModelType is the feature's model type: widgets → Widget, api_keys →
-// ApiKey.
+// ApiKey, people → Person, auth → Auth.
 func ModelType(feature string) string {
-	return strings.TrimSuffix(pascal(strings.ReplaceAll(feature, "_", "-")), "s")
+	return pascal(strings.ReplaceAll(Singular(feature), "_", "-"))
 }
 
 // TitleCase is a problem's default title.
