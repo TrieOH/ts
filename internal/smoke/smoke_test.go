@@ -87,7 +87,7 @@ func addPart(t *testing.T, tsBin, part string, parts, want []string, skip []stri
 	t.Helper()
 	newBackend := func(parts []string) string {
 		work := workspace(t)
-		args := []string{"new", "backend", "api/shopd"}
+		args := []string{"new", "backend", "api/shopd", "-y"}
 		for _, p := range parts {
 			args = append(args, "--"+p)
 		}
@@ -96,7 +96,7 @@ func addPart(t *testing.T, tsBin, part string, parts, want []string, skip []stri
 	}
 	got, ref := newBackend(parts), newBackend(want)
 	backend := filepath.Join(got, "api", "shopd")
-	run(t, backend, tsBin, "add", part)
+	run(t, backend, tsBin, "add", part, "-y")
 	check(t, backend)
 	gotFiles, refFiles := sources(t, got), sources(t, ref)
 	for rel, refSrc := range refFiles {
@@ -155,13 +155,17 @@ func sources(t *testing.T, work string) map[string]string {
 func scaffoldAll(t *testing.T, tsBin string) {
 	t.Helper()
 	work := workspace(t)
-	run(t, work, tsBin, "new", "backend", "api/shopd", "--problems", "--db")
+	run(t, work, tsBin, "new", "backend", "api/shopd", "--problems", "--db", "-y")
 	backend := filepath.Join(work, "api", "shopd")
-	ts := func(args ...string) string { return run(t, backend, tsBin, args...) }
+	ts := func(args ...string) string { return run(t, backend, tsBin, append(args, "-y")...) }
 
 	ts("add", "feature", "widgets")
-	migration := strings.TrimPrefix(ts("add", "migration", "widget_names"), "wrote ")
-	write(t, filepath.Join(backend, strings.TrimSpace(migration)), `-- +goose Up
+	ts("add", "migration", "widget_names")
+	migrations, err := filepath.Glob(filepath.Join(backend, "db", "migrations", "*_widget_names.sql"))
+	if err != nil || len(migrations) != 1 {
+		t.Fatalf("ts add migration wrote %v (%v)", migrations, err)
+	}
+	write(t, migrations[0], `-- +goose Up
 ALTER TABLE widgets ADD COLUMN name text NOT NULL;
 ALTER TABLE widgets ADD CONSTRAINT uniq_widget_name UNIQUE (name);
 
@@ -175,7 +179,7 @@ ALTER TABLE widgets DROP COLUMN name;
 		"--detail", "this gadget is sold out")
 	ts("add", "route", "gadgets", "POST", "/gadgets", "--body", "Gadget", "--response", "Gadget")
 	ts("add", "route", "gadgets", "DELETE", "/gadgets/{gadget_id}")
-	ts("add", "route", "widgets", "POST", "/widgets", "--response", "Widget")
+	ts("add", "route", "widgets", "POST", "/widgets", "--body", "none", "--response", "Widget")
 	ts("add", "route", "widgets", "GET", "/widgets/{widget_id}", "--response", "Widget")
 	ts("gen")
 	// A stub answers 501 through the generated mapper.
@@ -189,7 +193,7 @@ import (
 )
 
 func TestStubAnswers501(t *testing.T) {
-	_, err := widgets.New(widgets.Deps{}).GetWidget(t.Context(), "1")
+	_, err := widgets.New(widgets.Deps{}).GetWidget(t.Context(), 1)
 	if p := problems.Mapper(nil)(err); p == nil || p.Status != 501 {
 		t.Fatalf("a stub's error maps to %+v, want a 501", p)
 	}
@@ -202,7 +206,7 @@ func TestStubAnswers501(t *testing.T) {
 	ops := read(t, filepath.Join(backend, "internal", "features", "gadgets", "operations.go"))
 	for _, want := range []string{
 		"func (o *Operations) CreateGadget(ctx context.Context, body models.Gadget) (*models.Gadget, error) { //nolint:revive // a stub until written",
-		"func (o *Operations) DeleteGadget(ctx context.Context, gadgetId string) error { //nolint:revive // a stub until written",
+		"func (o *Operations) DeleteGadget(ctx context.Context, gadgetId int64) error { //nolint:revive // a stub until written",
 	} {
 		if !strings.Contains(ops, want) {
 			t.Errorf("operations.go lacks %q:\n%s", want, ops)
@@ -242,7 +246,7 @@ func newApp(t *testing.T, tsBin string) {
 		t.Fatal(err)
 	}
 	app := filepath.Join(workDir(t), "shop")
-	run(t, ".", tsBin, "new", "app", app, "--kit", kit, "--backend", "shopd", "--problems", "--db")
+	run(t, ".", tsBin, "new", "app", app, "--kit", kit, "--backend", "shopd", "--problems", "--db", "-y")
 	backend := filepath.Join(app, "api", "shopd")
 	check(t, backend)
 	for _, p := range []string{".git", "justfile", "README.md", ".gitignore", "api/problems.yml"} {
@@ -255,15 +259,15 @@ func newApp(t *testing.T, tsBin string) {
 		t.Log("no just on PATH; skipping the justfile")
 		return
 	}
-	run(t, backend, "just", "ts", "add", "feature", "widgets")
-	run(t, backend, "just", "ts", "add", "route", "widgets", "GET", "/widgets/{widget_id}", "--response", "Widget")
+	run(t, backend, "just", "ts", "add", "feature", "widgets", "-y")
+	run(t, backend, "just", "ts", "add", "route", "widgets", "GET", "/widgets/{widget_id}", "--response", "Widget", "-y")
 	// An argument with spaces and a ; reaches ts as one argument.
 	detail := "this widget is sold out; pick another"
-	run(t, backend, "just", "ts", "add", "problem", "widget-sold-out", "--feature", "widgets", "--status", "409", "--detail", detail)
+	run(t, backend, "just", "ts", "add", "problem", "widget-sold-out", "--feature", "widgets", "--status", "409", "--detail", detail, "-y")
 	if spec := read(t, filepath.Join(backend, "internal", "features", "widgets", "spec.yml")); !strings.Contains(spec, detail) {
 		t.Errorf("the detail didn't reach ts whole:\n%s", spec)
 	}
-	run(t, app, "just", "new-backend", "billing")
+	run(t, app, "just", "new-backend", "billing", "-y")
 	run(t, app, "just", "gen")
 	run(t, app, "just", "tidy")
 	out := run(t, app, "just", "test")
@@ -281,12 +285,12 @@ func newWithParts(t *testing.T, tsBin, name string, parts []string) {
 	for _, p := range parts {
 		args = append(args, "--"+p)
 	}
-	run(t, work, tsBin, args...)
+	run(t, work, tsBin, append(args, "-y")...)
 	backend := filepath.Join(work, "api", name)
 	check(t, backend)
 
-	run(t, backend, tsBin, "add", "feature", "items")
-	run(t, backend, tsBin, "add", "route", "items", "GET", "/items/{item_id}", "--response", "Item")
+	run(t, backend, tsBin, "add", "feature", "items", "-y")
+	run(t, backend, tsBin, "add", "route", "items", "GET", "/items/{item_id}", "--response", "Item", "-y")
 	check(t, backend)
 
 	gomod := read(t, filepath.Join(work, "go.work"))

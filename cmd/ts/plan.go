@@ -1,0 +1,602 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/TrieOH/ts/internal/gen"
+	"github.com/TrieOH/ts/internal/gluegen"
+	"github.com/TrieOH/ts/internal/layout"
+	"github.com/TrieOH/ts/internal/problemgen"
+	"github.com/TrieOH/ts/internal/prompt"
+	"github.com/TrieOH/ts/internal/scaffold"
+)
+
+// op is one thing a flow does: what it will change, for the preview, and
+// the steps that change it.
+type op struct {
+	title   string
+	changes []change
+	keep    []string // what to snapshot first, to put back on Ctrl+C or failure
+	run     func(ctx context.Context) error
+	next    []string
+	later   func() []string // next, when it depends on what happened
+	notes   func() []string // printed after, like a part's lines to paste by hand
+}
+
+type change struct{ sym, path, note string }
+
+func preview(p *place, ops []op) []string {
+	lines := []string{"  " + prompt.Dim("Will write:")}
+	for _, o := range ops {
+		for _, c := range o.changes {
+			sym := prompt.Yellow(c.sym)
+			if c.sym == "+" {
+				sym = prompt.Green(c.sym)
+			}
+			l := "  " + sym + " " + p.rel(c.path)
+			if c.note != "" {
+				l += "  " + prompt.Dim(c.note)
+			}
+			lines = append(lines, l)
+		}
+	}
+	return append(lines, "")
+}
+
+// plan is what the answers ask for, as ops in order.
+func (p *place) plan(f flowName, a *prompt.Answers) []op {
+	f = resolve(f, a)
+	switch f {
+	case flowNewApp:
+		return []op{p.newAppOp(a)}
+	case flowNewBE:
+		if a.Bool("noApp") {
+			return []op{p.newAppOp(a)}
+		}
+		return []op{p.newBackendOp(p.newBackendDir(a), a.Str("nbModule"), a.List("nbParts"))}
+	}
+	var ops []op
+	switch a.Str("be") {
+	case optNew:
+		ops = append(ops, p.newBackendOp(p.newBackendDir(a), a.Str("nbModule"), a.List("nbParts")))
+	case optNewApp:
+		ops = append(ops, p.newAppOp(a))
+	}
+	root, info := p.target(a)
+	switch f {
+	case flowFeature:
+		ops = append(ops, featureOp(root, a.Str("fName"), info))
+	case flowRoute:
+		if a.Str("rFeature") == optNew {
+			ops = append(ops, featureOp(root, a.Str("rFeatName"), info))
+		}
+		ops = append(ops, routeOp(root, a, info))
+	case flowProblem:
+		if a.Bool("pOn") {
+			ops = append(ops, partsOp(root, []string{"problems"}))
+		}
+		ops = append(ops, problemOp(root, a))
+	case flowMigration:
+		if a.Bool("mOn") {
+			ops = append(ops, partsOp(root, []string{"db"}))
+		}
+		n := info.Migrations + 1
+		if a.Bool("mOn") {
+			n = 1
+		}
+		name := a.Str("mName")
+		ops = append(ops, op{
+			title:   "migration " + name,
+			changes: []change{{"+", filepath.Join(root, layout.MigrationsDir, fmt.Sprintf("%03d_%s.sql", n, name)), "goose Up and Down"}},
+			keep:    []string{root},
+			run: func(ctx context.Context) error {
+				return prompt.Spin(ctx, "Writing the migration", func() error {
+					_, err := scaffold.Migration(root, name)
+					return err
+				})
+			},
+			next: []string{"fill in its -- +goose Up and Down sections"},
+		})
+	case flowParts:
+		ops = append(ops, partsOp(root, a.List("parts")))
+	}
+	return ops
+}
+
+func (p *place) newAppOp(a *prompt.Answers) op {
+	dir := p.newAppDir(a)
+	backend := a.Str("appBackend")
+	parts := a.List("appParts")
+	be := filepath.Join(dir, "api", backend)
+	inner := p.backendRun(be, a.Str("appModule"), parts)
+	return op{
+		title: "new app " + a.Str("appName"),
+		changes: []change{
+			{"+", dir + "/", "go.work, justfile, README.md, .gitignore"},
+			{"+", be + "/", backendNote(parts)},
+		},
+		keep: []string{dir},
+		run: func(ctx context.Context) error {
+			err := prompt.Spin(ctx, "Writing the app", func() error {
+				kit := a.Str("appKit")
+				if kit == "" {
+					var err error
+					kit, err = scaffold.FindKit(p.cwd)
+					if err != nil {
+						return err
+					}
+				}
+				_, err := scaffold.NewApp(dir, abs(kit), backend)
+				return err
+			})
+			if err != nil {
+				return err
+			}
+			err = inner(ctx)
+			if err != nil {
+				return err
+			}
+			return prompt.Spin(ctx, "git init", func() error { return gitInit(ctx, dir) })
+		},
+		next: []string{"cd " + p.rel(dir), "cp api/" + backend + "/.example.env api/" + backend + "/.env", "just run " + backend},
+	}
+}
+
+func backendNote(parts []string) string {
+	n := "a server with /health and /docs"
+	if len(parts) > 0 {
+		n += ", + " + strings.Join(parts, ", ")
+	}
+	return n
+}
+
+func (p *place) newBackendOp(dir, module string, parts []string) op {
+	keep := []string{dir}
+	if p.ws != nil {
+		keep = append(keep, filepath.Join(p.ws.Root, "go.work"), filepath.Join(p.ws.Root, "go.work.sum"))
+		dockerfiles, _ := filepath.Glob(filepath.Join(p.ws.Root, "*", "*", "Dockerfile"))
+		keep = append(keep, dockerfiles...)
+	}
+	next := []string{"cd " + p.rel(dir), "cp .example.env .env", "ts add feature"}
+	if slices.Contains(parts, "cloudflare") {
+		next = append(next, "pnpm install, for the Worker in cloudflare/")
+	}
+	changes := []change{{"+", dir + "/", backendNote(parts)}}
+	if p.ws != nil {
+		changes = append(changes, change{"~", filepath.Join(p.ws.Root, "go.work"), "use ./" + filepath.ToSlash(p.relTo(p.ws.Root, dir))})
+	}
+	return op{title: "new backend " + filepath.Base(dir), changes: changes, keep: keep, run: p.backendRun(dir, module, parts), next: next}
+}
+
+func (p *place) relTo(base, path string) string {
+	r, err := filepath.Rel(base, path)
+	if err != nil {
+		return path
+	}
+	return r
+}
+
+// backendRun writes the Backend at dir into the go.work above it, then
+// generates and tidies it.
+func (p *place) backendRun(dir, module string, names []string) func(context.Context) error {
+	return func(ctx context.Context) error {
+		var parts scaffold.Parts
+		for _, n := range names {
+			err := parts.Set(n)
+			if err != nil {
+				return err
+			}
+		}
+		var w *scaffold.Workspace
+		err := prompt.Spin(ctx, "Writing the backend", func() error {
+			var err error
+			w, err = scaffold.FindWorkspace(filepath.Dir(dir))
+			if err != nil {
+				return err
+			}
+			_, err = scaffold.NewBackend(w, dir, module, parts)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		err = prompt.Spin(ctx, "Joining go.work", func() error {
+			_, err := joinWorkspace(ctx, w, dir)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		return generate(ctx, dir)
+	}
+}
+
+// generate is gen, tidy, and gen checked, each behind a spinner.
+func generate(ctx context.Context, root string) error {
+	err := prompt.Spin(ctx, "ts gen", func() error { return gen.Prepare(ctx, root) })
+	if err != nil {
+		return err
+	}
+	err = prompt.Spin(ctx, "go mod tidy", func() error { return run(ctx, root, "go", "mod", "tidy") })
+	if err != nil {
+		return err
+	}
+	return prompt.Spin(ctx, "problemgen check", func() error { return gen.Backend(ctx, root) })
+}
+
+func featureOp(root, name string, info *scaffold.Info) op {
+	dir := filepath.Join(root, layout.FeaturesDir, name)
+	changes := []change{
+		{"+", filepath.Join(dir, layout.FeatureSpec), "schema " + scaffold.ModelType(name)},
+		{"+", filepath.Join(dir, "operations.go"), ""},
+		{"+", filepath.Join(dir, "operations_test.go"), ""},
+		{"+", filepath.Join(root, "models", name+".go"), ""},
+	}
+	if info.Parts.DB {
+		changes = append(changes,
+			change{"+", filepath.Join(root, layout.MigrationsDir, fmt.Sprintf("%03d_create_%s.sql", info.Migrations+1, name)), ""},
+			change{"+", filepath.Join(dir, "repo.go"), ""},
+			change{"+", filepath.Join(root, "ports", name+".go"), ""},
+			change{"+", filepath.Join(root, layout.QueriesDir, name+".sql"), ""})
+		if info.Parts.Problems {
+			changes = append(changes, change{"~", filepath.Join(root, layout.SpecFile), "x-shared-errors: Err" + scaffold.ModelType(name) + "NotFound → not-found"})
+		}
+	}
+	return op{
+		title:   "feature " + name,
+		changes: changes,
+		keep:    []string{root},
+		run: func(ctx context.Context) error {
+			err := prompt.Spin(ctx, "Writing the feature", func() error {
+				_, err := scaffold.AddFeature(root, name)
+				return err
+			})
+			if err != nil {
+				return err
+			}
+			return generate(ctx, root)
+		},
+		next: []string{"ts add route " + name},
+	}
+}
+
+// route is the scaffold.Route the answers describe, and the schemas to
+// declare first.
+func route(a *prompt.Answers) (scaffold.Route, []string) {
+	path, _ := splitPath(a.Str("rPath"))
+	r := scaffold.Route{
+		Feature:     featureOf(a),
+		Method:      a.Str("rMethod"),
+		Path:        path,
+		Op:          a.Str("rOp"),
+		Description: a.Str("rDesc"),
+		Scope:       a.Str("rScope"),
+		Cache:       a.Bool("rCache"),
+		List:        a.Bool("rList"),
+		Tag:         a.Str("rTag"),
+	}
+	r.Status, _ = strconv.Atoi(a.Str("rStatus"))
+	switch auth := a.Str("rAuth"); auth {
+	case "", optDefault:
+	case optPublic:
+		r.Public = true
+	default:
+		r.Security = strings.Split(auth, ",")
+	}
+	var fresh []string
+	r.Body = a.Str("rBody")
+	if r.Body == optNew {
+		r.Body = a.Str("rBodyNew")
+		fresh = append(fresh, r.Body)
+	}
+	r.Response = a.Str("rResp")
+	if r.Response == optNew {
+		r.Response = a.Str("rRespNew")
+		fresh = append(fresh, r.Response)
+	}
+	for _, n := range scaffold.PathParams(path) {
+		t, imp := paramType(a, "rParam_"+n)
+		r.Params = append(r.Params, scaffold.Param{Name: n, In: "path", Type: t, Import: imp})
+	}
+	for i := 0; ; i++ {
+		id := "rQ" + strconv.Itoa(i)
+		name := a.Str(id)
+		if name == "" {
+			break
+		}
+		t, imp := paramType(a, id+"t")
+		r.Params = append(r.Params, scaffold.Param{Name: name, In: "query", Type: t, Import: imp, Required: a.Bool(id + "r")})
+	}
+	return r, fresh
+}
+
+func describeParams(r scaffold.Route) string {
+	var ps []string
+	for _, p := range r.Params {
+		t := strings.TrimPrefix(strings.TrimPrefix(p.Type, "schema:"), "param:")
+		if t == "" {
+			t = "string"
+		}
+		s := p.Name + ": " + t
+		if p.In == "query" {
+			s = "?" + s
+			if !p.Required {
+				s += ", optional"
+			}
+		}
+		ps = append(ps, s)
+	}
+	if len(ps) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(ps, "; ") + ")"
+}
+
+func routeOp(root string, a *prompt.Answers, info *scaffold.Info) op {
+	r, fresh := route(a)
+	spec := filepath.Join(root, layout.FeaturesDir, r.Feature, layout.FeatureSpec)
+	ops := filepath.Join(root, layout.FeaturesDir, r.Feature, "operations.go")
+	changes := []change{{"~", spec, "+ " + r.Method + " " + r.Path + " → " + r.Op + describeParams(r)}}
+	for _, s := range fresh {
+		changes = append(changes, change{"~", spec, "+ schema " + s}, change{"~", filepath.Join(root, "models", r.Feature+".go"), "+ type " + s})
+	}
+	changes = append(changes, change{"~", ops, "+ " + exported(r.Op) + ", a stub answering 501 until written"})
+	first := !slices.ContainsFunc(info.Routes, func(x scaffold.RouteInfo) bool { return x.Feature == r.Feature })
+	if first {
+		changes = append(changes, change{"~", filepath.Join(root, layout.AppDir, "build.go"), "passes " + r.Feature + " to newServer"})
+	}
+	var notes []string
+	stubbed := true
+	o := op{
+		title:   "route " + r.Op,
+		changes: changes,
+		keep:    []string{root},
+		run: func(ctx context.Context) error {
+			err := prompt.Spin(ctx, "Writing the route", func() error {
+				for _, s := range fresh {
+					desc := "What " + r.Op + " answers."
+					if s == r.Body {
+						desc = "The body of " + r.Op + "."
+					}
+					_, err := scaffold.AddSchema(root, r.Feature, s, desc)
+					if err != nil {
+						return err
+					}
+				}
+				_, err := scaffold.AddRoute(root, r)
+				return err
+			})
+			if err != nil {
+				return err
+			}
+			for _, imp := range imports(r) {
+				err = prompt.Spin(ctx, "go get "+imp, func() error { return run(ctx, root, "go", "get", imp) })
+				if err != nil {
+					return err
+				}
+			}
+			err = prompt.Spin(ctx, "Stubbing "+exported(r.Op), func() error {
+				err := gen.Prepare(ctx, root)
+				if err != nil {
+					return err
+				}
+				stubs, err := gluegen.Stub(root)
+				if err != nil {
+					return err
+				}
+				stubbed = len(stubs) > 0
+				// Again, for the stub's handler and a new feature's newServer parameter.
+				err = gen.Prepare(ctx, root)
+				if err != nil {
+					return err
+				}
+				return wire(root)
+			})
+			if err != nil {
+				return err
+			}
+			err = prompt.Spin(ctx, "ts gen", func() error { return gen.Prepare(ctx, root) })
+			if err != nil {
+				return err
+			}
+			// The first route brings in oapi-codegen's runtime, as indirect.
+			err = prompt.Spin(ctx, "go mod tidy", func() error { return run(ctx, root, "go", "mod", "tidy") })
+			if err != nil {
+				return err
+			}
+			// x-problems is written by hand: when Operations already had the
+			// method, the check disagrees until it's fixed, which the route
+			// itself doesn't need undone.
+			checkErr := prompt.Spin(ctx, "problemgen check", func() error { return problemgen.Check(filepath.Join(root, layout.SpecFile)) })
+			if errors.Is(checkErr, prompt.ErrCancelled) {
+				return checkErr
+			}
+			for _, l := range strings.Split(fmt.Sprint(checkErr), "\n") {
+				if checkErr != nil && strings.Contains(l, "("+r.Op+")") {
+					notes = append(notes, "x-problems in "+relOr(root, spec)+": "+strings.TrimSpace(l))
+				}
+			}
+			return nil
+		},
+		notes: func() []string { return notes },
+	}
+	o.later = func() []string {
+		if stubbed {
+			return []string{"write " + exported(r.Op) + " in " + relOr(root, ops)}
+		}
+		return []string{"list what " + exported(r.Op) + " answers in its x-problems"}
+	}
+	return o
+}
+
+// imports are the packages of the route's other Go types (x-go-type-import).
+func imports(r scaffold.Route) []string {
+	var out []string
+	for _, p := range r.Params {
+		if p.Import != "" && !slices.Contains(out, p.Import) {
+			out = append(out, p.Import)
+		}
+	}
+	return out
+}
+
+func exported(op string) string {
+	if op == "" {
+		return op
+	}
+	return strings.ToUpper(op[:1]) + op[1:]
+}
+
+func relOr(root, path string) string {
+	cwd, _ := os.Getwd()
+	if r, err := filepath.Rel(cwd, path); err == nil && !strings.HasPrefix(r, "..") {
+		return r
+	}
+	return rel(root, path)
+}
+
+func problemOp(root string, a *prompt.Answers) op {
+	p := scaffold.Problem{
+		Slug:   a.Str("pSlug"),
+		Title:  a.Str("pTitle"),
+		Detail: a.Str("pDetail"),
+		Error:  a.Str("pError"),
+	}
+	if c := a.Str("pConstraint"); c != "" {
+		p.Constraints = []string{c}
+	}
+	p.Constraints = append(p.Constraints, a.List("pConstraints")...)
+	file := filepath.Join(root, layout.ProblemsFile)
+	note := ""
+	switch a.Str("pWhere") {
+	case "shared":
+		p.Shared, p.Slug = true, a.Str("pShared")
+		file = filepath.Join(root, layout.SpecFile)
+		note = "x-shared-errors: " + p.Error + " → " + p.Slug
+	case "feature":
+		p.Feature = a.Str("pFeature")
+		file = filepath.Join(root, layout.FeaturesDir, p.Feature, layout.FeatureSpec)
+	}
+	if !p.Shared {
+		p.Status, _ = strconv.Atoi(a.Str("pStatus"))
+		note = fmt.Sprintf("+ %s (%d %s), %s", p.Slug, p.Status, p.Title, p.Error)
+	}
+	return op{
+		title:   "problem " + p.Slug,
+		changes: []change{{"~", file, note}},
+		keep:    []string{root},
+		run: func(ctx context.Context) error {
+			return prompt.Spin(ctx, "Writing the problem", func() error {
+				_, err := scaffold.AddProblem(root, p)
+				return err
+			})
+		},
+		next: []string{"return " + p.Error + " from the service, and list " + p.Slug + " in the operation's x-problems"},
+	}
+}
+
+func partsOp(root string, parts []string) op {
+	var changes []change
+	files := map[string]string{"problems": layout.ProblemsFile, "db": layout.DBDir + "/", "auth": "api-spec.yml securitySchemes", "jobs": "internal/jobs/", "email": "internal/config email settings", "cloudflare": layout.CloudflareDir + "/"}
+	for _, n := range parts {
+		changes = append(changes, change{"+", filepath.Join(root, files[n]), partHints[n]})
+	}
+	changes = append(changes, change{"~", filepath.Join(root, "cmd", "…", "main.go"), "internal/config, Build, api-spec.yml, .example.env"})
+	var notes []string
+	o := op{title: "parts " + strings.Join(parts, ", "), changes: changes, keep: []string{root}, notes: func() []string { return notes }}
+	o.run = func(ctx context.Context) error {
+		for _, n := range parts {
+			err := prompt.Spin(ctx, "Turning on "+n, func() error {
+				res, err := scaffold.AddPart(root, n)
+				if res != nil {
+					for _, h := range res.ByHand {
+						notes = append(notes, n+": "+h)
+					}
+				}
+				return err
+			})
+			if err != nil {
+				return err
+			}
+		}
+		return generate(ctx, root)
+	}
+	if slices.Contains(parts, "db") {
+		o.next = append(o.next, "ts add migration")
+	}
+	if slices.Contains(parts, "cloudflare") {
+		o.next = append(o.next, "pnpm install, for the Worker in cloudflare/")
+	}
+	if len(o.next) == 0 {
+		o.next = []string{"ts add feature"}
+	}
+	return o
+}
+
+// execute runs the ops behind spinners. On Ctrl+C or a failure it puts
+// back everything they touched.
+func execute(ops []op) error {
+	if len(ops) == 0 {
+		return nil
+	}
+	ctx, stop := interruptible()
+	defer stop()
+	var keep []string
+	for _, o := range ops {
+		keep = append(keep, o.keep...)
+	}
+	snap, err := takeSnapshot(keep)
+	if err != nil {
+		return err
+	}
+	defer snap.discard()
+	fmt.Fprintln(os.Stderr)
+	for i := range ops {
+		if len(ops) > 1 {
+			fmt.Fprintln(os.Stderr, prompt.Dim("— "+ops[i].title))
+		}
+		err := ops[i].run(ctx)
+		if err != nil {
+			restoreErr := snap.restore()
+			if errors.Is(err, prompt.ErrCancelled) {
+				fmt.Fprintln(os.Stderr, prompt.Red("✖ Cancelled.")+" Put everything back; nothing was written.")
+				return errors.Join(prompt.ErrCancelled, restoreErr)
+			}
+			fmt.Fprintln(os.Stderr, prompt.Dim("Put everything back as it was."))
+			return errors.Join(err, restoreErr)
+		}
+	}
+	var notes []string
+	for _, o := range ops {
+		if o.notes != nil {
+			notes = append(notes, o.notes()...)
+		}
+	}
+	if len(notes) > 0 {
+		fmt.Fprintln(os.Stderr, prompt.Yellow("By hand:"))
+		for _, n := range notes {
+			fmt.Fprintln(os.Stderr, "  "+strings.ReplaceAll(n, "\n", "\n    "))
+		}
+	}
+	last := ops[len(ops)-1]
+	next := last.next
+	if last.later != nil {
+		next = last.later()
+	}
+	if len(ops) > 1 && len(ops[0].next) > 0 && strings.HasPrefix(ops[0].next[0], "cd ") {
+		next = append([]string{ops[0].next[0]}, next...)
+	}
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, prompt.Green("Done.")+" Next:")
+	for _, n := range next {
+		fmt.Fprintln(os.Stderr, "  "+prompt.Orange(n))
+	}
+	return nil
+}
