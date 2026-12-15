@@ -27,7 +27,7 @@ The Backend answers `GET /health` and serves its OpenAPI spec at `GET /docs/open
 | `just test` | Runs every Backend's Go tests. |
 | `just tidy` | Runs `go mod tidy` in every Backend. |
 | `just new-backend <name> [--db ...]` | Makes another Backend in `api/`. |
-| `just ts <args>` | Runs ts in the current folder. Inside a Backend: `just ts add feature <name>`, `just ts add route <feature> GET /things/{thing_id}`, `just ts add migration <name>`, `just ts add problem <slug> ...`, `just ts add <part>`. `just ts help` lists them all. |
+| `just ts [args]` | Runs ts in the current folder. With no arguments it shows a menu; every command asks for what's missing, like `just ts add route` inside a Backend. `just ts help` lists the commands and their flags, and `-y` runs one without asking. |
 
 ## Layout
 

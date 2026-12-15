@@ -1,136 +1,369 @@
-// Command ts makes and generates Go backends (ADR-0025).
+// Command ts makes and generates Go backends (ADR-0025). Every command asks
+// for what it's missing, in a terminal; its arguments and flags become the
+// answers' defaults, and -y takes them without asking.
 //
-//	ts new backend <dir> [--part...] a new Backend, with the parts named
-//	ts new app <dir> [--part...]     a repo with one Backend
-//	ts gen [--spec-only] [dir...]   generate each Backend: the one you're
-//	                                in, or every Backend below the current
-//	                                folder; or the ones named
-//	ts add migration <name>         the next goose migration
-//	ts add problem <slug> ...       a problem, or a named error answered by
-//	                                a shared one (--shared)
-//	ts add feature <name>           a feature with no routes yet
-//	ts add <part>                   turn a part on in an existing Backend
-//	ts add route <feature> <METHOD> <path> ...
-//	                                an operation, its Operations stub and
-//	                                the handler
+//	ts                                 pick what to do from a menu
+//	ts new app [dir]                   a repo with its first Backend
+//	ts new backend [dir]               a Backend in this repo
+//	ts add feature [name]              a feature with no routes yet
+//	ts add route [feature] [METHOD] [path]
+//	                                   an operation, its Operations stub and
+//	                                   the handler
+//	ts add problem [slug]              a problem, or a named error answered by
+//	                                   a shared one
+//	ts add migration [name]            the next goose migration
+//	ts add [part...]                   turn parts on in an existing Backend
+//	ts gen [--spec-only] [dir...]      generate each Backend: the one you're
+//	                                   in, or every Backend below the current
+//	                                   folder; or the ones named
 package main
 
 import (
-	"bufio"
-	"context"
 	"errors"
-	"flag"
 	"fmt"
-	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
-
-	"github.com/TrieOH/ts/internal/gluegen"
-	"github.com/TrieOH/ts/internal/scaffold"
 
 	"github.com/TrieOH/ts/internal/gen"
 	"github.com/TrieOH/ts/internal/layout"
+	"github.com/TrieOH/ts/internal/prompt"
+	"github.com/TrieOH/ts/internal/scaffold"
 )
 
-const usage = `usage: ts <command> [args]
+const usage = `usage: ts [command] [args] [flags]
 
-commands:
-  new backend <dir> [--module M] [--problems] [--db] [--auth] [--jobs] [--email] [--cloudflare]
-      write a Backend at <dir>: the core (a server with /health and /docs)
-      and the parts named; with none named, ts asks for each when run in a
-      terminal. It joins the go.work above it, which must use the kit, gets
-      generated and tidied, and builds right away. With problems, a repo
-      without ../problems.yml gets one.
-  new app <dir> [--kit K] [--backend B] [--module M] [--problems] [--db] ...
-      write a repo at <dir>: a go.work using the kit, a justfile, a README
-      and a .gitignore, then its first Backend, api/<B> (default: the
-      folder's name), as new backend makes it. Until ts is published the
-      kit comes from a checkout: K, or the kit of the go.work around the
-      current folder. It becomes a git repo unless it sits inside one.
-  gen [--spec-only] [dir...]
-      generate each Backend: the one you're in, or every Backend below the
-      current folder; or the ones named. --spec-only writes only the bundled
-      spec and the problems package (what the TypeScript clients need).
-  add migration <name>
-      write the Backend's next goose migration, db/migrations/NNN_<name>.sql.
-  add problem <slug> --status N --detail TEXT [--title T] [--description D]
-                     [--error ErrX] [--constraint c]... [--feature f]
-      declare a problem in problems.yml, or in the feature's spec.yml.
-  add problem <slug> --shared --error ErrX --detail TEXT [--constraint c]...
-      answer a named error with the shared problem <slug> (x-shared-errors).
-  add feature <name>
-      write a feature with no routes yet: spec.yml, operations.go and a test,
-      models/<name>.go, and with db its table's migration, repo, port and
-      queries; with problems too, its not-found error. Its first route wires it into Build.
-  add problems|db|auth|jobs|email|cloudflare
-      turn a part on in an existing Backend: its files, its lines in main.go,
-      internal/config, Build, the spec and .example.env, then gen and tidy.
-      What it can't place (an unexpected shape, the Worker's config) it
-      prints for you to paste.
-  add route <feature> <METHOD> <path> [--op name] [--body Schema] [--response Schema]
-      declare the operation in the feature's spec.yml, then gen; an operation
-      with no Operations method gets a stub that fails until written, and
-      the next gen writes its handler. --body and --response name component
-      schemas; with no --response it answers 204. A feature's first route
-      also passes the feature to newServer in Build.
+Every command asks for what's missing. Its arguments and flags become the
+answers' defaults; -y takes them without asking.
 
-add runs in the Backend you're in.`
+  ts                                   pick what to do from a menu
+  ts new app [dir]                     a repo with its first backend
+      --backend B  --module M  --kit K  --problems --db --auth --jobs --email --cloudflare
+  ts new backend [dir]                 a backend in this repo, api/<name> by default
+      --module M  --problems --db --auth --jobs --email --cloudflare
+  ts add feature [name]                a feature with no routes yet
+  ts add route [feature] [METHOD] [path]
+      path: /widgets/{widget_id}, and ?name&other for query params
+      --op name  --description D  --body Schema|none  --response Schema|none
+      --one  --list (answers {items: [...]})  --optional (204 when there's nothing)
+      --status 200|201|202|204  --tag T
+      --param name=type[@import]       a path param's type
+      --query name=type[,required]     a query param (repeatable)
+      --security default|public|scheme[,scheme]  --scope S  --cache
+      types: string int int64 int32 float64 bool uuid.UUID time.Time []T,
+             schema:Name, param:SharedParam, or any Go type (with @import)
+  ts add problem [slug]
+      --status N  --title T  --detail TEXT  --error ErrX  --feature F
+      --shared (answer --error with the shared problem <slug>)  --constraint C
+  ts add migration [name]
+  ts add [part...]                     problems db auth jobs email cloudflare
+  ts gen [--spec-only] [dir...]        the backend you're in, or all below
+
+  -y, --yes      never ask: take the arguments, flags and defaults; fail
+                 when something required is missing. Without a terminal
+                 ts needs it.
+  --verbose      show the tools' own output instead of spinners`
 
 func main() {
-	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, usage)
-		os.Exit(2)
-	}
-	var err error
-	switch os.Args[1] {
-	case "gen":
-		err = runGen(context.Background(), os.Args[2:])
-	case "add":
-		err = runAdd(os.Args[2:])
-	case "new":
-		err = runNew(context.Background(), os.Args[2:])
-	case "help", "-h", "--help":
-		fmt.Println(usage)
-		return
-	default:
-		fmt.Fprintf(os.Stderr, "ts: unknown command %q\n\n%s\n", os.Args[1], usage)
-		os.Exit(2)
-	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "ts:", err)
+	err := runCLI(os.Args[1:])
+	switch {
+	case errors.Is(err, prompt.ErrCancelled):
+		os.Exit(130)
+	case err != nil:
+		fmt.Fprintln(os.Stderr, prompt.Red("✖")+" ts: "+err.Error())
 		os.Exit(1)
 	}
 }
 
-func runGen(ctx context.Context, args []string) error {
-	specOnly := false
-	dirs := make([]string, 0, len(args))
-	for _, a := range args {
+// cli is the parsed command line.
+type cli struct {
+	pos     []string
+	flags   map[string]string
+	multi   map[string][]string
+	bools   map[string]bool
+	yes     bool
+	verbose bool
+}
+
+var (
+	valued   = []string{"module", "kit", "backend", "op", "body", "response", "status", "title", "description", "error", "detail", "feature", "scope", "security", "tag"}
+	repeated = []string{"param", "query", "constraint"}
+	switches = append([]string{"spec-only", "shared", "one", "list", "optional", "cache"}, scaffold.PartNames...)
+)
+
+func parse(args []string) (*cli, error) {
+	c := &cli{flags: map[string]string{}, multi: map[string][]string{}, bools: map[string]bool{}}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
 		switch {
-		case a == "--spec-only":
-			specOnly = true
-		case strings.HasPrefix(a, "-"):
-			return fmt.Errorf("gen: unknown flag %q\n\n%s", a, usage)
+		case a == "-y" || a == "--yes":
+			c.yes = true
+		case a == "--verbose":
+			c.verbose = true
+		case a == "-h" || a == "--help":
+			c.bools["help"] = true
+		case strings.HasPrefix(a, "--"):
+			name, v, hasValue := strings.Cut(a[2:], "=")
+			switch {
+			case slices.Contains(switches, name):
+				c.bools[name] = true
+			case slices.Contains(valued, name) || slices.Contains(repeated, name):
+				if !hasValue {
+					if i+1 >= len(args) {
+						return nil, fmt.Errorf("--%s needs a value", name)
+					}
+					i++
+					v = args[i] //nolint:gosec // checked above
+				}
+				if slices.Contains(repeated, name) {
+					c.multi[name] = append(c.multi[name], v)
+				} else {
+					c.flags[name] = v
+				}
+			default:
+				return nil, fmt.Errorf("unknown flag --%s; see ts help", name)
+			}
+		case strings.HasPrefix(a, "-") && a != "-":
+			return nil, fmt.Errorf("unknown flag %s; see ts help", a)
 		default:
-			dirs = append(dirs, a)
+			c.pos = append(c.pos, a)
 		}
 	}
-	roots, err := backends(dirs)
+	return c, nil
+}
+
+func (c *cli) arg(i int) any {
+	if i < len(c.pos) {
+		return c.pos[i]
+	}
+	return nil
+}
+
+func (c *cli) flag(name string) any {
+	if v, ok := c.flags[name]; ok {
+		return v
+	}
+	return nil
+}
+
+// parts is the part flags given, or nil.
+func (c *cli) parts() any {
+	var on []string
+	for _, n := range scaffold.PartNames {
+		if c.bools[n] {
+			on = append(on, n)
+		}
+	}
+	if on == nil {
+		return nil
+	}
+	return on
+}
+
+func runCLI(args []string) error {
+	c, err := parse(args)
 	if err != nil {
 		return err
 	}
+	prompt.Verbose = c.verbose
+	if c.bools["help"] || c.arg(0) == "help" {
+		fmt.Println(usage)
+		return nil
+	}
+	if c.arg(0) == "gen" {
+		return genCmd(c.pos[1:], c.bools["spec-only"])
+	}
+	flow, init, err := c.request()
+	if err != nil {
+		return err
+	}
+	p, err := here()
+	if err != nil {
+		return err
+	}
+	a := prompt.NewAnswers(init)
+	steps := func(a *prompt.Answers) []prompt.Step { return p.steps(flow, a) }
+	switch {
+	case c.yes:
+		err = prompt.Auto(steps, a)
+	case !prompt.IsTerminal():
+		return errors.New("no terminal to ask in; pass -y to run with the arguments, flags and defaults")
+	default:
+		err = prompt.Run(steps, a)
+	}
+	if err != nil {
+		return err
+	}
+	switch f := resolve(flow, a); f {
+	case flowHelp:
+		fmt.Println(usage)
+		return nil
+	case flowGen:
+		return genCmd(nil, false)
+	default:
+		return execute(p.plan(f, a))
+	}
+}
+
+// request maps the command line to a flow and the answers it gives.
+func (c *cli) request() (flowName, map[string]any, error) {
+	init := map[string]any{}
+	switch c.arg(0) {
+	case nil:
+		return flowMenu, init, nil
+	case "new":
+		switch c.arg(1) {
+		case nil:
+			return flowNew, init, nil
+		case "app":
+			init["appModule"], init["appBackend"], init["appParts"] = c.flag("module"), c.flag("backend"), c.parts()
+			if k := c.flag("kit"); k != nil {
+				init["appKit"] = abs(k.(string))
+			}
+			if d := c.arg(2); d != nil {
+				init["appDir"], init["appName"] = abs(d.(string)), filepath.Base(d.(string))
+			}
+			return flowNewApp, init, nil
+		case "backend":
+			init["nbModule"], init["nbParts"] = c.flag("module"), c.parts()
+			if d := c.arg(2); d != nil {
+				init["nbDir"], init["nbName"] = abs(d.(string)), filepath.Base(d.(string))
+			}
+			return flowNewBE, init, nil
+		}
+		return "", nil, fmt.Errorf("ts new %s: app or backend", c.pos[1])
+	case "add":
+		switch kind := c.arg(1); kind {
+		case nil:
+			return flowAdd, init, nil
+		case "feature":
+			init["fName"] = c.arg(2)
+			return flowFeature, init, nil
+		case "migration":
+			init["mName"] = c.arg(2)
+			return flowMigration, init, nil
+		case "route":
+			return flowRoute, c.routeAnswers(init), nil
+		case "problem":
+			return flowProblem, c.problemAnswers(init), nil
+		default:
+			for _, p := range c.pos[1:] {
+				if !slices.Contains(scaffold.PartNames, p) {
+					return "", nil, fmt.Errorf("ts add %s: feature, route, problem, migration, or a part (%s)", p, strings.Join(scaffold.PartNames, ", "))
+				}
+			}
+			init["parts"] = c.pos[1:]
+			return flowParts, init, nil
+		}
+	}
+	return "", nil, fmt.Errorf("unknown command %q; see ts help", c.pos[0])
+}
+
+func (c *cli) routeAnswers(init map[string]any) map[string]any {
+	init["rFeature"], init["rPath"] = c.arg(2), c.arg(4)
+	if m := c.arg(3); m != nil {
+		init["rMethod"] = strings.ToUpper(m.(string))
+	}
+	init["rOp"], init["rDesc"], init["rScope"], init["rStatus"], init["rTag"] = c.flag("op"), c.flag("description"), c.flag("scope"), c.flag("status"), c.flag("tag")
+	for _, f := range []struct{ flag, id string }{{"body", "rBody"}, {"response", "rResp"}} {
+		if v, ok := c.flags[f.flag]; ok {
+			if v == "none" {
+				v = ""
+			}
+			init[f.id] = v
+		}
+	}
+	for _, shape := range []string{shapeOne, shapeList, shapeOptional} {
+		if c.bools[shape] {
+			init["rShape"] = shape
+		}
+	}
+	if c.bools["cache"] {
+		init["rCache"] = true
+	}
+	switch s, ok := c.flags["security"]; {
+	case !ok:
+	case s == "default":
+		init["rAuth"] = optDefault
+	case s == "public":
+		init["rAuth"] = optPublic
+	default:
+		init["rAuth"] = s
+	}
+	for _, p := range c.multi["param"] {
+		name, t, _ := strings.Cut(p, "=")
+		setType(init, "rParam_"+name, t)
+	}
+	for i, q := range c.multi["query"] {
+		spec, required := strings.CutSuffix(q, ",required")
+		name, t, _ := strings.Cut(spec, "=")
+		id := "rQ" + strconv.Itoa(i)
+		init[id], init[id+"r"] = name, required
+		setType(init, id+"t", t)
+	}
+	if n := len(c.multi["query"]); n > 0 && c.yes {
+		init["rQ"+strconv.Itoa(n)] = "" // no more
+	}
+	return init
+}
+
+// setType answers a type question: a type the menu has, or another Go
+// type (type@import).
+func setType(init map[string]any, id, t string) {
+	if t == "" {
+		return
+	}
+	t, imp, _ := strings.Cut(t, "@")
+	elem := strings.TrimLeft(t, "[]")
+	if slices.Contains(scaffold.ParamTypes, t) || strings.HasPrefix(t, "schema:") || strings.HasPrefix(t, "param:") {
+		init[id] = t
+		return
+	}
+	init[id], init[id+"_go"] = optOther, t
+	if strings.Contains(elem, ".") && !slices.Contains(scaffold.ParamTypes, elem) {
+		init[id+"_imp"] = imp
+	}
+}
+
+func (c *cli) problemAnswers(init map[string]any) map[string]any {
+	init["pSlug"], init["pTitle"], init["pDetail"], init["pError"] = c.arg(2), c.flag("title"), c.flag("detail"), c.flag("error")
+	if s := c.flag("status"); s != nil {
+		init["pStatus"] = s
+	}
+	switch {
+	case c.bools["shared"]:
+		init["pWhere"], init["pShared"] = "shared", c.arg(2)
+	case c.flag("feature") != nil:
+		init["pWhere"], init["pFeature"] = "feature", c.flag("feature")
+	}
+	if cs := c.multi["constraint"]; len(cs) > 0 {
+		init["pConstraints"] = cs
+	}
+	return init
+}
+
+// genCmd generates each Backend: the one around the current folder, or
+// every one below it, or the ones named; each phase behind a spinner.
+func genCmd(args []string, specOnly bool) error {
+	roots, err := backends(args)
+	if err != nil {
+		return err
+	}
+	ctx, stop := interruptible()
+	defer stop()
+	gen.Step = func(name string, fn func() error) error { return prompt.Spin(ctx, name, fn) }
+	cwd, _ := os.Getwd()
 	for _, root := range roots {
-		fmt.Println("==>", root)
+		fmt.Fprintln(os.Stderr, prompt.Dim("==>")+" "+filepath.Base(root)+"  "+prompt.Dim(rel(cwd, root)))
 		if specOnly {
-			err = gen.Spec(root)
+			err = gen.Step("problemgen", func() error { return gen.Spec(root) })
 		} else {
 			err = gen.Backend(ctx, root)
 		}
 		if err != nil {
-			return fmt.Errorf("%s: %w", root, err)
+			return fmt.Errorf("%s: %w", filepath.Base(root), err)
 		}
 	}
 	return nil
@@ -163,406 +396,4 @@ func backends(dirs []string) ([]string, error) {
 		return nil, errors.New("no Backend here: no " + layout.SpecFile + " in this folder, above it or below it")
 	}
 	return roots, nil
-}
-
-func runAdd(args []string) error {
-	if len(args) == 0 {
-		return errors.New("add: name what to add (migration, problem, feature, route, or a part); see ts help")
-	}
-	root, err := layout.FindRoot(".")
-	if err != nil {
-		return err
-	}
-	switch args[0] {
-	case "migration":
-		if len(args) != 2 {
-			return errors.New("usage: ts add migration <name>")
-		}
-		path, err := scaffold.Migration(root, args[1])
-		if err != nil {
-			return err
-		}
-		fmt.Println("wrote", rel(root, path))
-		return nil
-	case "problem":
-		return addProblem(root, args[1:])
-	case "route":
-		return addRoute(root, args[1:])
-	case "feature":
-		return addFeature(root, args[1:])
-	case "problems", "db", "auth", "jobs", "email", "cloudflare":
-		if len(args) != 1 {
-			return fmt.Errorf("usage: ts add %s", args[0])
-		}
-		return addPart(context.Background(), root, args[0])
-	default:
-		return fmt.Errorf("add: unknown kind %q (migration, problem, feature, route, or a part: %s)", args[0], strings.Join(scaffold.PartNames, ", "))
-	}
-}
-
-func addProblem(root string, args []string) error {
-	var p scaffold.Problem
-	fs := flag.NewFlagSet("ts add problem", flag.ContinueOnError)
-	fs.IntVar(&p.Status, "status", 0, "the problem's HTTP status, 4xx or 5xx")
-	fs.StringVar(&p.Title, "title", "", "the problem's title (default: the slug in title case)")
-	fs.StringVar(&p.Description, "description", "", "what the problem means, for its docs (default: the title as a sentence)")
-	fs.StringVar(&p.Error, "error", "", "the named error (default: Err + the problem's name)")
-	fs.StringVar(&p.Detail, "detail", "", "the error's text, what clients read: lowercase, no final punctuation")
-	fs.StringVar(&p.Feature, "feature", "", "declare it in this feature's spec.yml instead of problems.yml")
-	fs.BoolVar(&p.Shared, "shared", false, "answer --error with the shared problem <slug> instead of declaring one")
-	fs.Func("constraint", "a database constraint whose violation surfaces as the error (repeatable)", func(c string) error {
-		p.Constraints = append(p.Constraints, c)
-		return nil
-	})
-	positional, err := parseInterspersed(fs, args)
-	if err != nil {
-		return err
-	}
-	if len(positional) != 1 {
-		return errors.New("usage: ts add problem <slug> [flags]; see ts help")
-	}
-	p.Slug = positional[0]
-	path, err := scaffold.AddProblem(root, p)
-	if err != nil {
-		return err
-	}
-	fmt.Println("wrote", rel(root, path))
-	return nil
-}
-
-func addRoute(root string, args []string) error {
-	var r scaffold.Route
-	fs := flag.NewFlagSet("ts add route", flag.ContinueOnError)
-	fs.StringVar(&r.Op, "op", "", "the operationId (default: from the method and the path)")
-	fs.StringVar(&r.Body, "body", "", "the request body's schema, a component name")
-	fs.StringVar(&r.Response, "response", "", "the success response's schema, a component name (default: none, a 204)")
-	positional, err := parseInterspersed(fs, args)
-	if err != nil {
-		return err
-	}
-	if len(positional) != 3 {
-		return errors.New("usage: ts add route <feature> <METHOD> <path> [flags]; see ts help")
-	}
-	r.Feature, r.Method, r.Path = positional[0], positional[1], positional[2]
-	op, err := scaffold.AddRoute(root, r)
-	if err != nil {
-		return err
-	}
-	fmt.Printf("wrote %s to %s\n", op, rel(root, filepath.Join(root, layout.FeaturesDir, r.Feature, layout.FeatureSpec)))
-	ctx := context.Background()
-	err = gen.Prepare(ctx, root)
-	if err != nil {
-		return err
-	}
-	stubs, err := gluegen.Stub(root)
-	if err != nil {
-		return err
-	}
-	for _, s := range stubs {
-		fmt.Println("stubbed", s)
-	}
-	// Again, for the stubs' handlers and a new feature's newServer parameter.
-	err = gen.Prepare(ctx, root)
-	if err != nil {
-		return err
-	}
-	err = wire(root)
-	if err != nil {
-		return err
-	}
-	err = gen.Backend(ctx, root)
-	if err != nil {
-		return err
-	}
-	// The first route brings in oapi-codegen's runtime, as indirect.
-	return run(ctx, root, "go", "mod", "tidy")
-}
-
-func addFeature(root string, args []string) error {
-	if len(args) != 1 {
-		return errors.New("usage: ts add feature <name>")
-	}
-	files, err := scaffold.AddFeature(root, args[0])
-	if err != nil {
-		return err
-	}
-	slices.Sort(files)
-	for _, f := range files {
-		fmt.Println("wrote", f)
-	}
-	ctx := context.Background()
-	err = gen.Backend(ctx, root)
-	if err != nil {
-		return err
-	}
-	// The first feature's sqlc code brings in pgx, as indirect.
-	err = run(ctx, root, "go", "mod", "tidy")
-	if err != nil {
-		return err
-	}
-	fmt.Printf("next: ts add route %s <METHOD> <path>\n", args[0])
-	return nil
-}
-
-// addPart turns a part on in the Backend at root, then generates and tidies
-// it.
-func addPart(ctx context.Context, root, part string) error {
-	res, err := scaffold.AddPart(root, part)
-	if res != nil {
-		for _, f := range res.Wrote {
-			fmt.Println("wrote", f)
-		}
-		for _, f := range res.Edited {
-			fmt.Println("edited", f)
-		}
-	}
-	if err != nil {
-		return err
-	}
-	err = gen.Prepare(ctx, root)
-	if err != nil {
-		return err
-	}
-	err = run(ctx, root, "go", "mod", "tidy")
-	if err != nil {
-		return err
-	}
-	err = gen.Backend(ctx, root)
-	if err != nil {
-		return err
-	}
-	if len(res.ByHand) > 0 {
-		fmt.Fprintln(os.Stderr, "by hand:")
-		for _, h := range res.ByHand {
-			fmt.Fprintln(os.Stderr, "  "+strings.ReplaceAll(h, "\n", "\n    "))
-		}
-	}
-	if part == "cloudflare" {
-		fmt.Println("next: pnpm install, for the Worker in cloudflare/")
-	}
-	return nil
-}
-
-// wire passes new features to newServer in Build, or prints the lines.
-func wire(root string) error {
-	wired, err := scaffold.Wire(root)
-	if errors.Is(err, scaffold.ErrWireByHand) {
-		fmt.Fprintln(os.Stderr, err)
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	for _, f := range wired {
-		fmt.Println("wired", f, "into newServer")
-	}
-	return nil
-}
-
-func runNew(ctx context.Context, args []string) error {
-	if len(args) == 0 || args[0] != "backend" && args[0] != "app" {
-		return errors.New("usage: ts new backend|app <dir> [flags]; see ts help")
-	}
-	what := args[0]
-	var parts scaffold.Parts
-	var module, kit, backend string
-	picked := false
-	fs := flag.NewFlagSet("ts new "+what, flag.ContinueOnError)
-	fs.StringVar(&module, "module", "", "the Backend's Go module (default: its folder's name)")
-	if what == "app" {
-		fs.StringVar(&kit, "kit", "", "the ts checkout's kit folder (default: the kit of the go.work around the current folder)")
-		fs.StringVar(&backend, "backend", "", "the first Backend's name (default: the app's folder name)")
-	}
-	for _, name := range scaffold.PartNames {
-		fs.BoolFunc(name, "turn the "+name+" part on", func(string) error {
-			picked = true
-			return parts.Set(name)
-		})
-	}
-	positional, err := parseInterspersed(fs, args[1:])
-	if err != nil {
-		return err
-	}
-	if len(positional) != 1 {
-		return fmt.Errorf("usage: ts new %s <dir> [flags]; see ts help", what)
-	}
-	dir, err := filepath.Abs(positional[0])
-	if err != nil {
-		return err
-	}
-	if what == "app" {
-		if kit == "" {
-			kit, err = scaffold.FindKit(".")
-			if err != nil {
-				return err
-			}
-		}
-		if backend == "" {
-			backend = filepath.Base(dir)
-		}
-	}
-	if !picked && interactive() {
-		parts, err = askParts()
-		if err != nil {
-			return err
-		}
-	}
-	if what == "backend" {
-		return newBackend(ctx, dir, module, parts)
-	}
-	files, err := scaffold.NewApp(dir, kit, backend)
-	for _, f := range files {
-		fmt.Println("wrote", f)
-	}
-	if err != nil {
-		return err
-	}
-	err = newBackend(ctx, filepath.Join(dir, "api", backend), module, parts)
-	if err != nil {
-		return err
-	}
-	return gitInit(ctx, dir)
-}
-
-// newBackend makes a Backend at dir in the go.work above it, generated,
-// tidied and building.
-func newBackend(ctx context.Context, dir, module string, parts scaffold.Parts) error {
-	w, err := scaffold.FindWorkspace(filepath.Dir(dir))
-	if err != nil {
-		return err
-	}
-	files, err := scaffold.NewBackend(w, dir, module, parts)
-	for _, f := range files {
-		fmt.Println("wrote", f)
-	}
-	if err != nil {
-		return err
-	}
-	self, err := joinWorkspace(ctx, w, dir)
-	if err != nil {
-		return err
-	}
-	err = gen.Prepare(ctx, dir)
-	if err != nil {
-		return err
-	}
-	err = run(ctx, dir, "go", "mod", "tidy")
-	if err != nil {
-		return err
-	}
-	err = gen.Backend(ctx, dir)
-	if err != nil {
-		return err
-	}
-	fmt.Printf("next: cp %s/.example.env %s/.env, then ts add feature <name> in %s\n", self, self, self)
-	if parts.Cloudflare {
-		fmt.Println("      pnpm install, for the Worker in", filepath.Join(self, "cloudflare"))
-	}
-	return nil
-}
-
-// gitInit makes the new app a git repo, unless it sits inside one already
-// or git isn't installed.
-func gitInit(ctx context.Context, dir string) error {
-	_, err := exec.LookPath("git")
-	if err != nil {
-		return nil //nolint:nilerr // no git, no repo; nothing else depends on it
-	}
-	inside := exec.CommandContext(ctx, "git", "-C", filepath.Dir(dir), "rev-parse", "--is-inside-work-tree") //nolint:gosec // git, on the folder ts was asked to write
-	if inside.Run() == nil {
-		return nil
-	}
-	err = run(ctx, dir, "git", "init", "--quiet")
-	if err != nil {
-		return err
-	}
-	fmt.Println("made", filepath.Base(dir), "a git repo")
-	return nil
-}
-
-// joinWorkspace adds the Backend at dir to go.work and its go.mod to the
-// other Backends' Dockerfiles, and returns its path in the workspace.
-func joinWorkspace(ctx context.Context, w *scaffold.Workspace, dir string) (string, error) {
-	self, err := filepath.Rel(w.Root, dir)
-	if err != nil {
-		return "", err
-	}
-	err = run(ctx, w.Root, "go", "work", "use", "./"+filepath.ToSlash(self))
-	if err != nil {
-		return "", err
-	}
-	fmt.Println("added", self, "to go.work")
-	changed, err := scaffold.AddToDockerfiles(w, self)
-	for _, f := range changed {
-		fmt.Println("added its go.mod to", f)
-	}
-	if errors.Is(err, scaffold.ErrWireByHand) {
-		fmt.Fprintln(os.Stderr, err)
-		return self, nil
-	}
-	return self, err
-}
-
-// interactive reports whether ts can ask: stdin is a terminal.
-func interactive() bool {
-	fi, err := os.Stdin.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
-}
-
-// askParts asks for each part in turn.
-func askParts() (scaffold.Parts, error) {
-	var parts scaffold.Parts
-	in := bufio.NewReader(os.Stdin)
-	for _, name := range scaffold.PartNames {
-		fmt.Printf("%s? [y/N] ", name)
-		answer, err := in.ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
-			return parts, err
-		}
-		if a := strings.ToLower(strings.TrimSpace(answer)); a == "y" || a == "yes" {
-			err = parts.Set(name)
-			if err != nil {
-				return parts, err
-			}
-		}
-	}
-	return parts, nil
-}
-
-// run runs a command in dir with ts's own output.
-func run(ctx context.Context, dir, name string, args ...string) error {
-	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // go itself, with ts's own arguments
-	cmd.Dir = dir
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	err := cmd.Run()
-	if err != nil {
-		return fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
-	}
-	return nil
-}
-
-// parseInterspersed parses flags wherever they sit among the positional
-// arguments, which it returns.
-func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
-	var positional []string
-	for {
-		err := fs.Parse(args)
-		if err != nil {
-			return nil, err
-		}
-		if fs.NArg() == 0 {
-			return positional, nil
-		}
-		positional = append(positional, fs.Arg(0))
-		args = fs.Args()[1:]
-	}
-}
-
-func rel(root, path string) string {
-	r, err := filepath.Rel(root, path)
-	if err != nil {
-		return path
-	}
-	return r
 }
