@@ -408,6 +408,13 @@ func splitPath(s string) (string, []string) {
 	return path, names
 }
 
+// What a route with a response answers (rShape).
+const (
+	shapeOne      = "one"
+	shapeList     = "list"
+	shapeOptional = "optional"
+)
+
 var normParams = regexp.MustCompile(`\{[^}]*\}`)
 
 func (p *place) routeSteps(a *prompt.Answers, root string, info *scaffold.Info) []prompt.Step {
@@ -557,12 +564,18 @@ func (p *place) routeSteps(a *prompt.Answers, root string, info *scaffold.Info) 
 		}})
 	}
 	if a.Str("rResp") != "" {
-		s = append(s, prompt.Step{ID: "rList", Label: "Answers", Kind: prompt.Select, Default: func(a *prompt.Answers) any {
-			path, _ := splitPath(a.Str("rPath"))
-			return a.Str("rMethod") == "GET" && !strings.HasSuffix(path, "}")
+		s = append(s, prompt.Step{ID: "rShape", Label: "Answers", Kind: prompt.Select, Default: func(a *prompt.Answers) any {
+			if a.Str("rMethod") == "GET" && strings.HasPrefix(a.Str("rOp"), "list") {
+				return shapeList
+			}
+			return shapeOne
 		}, Options: func(a *prompt.Answers) []prompt.Option {
 			n := responseName(a)
-			return []prompt.Option{{Value: false, Label: "one " + n}, {Value: true, Label: "a list", Hint: "{items: [" + n + "]}"}}
+			return []prompt.Option{
+				{Value: shapeOne, Label: "one " + n},
+				{Value: shapeList, Label: "a list", Hint: "{items: [" + n + "]}"},
+				{Value: shapeOptional, Label: "one " + n + " or nothing", Hint: "204 when Operations returns nil"},
+			}
 		}})
 	}
 	s = append(s, prompt.Step{ID: "rStatus", Label: "Status", Kind: prompt.Select, Default: func(a *prompt.Answers) any {
@@ -634,7 +647,7 @@ func guessPath(a *prompt.Answers, info *scaffold.Info) string {
 func pathErr(v string, a *prompt.Answers, info *scaffold.Info) string {
 	path, query, hasQuery := strings.Cut(v, "?")
 	if !scaffold.PathPattern.MatchString(path) {
-		return "starts with /; segments are lowercase words or {snake_case} params"
+		return "starts with /; segments are lowercase words or {snake_case} params, with a :verb if any"
 	}
 	if hasQuery {
 		for _, n := range strings.Split(query, "&") {

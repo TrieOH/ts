@@ -279,7 +279,8 @@ func route(a *prompt.Answers) (scaffold.Route, []string) {
 		Description: a.Str("rDesc"),
 		Scope:       a.Str("rScope"),
 		Cache:       a.Bool("rCache"),
-		List:        a.Bool("rList"),
+		List:        a.Str("rShape") == shapeList,
+		Optional:    a.Str("rShape") == shapeOptional,
 		Tag:         a.Str("rTag"),
 	}
 	r.Status, _ = strconv.Atoi(a.Str("rStatus"))

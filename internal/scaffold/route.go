@@ -25,6 +25,7 @@ type Route struct {
 	Body     string // the request body's schema, by component name
 	Response string // the success response's schema, by component name; none answers 204
 	List     bool   // the response is {items: [Response]}, as list operations answer
+	Optional bool   // the response may be nothing: a 204 next to it, which the handler answers for a nil result
 	Status   int    // the success status; default 201 for a POST with a response, 200 with one, 204 without
 	Tag      string // the docs tag; default the one most of the feature's operations have, or the feature
 
@@ -88,7 +89,7 @@ func CheckType(t string) error {
 }
 
 var (
-	pathPattern  = regexp.MustCompile(`^(/([a-z0-9_.-]+|\{[a-z][a-z0-9_]*\}))+$`)
+	pathPattern  = regexp.MustCompile(`^(/([a-z0-9_.-]+|\{[a-z][a-z0-9_]*\})(:[a-z][a-z0-9_-]*)?)+$`)
 	paramPattern = regexp.MustCompile(`\{([a-z][a-z0-9_]*)\}`)
 	opPattern    = regexp.MustCompile(`^[a-z][A-Za-z0-9]*$`)
 	methods      = []string{"get", "post", "put", "patch", "delete"}
@@ -103,7 +104,7 @@ func AddRoute(root string, r Route) (string, error) {
 		return "", fmt.Errorf("method %q: one of GET, POST, PUT, PATCH, DELETE", r.Method)
 	}
 	if !pathPattern.MatchString(r.Path) {
-		return "", fmt.Errorf("path %q: segments of lowercase words, or {snake_case} parameters, like /widgets/{widget_id}", r.Path)
+		return "", fmt.Errorf("path %q: segments of lowercase words, or {snake_case} parameters, like /widgets/{widget_id} or /widgets/{code}:by-code", r.Path)
 	}
 	for _, p := range r.Params {
 		err := CheckParam(p)
@@ -116,6 +117,9 @@ func AddRoute(root string, r Route) (string, error) {
 	}
 	if r.Status != 0 && (r.Status < 200 || r.Status > 299 || r.Status == 204 && r.Response != "") {
 		return "", fmt.Errorf("status %d: a 2xx, and not 204 with a response", r.Status)
+	}
+	if r.Optional && (r.Response == "" || r.List) {
+		return "", errors.New("an optional response: one schema, not none or a list")
 	}
 	if r.Cache && (!r.Public || method != "get") {
 		return "", errors.New("x-cache: shared is for a public GET")
@@ -425,6 +429,9 @@ func operation(in int, r Route, method, op string, problems bool, local map[stri
 		} else {
 			lines = append(lines, at(6, ref(r.Response)))
 		}
+		if r.Optional {
+			lines = append(lines, at(2, "'204':"), at(3, "description: Nothing to return"))
+		}
 	}
 	return lines
 }
@@ -507,11 +514,13 @@ func scalar(s string) string {
 // defaultOp names an operation after its method and its last literal path
 // segment: GET /widgets → listWidgets, GET /widgets/{id} → getWidget,
 // POST /widgets → createWidget, PUT or PATCH → updateWidget, DELETE →
-// deleteWidget.
+// deleteWidget. A :verb names it too: GET /widgets/{code}:by-code →
+// getWidgetByCode, POST /widgets/{id}:archive → archiveWidget.
 func defaultOp(method, path string) string {
 	segs := strings.Split(strings.Trim(path, "/"), "/")
-	last := ""
+	last, verb := "", ""
 	for _, s := range segs {
+		s, verb, _ = strings.Cut(s, ":")
 		if !strings.HasPrefix(s, "{") {
 			last = s
 		}
@@ -519,18 +528,24 @@ func defaultOp(method, path string) string {
 	plural := pascal(strings.NewReplacer("_", "-", ".", "-").Replace(last))
 	single := strings.TrimSuffix(plural, "s")
 	byParam := strings.HasPrefix(segs[len(segs)-1], "{")
+	by := ""
+	if v := pascal(strings.ReplaceAll(verb, "_", "-")); strings.HasPrefix(v, "By") {
+		by = v
+	} else if v != "" {
+		return strings.ToLower(v[:1]) + v[1:] + single
+	}
 	switch method {
 	case "get":
 		if byParam {
-			return "get" + single
+			return "get" + single + by
 		}
 		return "list" + plural
 	case "post":
-		return "create" + single
+		return "create" + single + by
 	case "delete":
-		return "delete" + single
+		return "delete" + single + by
 	}
-	return "update" + single
+	return "update" + single + by
 }
 
 // summary turns an operationId into a sentence: createWidget → Create

@@ -46,7 +46,8 @@ answers' defaults; -y takes them without asking.
   ts add feature [name]                a feature with no routes yet
   ts add route [feature] [METHOD] [path]
       path: /widgets/{widget_id}, and ?name&other for query params
-      --op name  --description D  --body Schema|none  --response Schema|none  --list
+      --op name  --description D  --body Schema|none  --response Schema|none
+      --one  --list (answers {items: [...]})  --optional (204 when there's nothing)
       --status 200|201|202|204  --tag T
       --param name=type[@import]       a path param's type
       --query name=type[,required]     a query param (repeatable)
@@ -89,7 +90,7 @@ type cli struct {
 var (
 	valued   = []string{"module", "kit", "backend", "op", "body", "response", "status", "title", "description", "error", "detail", "feature", "scope", "security", "tag"}
 	repeated = []string{"param", "query", "constraint"}
-	switches = append([]string{"spec-only", "shared", "list", "cache"}, scaffold.PartNames...)
+	switches = append([]string{"spec-only", "shared", "one", "list", "optional", "cache"}, scaffold.PartNames...)
 )
 
 func parse(args []string) (*cli, error) {
@@ -273,8 +274,10 @@ func (c *cli) routeAnswers(init map[string]any) map[string]any {
 			init[f.id] = v
 		}
 	}
-	if c.bools["list"] {
-		init["rList"] = true
+	for _, shape := range []string{shapeOne, shapeList, shapeOptional} {
+		if c.bools[shape] {
+			init["rShape"] = shape
+		}
 	}
 	if c.bools["cache"] {
 		init["rCache"] = true

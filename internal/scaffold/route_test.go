@@ -15,6 +15,10 @@ func TestDefaultOp(t *testing.T) {
 		{"delete", "/widgets/{widget_id}", "deleteWidget"},
 		{"get", "/forms/{form_id}/api_keys", "listApiKeys"},
 		{"post", "/forms/{form_id}/webhook-endpoints", "createWebhookEndpoint"},
+		{"get", "/shops/{shop_slug}:by-slug/widgets/{code}:by_code", "getWidgetByCode"},
+		{"get", "/shops/{shop_slug}:by-slug/widgets", "listWidgets"},
+		{"post", "/widgets/{widget_id}:archive", "archiveWidget"},
+		{"post", "/projects/{project_id}/domain:verify", "verifyDomain"},
 	} {
 		if got := defaultOp(c.method, c.path); got != c.want {
 			t.Errorf("%s %s: got %s, want %s", c.method, c.path, got, c.want)

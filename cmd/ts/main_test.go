@@ -82,6 +82,27 @@ func TestRouteDefaults(t *testing.T) {
 	}
 }
 
+func TestRouteShapes(t *testing.T) {
+	for _, c := range []struct {
+		args           []string
+		list, optional bool
+	}{
+		{[]string{"/shops"}, true, false},
+		{[]string{"/shops/{shop_id}"}, false, false},
+		{[]string{"/shops/{shop_slug}:by-slug"}, false, false},
+		{[]string{"/shops/{shop_slug}:by-slug/parts"}, true, false},
+		{[]string{"/shops/count", "--op", "getShopCount"}, false, false},
+		{[]string{"/shops", "--one"}, false, false},
+		{[]string{"/shops", "--optional"}, false, true},
+		{[]string{"/shops/{shop_id}", "--list"}, true, false},
+	} {
+		_, _, a := answer(t, shopd(), append([]string{"add", "route", "widgets", "GET"}, c.args...)...)
+		if r, _ := route(a); r.List != c.list || r.Optional != c.optional || r.Status != 200 {
+			t.Errorf("%v: got %+v", c.args, r)
+		}
+	}
+}
+
 func TestMissingWithYes(t *testing.T) {
 	c, _ := parse([]string{"add", "route", "widgets", "-y"})
 	f, init, _ := c.request()
