@@ -47,6 +47,7 @@ func TestAddRouteToAnExistingPath(t *testing.T) {
       tags: [widgets]
       operationId: createWidget
       summary: Create widget
+      description: Create widget.
       requestBody:
         required: true
         content:
@@ -78,6 +79,7 @@ func TestAddRouteWithANewPath(t *testing.T) {
       tags: [widgets]
       operationId: deleteWidget
       summary: Delete widget
+      description: Delete widget.
       parameters:
         - $ref: '../../../api-spec.yml#/components/parameters/ShopID'
         - name: widget_id
@@ -119,6 +121,121 @@ func TestAddRouteMakesPaths(t *testing.T) {
 		return f.addRoute(Route{Feature: "widgets", Path: "/widgets"}, "get", "listWidgets", false, nil)
 	})
 	if !strings.HasPrefix(got, "# only components\npaths:\n  /widgets:\n    get:\n") {
+		t.Errorf("got:\n%s", got)
+	}
+}
+
+func TestAddRouteWithParamsSecurityAndAList(t *testing.T) {
+	got := edit(t, featureSpec, func(f *yamlFile) error {
+		return f.addRoute(Route{
+			Feature:  "widgets",
+			Path:     "/shops/{shop_id}/widgets/{widget_id}/parts",
+			Response: "Widget",
+			List:     true,
+			Params: []Param{
+				{Name: "widget_id", In: "path", Type: "int64"},
+				{Name: "page", In: "query", Type: "int"},
+				{Name: "ids", In: "query", Type: "[]schema:UUID", Required: true},
+				{Name: "project_id", In: "query"},
+				{Name: "slug", In: "query", Type: "slug.Slug", Import: "example.com/slug"},
+			},
+			Description: "Lists a widget's parts: all of them.",
+			Security:    []string{"bearerAuth", "apiKeyAuth"},
+			Scope:       "platform-only",
+		}, "get", "listParts", true, map[string]string{"shop_id": "ShopID", "?project_id": "ProjectIDQuery"})
+	})
+	want := `    get:
+      tags: [widgets]
+      operationId: listParts
+      summary: List parts
+      description: "Lists a widget's parts: all of them."
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      x-scope: platform-only
+      parameters:
+        - $ref: '../../../api-spec.yml#/components/parameters/ShopID'
+        - name: widget_id
+          in: path
+          required: true
+          description: Widget id.
+          schema:
+            type: integer
+            format: int64
+        - name: page
+          in: query
+          required: false
+          description: Page.
+          schema:
+            type: integer
+            x-go-type: int
+        - name: ids
+          in: query
+          required: true
+          description: Ids.
+          schema:
+            type: array
+            items:
+              $ref: '../../../api-spec.yml#/components/schemas/UUID'
+        - $ref: '../../../api-spec.yml#/components/parameters/ProjectIDQuery'
+        - name: slug
+          in: query
+          required: false
+          description: Slug.
+          schema:
+            type: string
+            x-go-type: slug.Slug
+            x-go-type-import:
+              path: example.com/slug
+      x-problems: [not-implemented]
+      responses:
+        '200':
+          description: List parts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Widget'
+`
+	if !strings.Contains(got, want) {
+		t.Errorf("got:\n%s\nwant it to contain:\n%s", got, want)
+	}
+}
+
+func TestAddRoutePublic(t *testing.T) {
+	got := edit(t, featureSpec, func(f *yamlFile) error {
+		return f.addRoute(Route{Feature: "widgets", Path: "/widgets/{widget_id}", Public: true, Cache: true}, "get", "getWidget", false, nil)
+	})
+	if !strings.Contains(got, "      security: []\n      x-cache: shared\n") {
+		t.Errorf("got:\n%s", got)
+	}
+}
+
+func TestCheckType(t *testing.T) {
+	for typ, ok := range map[string]bool{
+		"": true, "int": true, "[]string": true, "[][]int64": true, "schema:UUID": true, "[]schema:UUID": true,
+		"param:ProjectID": true, "slug.Slug": true, "*time.Time": true,
+		"[]": false, "schema:": false, "param:": false, "not a type": false, "a.b.c": false,
+	} {
+		if err := CheckType(typ); (err == nil) != ok {
+			t.Errorf("CheckType(%q) = %v", typ, err)
+		}
+	}
+}
+
+func TestAddSchema(t *testing.T) {
+	got := edit(t, "paths: {}\n", func(f *yamlFile) error { return f.addSchema("NewWidget", "A widget to make.", "shop/models") })
+	want := "paths: {}\n\ncomponents:\n  schemas:\n    NewWidget:\n      x-go-type: models.NewWidget\n      x-go-type-import:\n        path: shop/models\n      type: object\n      description: A widget to make.\n      properties: {}\n"
+	if got != want {
+		t.Errorf("got:\n%q\nwant:\n%q", got, want)
+	}
+	got = edit(t, featureSpec, func(f *yamlFile) error { return f.addSchema("WidgetPatch", "x", "shop/models") })
+	if !strings.HasSuffix(got, "    Widget:\n      type: object\n    WidgetPatch:\n      x-go-type: models.WidgetPatch\n      x-go-type-import:\n        path: shop/models\n      type: object\n      description: x\n      properties: {}\n") {
 		t.Errorf("got:\n%s", got)
 	}
 }
