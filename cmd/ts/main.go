@@ -43,8 +43,8 @@ answers' defaults; -y takes them without asking.
   ts                                   pick what to do from a menu
   ts new app [dir]                     a repo with its first backend
       --backend B  --module M  --kit K  --problems --db --auth --jobs --email --cloudflare
-  ts new backend [dir]                 a backend in this repo, api/<name> by default
-      --module M  --problems --db --auth --jobs --email --cloudflare
+  ts new backend [dir]                 a backend, api/<name> by default ('.' for here; works without go.work)
+      --name N  --module M  --kit K  --problems --db --auth --jobs --email --cloudflare
   ts add feature [name]                a feature with no routes yet
   ts add route [feature] [METHOD] [path]
       path: /widgets/{widget_id}, and ?name&other for query params
@@ -105,7 +105,7 @@ type cli struct {
 }
 
 var (
-	valued   = []string{"module", "kit", "backend", "op", "body", "response", "status", "title", "description", "error", "detail", "feature", "scope", "security", "tag"}
+	valued   = []string{"module", "kit", "backend", "name", "op", "body", "response", "status", "title", "description", "error", "detail", "feature", "scope", "security", "tag"}
 	repeated = []string{"param", "query", "constraint"}
 	switches = append([]string{"spec-only", "shared", "one", "list", "optional", "cache"}, scaffold.PartNames...)
 )
@@ -251,8 +251,14 @@ func (c *cli) request() (flowName, map[string]any, error) {
 			return flowNewApp, init, nil
 		case "backend":
 			init["nbModule"], init["nbParts"] = c.flag("module"), c.parts()
+			if k := c.flag("kit"); k != nil {
+				init["nbKit"] = abs(k.(string))
+			}
+			if n := c.flag("name"); n != nil {
+				init["nbName"] = n
+			}
 			if d := c.arg(2); d != nil {
-				init["nbDir"], init["nbName"] = abs(d.(string)), filepath.Base(d.(string))
+				init["nbArg"] = d.(string)
 			}
 			return flowNewBE, init, nil
 		}

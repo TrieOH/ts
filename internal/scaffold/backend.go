@@ -81,16 +81,18 @@ type dockerData struct {
 	Healthcheck string   // the probe's package, when the workspace has one
 }
 
+// ErrNoWorkspace is returned by FindWorkspace when no go.work exists in dir or above.
+var ErrNoWorkspace = errors.New("no go.work here or above")
+
 // Workspace is the go.work a new Backend joins.
 type Workspace struct {
 	Root string // the folder holding go.work
 	file *modfile.WorkFile
-	kit  string // the kit's folder, a module of the workspace
+	kit  string // the local kit's folder, when go.work uses one
 }
 
-// FindWorkspace walks up from dir to the first go.work and finds the kit
-// among its modules. Until ts is published a Backend takes the kit from a
-// checkout, so a new one needs a workspace that uses it.
+// FindWorkspace walks up from dir to the first go.work and records the local
+// kit among its modules, if any.
 func FindWorkspace(dir string) (*Workspace, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
@@ -105,7 +107,7 @@ func FindWorkspace(dir string) (*Workspace, error) {
 			return nil, err
 		}
 		if filepath.Dir(d) == d {
-			return nil, fmt.Errorf("%s: no go.work here or above; a new Backend joins a Go workspace that uses %s (ts new app makes one)", abs, KitModule)
+			return nil, fmt.Errorf("%s: %w", abs, ErrNoWorkspace)
 		}
 	}
 }
@@ -125,9 +127,6 @@ func parseWorkspace(root string, raw []byte) (*Workspace, error) {
 		if err == nil && mod == KitModule {
 			w.kit = dir
 		}
-	}
-	if w.kit == "" {
-		return nil, fmt.Errorf("%s uses no %s module", filepath.Join(root, "go.work"), KitModule)
 	}
 	return w, nil
 }
@@ -149,41 +148,131 @@ func (w *Workspace) modules() []string {
 	return out
 }
 
+// BackendOptions configures NewBackend.
+type BackendOptions struct {
+	Name   string // backend name; defaults to filepath.Base(dir)
+	Module string // Go module path; defaults to Name
+	Kit    string // optional local kit folder; overrides workspace kit if set
+	Parts  Parts
+}
+
+func checkBackendDir(dir string) error {
+	stat, err := os.Stat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !stat.IsDir() {
+		return fmt.Errorf("%s already exists and is not a directory", dir)
+	}
+	if exists(filepath.Join(dir, layout.SpecFile)) || exists(filepath.Join(dir, "go.mod")) {
+		return fmt.Errorf("%s already exists", dir)
+	}
+	return nil
+}
+
+func resolveLocalKit(kit string) (string, error) {
+	if kit == "" {
+		return "", nil
+	}
+	kit, err := filepath.Abs(kit)
+	if err != nil {
+		return "", err
+	}
+	mod, err := layout.Module(kit)
+	if err != nil || mod != KitModule {
+		return "", fmt.Errorf("%s isn't %s", kit, KitModule)
+	}
+	return kit, nil
+}
+
 // NewBackend writes a Backend at dir: the core and the parts asked for, and
-// with problems the repo's shared problems file when it has none. It
-// returns the files it wrote, relative to dir. The caller then adds dir to
-// the workspace, generates and tidies it (ts new backend does).
-func NewBackend(w *Workspace, dir, module string, parts Parts) ([]string, error) {
+// with problems the repo's shared problems file when it has none (or inline
+// into problems.yml for a standalone backend). When w is nil, a standalone
+// Backend module is created without joining a go.work workspace. It returns
+// the files it wrote, relative to dir.
+func NewBackend(w *Workspace, dir string, opts BackendOptions) ([]string, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
 	}
-	name := filepath.Base(dir)
+	name := opts.Name
+	if name == "" {
+		name = filepath.Base(dir)
+	}
 	if !backendName.MatchString(name) {
 		return nil, fmt.Errorf("backend name %q: one lowercase word: start with a lowercase letter, then lowercase letters or digits, like shopd", name)
 	}
+	module := opts.Module
 	if module == "" {
 		module = name
 	}
-	_, err = os.Stat(dir)
-	if err == nil {
-		return nil, fmt.Errorf("%s already exists", dir)
-	}
-	if !errors.Is(err, fs.ErrNotExist) {
+	err = checkBackendDir(dir)
+	if err != nil {
 		return nil, err
 	}
-	self, err := filepath.Rel(w.Root, dir)
-	if err != nil || strings.HasPrefix(self, "..") {
-		return nil, fmt.Errorf("%s is outside the workspace at %s", dir, w.Root)
+	kit, err := resolveLocalKit(opts.Kit)
+	if err != nil {
+		return nil, err
 	}
-	shared := filepath.Join(dir, layout.SharedProblemsFile)
-	writeShared := false
-	if parts.Problems {
-		writeShared, err = checkSharedProblems(shared, parts.Auth)
+	parts := opts.Parts
+	var self string
+	if w != nil {
+		self, err = filepath.Rel(w.Root, dir)
+		if err != nil || strings.HasPrefix(self, "..") {
+			return nil, fmt.Errorf("%s is outside the workspace at %s", dir, w.Root)
+		}
+	}
+	writeShared, inlineShared, err := planSharedProblems(w, dir, self, parts)
+	if err != nil {
+		return nil, err
+	}
+	d, err := makeBackendData(w, dir, self, name, module, parts, inlineShared)
+	if err != nil {
+		return nil, err
+	}
+	files, err := renderParts(d)
+	if err != nil {
+		return nil, err
+	}
+	files["go.mod"], err = goMod(w, dir, module, kit)
+	if err != nil {
+		return nil, err
+	}
+	if writeShared || inlineShared {
+		target := layout.SharedProblemsFile
+		if inlineShared {
+			target = layout.ProblemsFile
+		}
+		files[target], err = renderFile("templates/backend/shared-problems.yml.tmpl", d)
 		if err != nil {
 			return nil, err
 		}
 	}
+	return writeFiles(dir, files)
+}
+
+func planSharedProblems(w *Workspace, dir, self string, parts Parts) (writeShared, inlineShared bool, err error) {
+	if !parts.Problems {
+		return false, false, nil
+	}
+	shared := filepath.Join(dir, layout.SharedProblemsFile)
+	writeShared, err = checkSharedProblems(shared, parts.Auth)
+	if err != nil {
+		return false, false, err
+	}
+	// For standalone backends (no workspace) or a backend at workspace root,
+	// avoid writing ../problems.yml outside the repo; inline the shared
+	// problems into problems.yml instead.
+	if writeShared && (w == nil || self == ".") {
+		return false, true, nil
+	}
+	return writeShared, false, nil
+}
+
+func makeBackendData(w *Workspace, dir, self, name, module string, parts Parts, inlineShared bool) (backendData, error) {
 	d := backendData{
 		Parts:     parts,
 		Name:      name,
@@ -193,29 +282,18 @@ func NewBackend(w *Workspace, dir, module string, parts Parts) ([]string, error)
 		Module:    module,
 		BudgetKV:  budgetKV(filepath.Dir(dir)),
 	}
+	if w == nil {
+		d.BuildContext = ".."
+		d.Docker = dockerfileDataStandalone()
+		return d, nil
+	}
+	var err error
 	d.BuildContext, err = filepath.Rel(filepath.Join(dir, layout.CloudflareDir), w.Root)
 	if err != nil {
-		return nil, err
+		return d, err
 	}
-	d.Docker, err = dockerfileData(w, filepath.ToSlash(self), parts.Problems)
-	if err != nil {
-		return nil, err
-	}
-	files, err := renderParts(d)
-	if err != nil {
-		return nil, err
-	}
-	files["go.mod"], err = goMod(w, dir, module)
-	if err != nil {
-		return nil, err
-	}
-	if writeShared {
-		files[layout.SharedProblemsFile], err = renderFile("templates/backend/shared-problems.yml.tmpl", d)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return writeFiles(dir, files)
+	d.Docker, err = dockerfileData(w, filepath.ToSlash(self), parts.Problems && !inlineShared)
+	return d, err
 }
 
 // renderParts renders the core and the parts that are on. email has no
@@ -307,23 +385,29 @@ func renderFile(name string, d any) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// goMod is the new Backend's go.mod: the kit from the workspace's checkout,
-// replaced by its folder along with the kit's own folder replaces (a
-// dependency's replaces don't apply to its importers, and go mod tidy
-// ignores go.work).
-func goMod(w *Workspace, dir, module string) ([]byte, error) {
-	goVersion := "1.27"
-	if w.file.Go != nil {
+// goMod is the new Backend's go.mod: when a local kit checkout is in use
+// (via kit or the workspace's go.work), it replaces the kit with its folder
+// along with the kit's own folder replaces; otherwise it requires the
+// published kit version.
+func goMod(w *Workspace, dir, module, kit string) ([]byte, error) {
+	goVersion := defaultGoVersion()
+	if w != nil && w.file.Go != nil {
 		goVersion = w.file.Go.Version
 	}
+	if kit == "" && w != nil {
+		kit = w.kit
+	}
+	if kit == "" {
+		return fmt.Appendf(nil, "module %s\n\ngo %s\n\nrequire %s %s\n", module, goVersion, KitModule, KitVersion()), nil
+	}
 	relTo := func(abs string) (string, error) { return relPath(dir, abs) }
-	kitRel, err := relTo(w.kit)
+	kitRel, err := relTo(kit)
 	if err != nil {
 		return nil, err
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "module %s\n\ngo %s\n\nrequire %s v0.0.0\n", module, goVersion, KitModule)
-	raw, err := os.ReadFile(filepath.Join(w.kit, "go.mod"))
+	raw, err := os.ReadFile(filepath.Join(kit, "go.mod")) //nolint:gosec // the kit's go.mod
 	if err != nil {
 		return nil, err
 	}
@@ -335,7 +419,7 @@ func goMod(w *Workspace, dir, module string) ([]byte, error) {
 		to := r.New.Path
 		if modfile.IsDirectoryPath(to) {
 			if !filepath.IsAbs(to) {
-				to = filepath.Join(w.kit, to)
+				to = filepath.Join(kit, to)
 			}
 			to, err = relTo(to)
 			if err != nil {
@@ -348,6 +432,15 @@ func goMod(w *Workspace, dir, module string) ([]byte, error) {
 	}
 	fmt.Fprintf(&b, "\nreplace %s => %s\n", KitModule, kitRel)
 	return []byte(b.String()), nil
+}
+
+// dockerfileDataStandalone is the Dockerfile's view for a standalone Backend
+// module (no go.work): the image builds from the Backend folder itself.
+func dockerfileDataStandalone() dockerData {
+	return dockerData{
+		Mods:    []string{"go.mod go.sum ./"},
+		Sources: []string{". ./"},
+	}
 }
 
 // dockerfileData lists what the Dockerfile copies: every workspace module's

@@ -57,15 +57,12 @@ func (p *place) plan(f flowName, a *prompt.Answers) []op {
 	case flowNewApp:
 		return []op{p.newAppOp(a)}
 	case flowNewBE:
-		if a.Bool("noApp") {
-			return []op{p.newAppOp(a)}
-		}
-		return []op{p.newBackendOp(p.newBackendDir(a), a.Str("nbModule"), a.List("nbParts"))}
+		return []op{p.newBackendOp(p.newBackendDir(a), a.Str("nbName"), a.Str("nbModule"), a.Str("nbKit"), a.List("nbParts"))}
 	}
 	var ops []op
 	switch a.Str("be") {
 	case optNew:
-		ops = append(ops, p.newBackendOp(p.newBackendDir(a), a.Str("nbModule"), a.List("nbParts")))
+		ops = append(ops, p.newBackendOp(p.newBackendDir(a), a.Str("nbName"), a.Str("nbModule"), a.Str("nbKit"), a.List("nbParts")))
 	case optNewApp:
 		ops = append(ops, p.newAppOp(a))
 	}
@@ -115,7 +112,7 @@ func (p *place) newAppOp(a *prompt.Answers) op {
 	backend := a.Str("appBackend")
 	parts := a.List("appParts")
 	be := filepath.Join(dir, "api", backend)
-	inner := p.backendRun(be, a.Str("appModule"), parts)
+	inner := p.backendRun(be, backend, a.Str("appModule"), "", parts)
 	return op{
 		title: "new app " + a.Str("appName"),
 		changes: []change{
@@ -126,14 +123,10 @@ func (p *place) newAppOp(a *prompt.Answers) op {
 		run: func(ctx context.Context) error {
 			err := prompt.Spin(ctx, "Writing the app", func() error {
 				kit := a.Str("appKit")
-				if kit == "" {
-					var err error
-					kit, err = scaffold.FindKit(p.cwd)
-					if err != nil {
-						return err
-					}
+				if kit != "" {
+					kit = abs(kit)
 				}
-				_, err := scaffold.NewApp(dir, abs(kit), backend)
+				_, err := scaffold.NewApp(dir, kit, backend)
 				return err
 			})
 			if err != nil {
@@ -157,14 +150,20 @@ func backendNote(parts []string) string {
 	return n
 }
 
-func (p *place) newBackendOp(dir, module string, parts []string) op {
+func (p *place) newBackendOp(dir, name, module, kit string, parts []string) op {
+	if name == "" {
+		name = filepath.Base(dir)
+	}
 	keep := []string{dir}
 	if p.ws != nil {
 		keep = append(keep, filepath.Join(p.ws.Root, "go.work"), filepath.Join(p.ws.Root, "go.work.sum"))
 		dockerfiles, _ := filepath.Glob(filepath.Join(p.ws.Root, "*", "*", "Dockerfile"))
 		keep = append(keep, dockerfiles...)
 	}
-	next := []string{"cd " + p.rel(dir), "cp .example.env .env", "ts add feature"}
+	next := []string{"cp .example.env .env", "ts add feature"}
+	if dir != p.cwd {
+		next = append([]string{"cd " + p.rel(dir)}, next...)
+	}
 	if slices.Contains(parts, "cloudflare") {
 		next = append(next, "pnpm install, for the Worker in cloudflare/")
 	}
@@ -172,7 +171,7 @@ func (p *place) newBackendOp(dir, module string, parts []string) op {
 	if p.ws != nil {
 		changes = append(changes, change{"~", filepath.Join(p.ws.Root, "go.work"), "use ./" + filepath.ToSlash(p.relTo(p.ws.Root, dir))})
 	}
-	return op{title: "new backend " + filepath.Base(dir), changes: changes, keep: keep, run: p.backendRun(dir, module, parts), next: next}
+	return op{title: "new backend " + name, changes: changes, keep: keep, run: p.backendRun(dir, name, module, kit, parts), next: next}
 }
 
 func (p *place) relTo(base, path string) string {
@@ -183,9 +182,9 @@ func (p *place) relTo(base, path string) string {
 	return r
 }
 
-// backendRun writes the Backend at dir into the go.work above it, then
-// generates and tidies it.
-func (p *place) backendRun(dir, module string, names []string) func(context.Context) error {
+// backendRun writes the Backend at dir (joining go.work above it if one
+// exists, or standalone otherwise), then generates and tidies it.
+func (p *place) backendRun(dir, name, module, kit string, names []string) func(context.Context) error {
 	return func(ctx context.Context) error {
 		var parts scaffold.Parts
 		for _, n := range names {
@@ -197,22 +196,29 @@ func (p *place) backendRun(dir, module string, names []string) func(context.Cont
 		var w *scaffold.Workspace
 		err := prompt.Spin(ctx, "Writing the backend", func() error {
 			var err error
-			w, err = scaffold.FindWorkspace(filepath.Dir(dir))
-			if err != nil {
+			w, err = scaffold.FindWorkspace(dir)
+			if err != nil && !errors.Is(err, scaffold.ErrNoWorkspace) {
 				return err
 			}
-			_, err = scaffold.NewBackend(w, dir, module, parts)
+			_, err = scaffold.NewBackend(w, dir, scaffold.BackendOptions{
+				Name:   name,
+				Module: module,
+				Kit:    kit,
+				Parts:  parts,
+			})
 			return err
 		})
 		if err != nil {
 			return err
 		}
-		err = prompt.Spin(ctx, "Joining go.work", func() error {
-			_, err := joinWorkspace(ctx, w, dir)
-			return err
-		})
-		if err != nil {
-			return err
+		if w != nil {
+			err = prompt.Spin(ctx, "Joining go.work", func() error {
+				_, err := joinWorkspace(ctx, w, dir)
+				return err
+			})
+			if err != nil {
+				return err
+			}
 		}
 		return generate(ctx, dir)
 	}

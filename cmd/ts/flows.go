@@ -70,17 +70,38 @@ func (p *place) rel(path string) string {
 	return r
 }
 
-// newBackendDir is where a new Backend named name goes: api/<name> in the
-// workspace, or where the argument to ts new backend said.
+func isBareBackendName(arg string) bool {
+	return arg != "" && arg != "." && arg != ".." && !strings.ContainsAny(arg, `/\`)
+}
+
+func sanitizeBackendName(s string) string {
+	n := regexp.MustCompile(`[^a-z0-9]`).ReplaceAllString(strings.ToLower(s), "")
+	return strings.TrimLeft(n, "0123456789")
+}
+
+// newBackendDir is where a new Backend goes: api/<name> for a bare name (or
+// <cwd>/<name> when already inside api/), or the exact path given when the
+// argument contains a path separator or is "." / "..".
 func (p *place) newBackendDir(a *prompt.Answers) string {
-	if d := a.Str("nbDir"); d != "" {
-		return abs(d)
+	arg := a.Str("nbArg")
+	if arg != "" && !isBareBackendName(arg) {
+		if filepath.IsAbs(arg) {
+			return filepath.Clean(arg)
+		}
+		return filepath.Clean(filepath.Join(p.cwd, arg))
+	}
+	name := arg
+	if name == "" {
+		name = a.Str("nbName")
+	}
+	if filepath.Base(p.cwd) == "api" {
+		return filepath.Join(p.cwd, name)
 	}
 	root := p.cwd
 	if p.ws != nil {
 		root = p.ws.Root
 	}
-	return filepath.Join(root, "api", a.Str("nbName"))
+	return filepath.Join(root, "api", name)
 }
 
 // newAppDir is where the new app goes: the argument to ts new app, or the
@@ -279,16 +300,8 @@ func (p *place) steps(f flowName, a *prompt.Answers) []prompt.Step {
 	case flowHelp, flowGen:
 		return s
 	case flowNewApp:
-		s = append(s, p.appSteps(a)...)
+		s = append(s, p.appSteps()...)
 	case flowNewBE:
-		if p.ws == nil && a.Str("nbDir") == "" {
-			s = append(s, prompt.Step{ID: "noApp", Kind: prompt.Confirm, Label: "No app here (no go.work using the kit above). Make a new app, with its first backend?"})
-			if !a.Bool("noApp") {
-				return s
-			}
-			s = append(s, p.appSteps(a)...)
-			break
-		}
 		s = append(s, p.backendSteps()...)
 	default:
 		if p.root == "" {
@@ -300,7 +313,7 @@ func (p *place) steps(f flowName, a *prompt.Answers) []prompt.Step {
 			case optNew:
 				s = append(s, p.backendSteps()...)
 			case optNewApp:
-				s = append(s, p.appSteps(a)...)
+				s = append(s, p.appSteps()...)
 			}
 		}
 		s = append(s, p.addSteps(f, a)...)
@@ -341,8 +354,8 @@ func (p *place) pickBackend() prompt.Step {
 	}}
 }
 
-func (p *place) appSteps(a *prompt.Answers) []prompt.Step {
-	s := []prompt.Step{
+func (p *place) appSteps() []prompt.Step {
+	return []prompt.Step{
 		{ID: "appName", Label: "Project name", Kind: prompt.Text, Validate: func(v string, a *prompt.Answers) string {
 			if !regexp.MustCompile(`^[a-z][a-z0-9_-]*$`).MatchString(v) {
 				return "start with a lowercase letter, then lowercase letters, digits, - or _"
@@ -353,8 +366,7 @@ func (p *place) appSteps(a *prompt.Answers) []prompt.Step {
 			return ""
 		}},
 		{ID: "appBackend", Label: "First backend", Kind: prompt.Text, Default: func(a *prompt.Answers) any {
-			n := regexp.MustCompile(`[^a-z0-9]`).ReplaceAllString(a.Str("appName"), "")
-			n = strings.TrimLeft(n, "0123456789")
+			n := sanitizeBackendName(a.Str("appName"))
 			if n == "" {
 				n = "api"
 			}
@@ -363,35 +375,37 @@ func (p *place) appSteps(a *prompt.Answers) []prompt.Step {
 		{ID: "appModule", Label: "Go module", Kind: prompt.Text, Default: func(a *prompt.Answers) any { return a.Str("appBackend") }, Validate: moduleErr, Hint: hint("the backend's module")},
 		partsStep("appParts", "Parts", nil),
 	}
-	kit, err := scaffold.FindKit(p.cwd)
-	switch {
-	case a.Str("appKit") != "":
-	case err == nil:
-		s = append(s, prompt.Step{ID: "kitFound", Kind: prompt.Info, Label: "Kit: " + p.rel(kit) + " (found in the go.work around here)"})
-	default:
-		s = append(s, prompt.Step{ID: "appKit", Label: "ts kit folder", Kind: prompt.Text, Validate: func(v string, _ *prompt.Answers) string {
-			mod, err := layout.Module(abs(v))
-			if err != nil || mod != layout.KitModule {
-				return "not a checkout of " + layout.KitModule
-			}
-			return ""
-		}, Hint: hint("the kit/ folder of a ts checkout")})
-	}
-	return s
 }
 
 func (p *place) backendSteps() []prompt.Step {
 	return []prompt.Step{
-		{ID: "nbName", Label: "Backend name", Kind: prompt.Text, Validate: func(v string, a *prompt.Answers) string {
+		{ID: "nbName", Label: "Backend name", Kind: prompt.Text, Default: func(a *prompt.Answers) any {
+			arg := a.Str("nbArg")
+			if arg == "" {
+				return nil
+			}
+			if arg == "." || arg == ".." {
+				base := filepath.Base(p.newBackendDir(a))
+				if scaffold.BackendNamePattern.MatchString(base) {
+					return base
+				}
+				if clean := sanitizeBackendName(base); clean != "" {
+					return clean
+				}
+				return nil
+			}
+			return filepath.Base(arg)
+		}, Validate: func(v string, a *prompt.Answers) string {
 			if e := backendNameErr(v, a); e != "" {
 				return e
 			}
-			a2 := prompt.NewAnswers(map[string]any{"nbName": v, "nbDir": a.Str("nbDir")})
-			if dir := p.newBackendDir(a2); exists(dir) {
+			a2 := prompt.NewAnswers(map[string]any{"nbName": v, "nbArg": a.Str("nbArg")})
+			dir := p.newBackendDir(a2)
+			if exists(filepath.Join(dir, layout.SpecFile)) || exists(filepath.Join(dir, "go.mod")) {
 				return p.rel(dir) + " already exists"
 			}
 			return ""
-		}, Hint: hint("one lowercase word; it goes in api/<name>")},
+		}, Hint: hint("one lowercase word; goes in api/<name> by default")},
 		{ID: "nbModule", Label: "Go module", Kind: prompt.Text, Default: func(a *prompt.Answers) any { return a.Str("nbName") }, Validate: moduleErr},
 		partsStep("nbParts", "Parts", nil),
 	}

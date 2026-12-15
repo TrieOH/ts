@@ -11,7 +11,9 @@ RUN --mount=type=cache,id=go-mod,target=/go/pkg/mod,sharing=locked \
     curl -sSfL "https://downloads.sqlc.dev/sqlc_${SQLC_VERSION}_linux_${TARGETARCH}.tar.gz" | tar -xz -C /go/bin sqlc
 {{- end}}
 # --- Dependency layer ---
+{{- if .Docker.Work}}
 COPY {{.Docker.Work}} ./
+{{- end}}
 {{- range .Docker.Mods}}
 COPY {{.}}
 {{- end}}
@@ -21,7 +23,9 @@ RUN --mount=type=cache,id=go-mod,target=/go/pkg/mod,sharing=locked \
 {{- range .Docker.Sources}}
 COPY {{.}}
 {{- end}}
+{{- if .Docker.Self}}
 WORKDIR /app/{{.Docker.Self}}
+{{- end}}
 # The release tag's version, stamped into the bundled spec's info.version
 # (ts gen); compose leaves it empty, keeping the placeholder.
 ARG SPEC_VERSION
@@ -39,7 +43,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -o /healthcheck {{.Docker.Healthcheck}}
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 WORKDIR /app
-COPY --from=builder /app/{{.Docker.Self}}/{{.Name}} .
+COPY --from=builder /app/{{if .Docker.Self}}{{.Docker.Self}}/{{end}}{{.Name}} .
 {{- if .Docker.Healthcheck}}
 COPY --from=builder /healthcheck /usr/local/bin/healthcheck
 {{- end}}

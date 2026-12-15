@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -277,5 +278,140 @@ func TestNameValidationMessages(t *testing.T) {
 	err = prompt.Auto(func(a *prompt.Answers) []prompt.Step { return p.steps(f, a) }, prompt.NewAnswers(init))
 	if err == nil || !strings.Contains(err.Error(), "start with a lowercase letter") {
 		t.Errorf("backend name 01api: got %v, want message mentioning 'start with a lowercase letter'", err)
+	}
+}
+
+func TestNewAppDefaultsToPublishedKit(t *testing.T) {
+	c, err := parse([]string{"new", "app", "minimal-app", "-y"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, init, err := c.request()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &place{cwd: t.TempDir()}
+	a := prompt.NewAnswers(init)
+	err = prompt.Auto(func(a *prompt.Answers) []prompt.Step { return p.steps(f, a) }, a)
+	if err != nil {
+		t.Fatalf("ts new app minimal-app -y without --kit failed: %v", err)
+	}
+	if a.Str("appBackend") != "minimalapp" {
+		t.Errorf("appBackend = %q, want %q", a.Str("appBackend"), "minimalapp")
+	}
+	if a.Str("appKit") != "" {
+		t.Errorf("appKit = %q, want empty (published kit)", a.Str("appKit"))
+	}
+}
+
+func TestNewBackendDirAndStandaloneResolution(t *testing.T) {
+	ws := &scaffold.Workspace{Root: "/repo"}
+	for _, tc := range []struct {
+		name     string
+		p        *place
+		args     []string
+		wantDir  string
+		wantName string
+	}{
+		{
+			name:     "bare name at repo root defaults to api/<name>",
+			p:        &place{cwd: "/repo", ws: ws},
+			args:     []string{"new", "backend", "billing", "-y"},
+			wantDir:  "/repo/api/billing",
+			wantName: "billing",
+		},
+		{
+			name:     "bare name inside api/ stays in api/<name>",
+			p:        &place{cwd: "/repo/api", ws: ws},
+			args:     []string{"new", "backend", "billing", "-y"},
+			wantDir:  "/repo/api/billing",
+			wantName: "billing",
+		},
+		{
+			name:     "bare name inside sibling backend goes to ws/api/<name>",
+			p:        &place{cwd: "/repo/api/shopd", ws: ws},
+			args:     []string{"new", "backend", "billing", "-y"},
+			wantDir:  "/repo/api/billing",
+			wantName: "billing",
+		},
+		{
+			name:     "explicit custom path honored",
+			p:        &place{cwd: "/repo", ws: ws},
+			args:     []string{"new", "backend", "services/orders", "-y"},
+			wantDir:  "/repo/services/orders",
+			wantName: "orders",
+		},
+		{
+			name:     "explicit ./billing honored",
+			p:        &place{cwd: "/repo", ws: ws},
+			args:     []string{"new", "backend", "./billing", "-y"},
+			wantDir:  "/repo/billing",
+			wantName: "billing",
+		},
+		{
+			name:     "explicit api/billing honored",
+			p:        &place{cwd: "/repo", ws: ws},
+			args:     []string{"new", "backend", "api/billing", "-y"},
+			wantDir:  "/repo/api/billing",
+			wantName: "billing",
+		},
+		{
+			name:     "standalone dot derives name from cwd basename",
+			p:        &place{cwd: "/tmp/orders"},
+			args:     []string{"new", "backend", ".", "-y"},
+			wantDir:  "/tmp/orders",
+			wantName: "orders",
+		},
+		{
+			name:     "standalone dot sanitizes hyphenated cwd basename",
+			p:        &place{cwd: "/tmp/my-orders"},
+			args:     []string{"new", "backend", ".", "-y"},
+			wantDir:  "/tmp/my-orders",
+			wantName: "myorders",
+		},
+		{
+			name:     "standalone dot with explicit --name",
+			p:        &place{cwd: "/tmp/my-svc"},
+			args:     []string{"new", "backend", ".", "--name", "orders", "-y"},
+			wantDir:  "/tmp/my-svc",
+			wantName: "orders",
+		},
+		{
+			name:     "standalone bare name without go.work defaults to api/<name>",
+			p:        &place{cwd: "/tmp/poly"},
+			args:     []string{"new", "backend", "billing", "-y"},
+			wantDir:  "/tmp/poly/api/billing",
+			wantName: "billing",
+		},
+		{
+			name:     "standalone explicit ./billing without go.work",
+			p:        &place{cwd: "/tmp/poly"},
+			args:     []string{"new", "backend", "./billing", "-y"},
+			wantDir:  "/tmp/poly/billing",
+			wantName: "billing",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := parse(tc.args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f, init, err := c.request()
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := prompt.NewAnswers(init)
+			err = prompt.Auto(func(a *prompt.Answers) []prompt.Step { return tc.p.steps(f, a) }, a)
+			if err != nil {
+				t.Fatalf("Auto(%v): %v", tc.args, err)
+			}
+			gotDir := tc.p.newBackendDir(a)
+			if gotDir != filepath.FromSlash(tc.wantDir) {
+				t.Errorf("dir = %q, want %q", gotDir, tc.wantDir)
+			}
+			if a.Str("nbName") != tc.wantName {
+				t.Errorf("nbName = %q, want %q", a.Str("nbName"), tc.wantName)
+			}
+		})
 	}
 }

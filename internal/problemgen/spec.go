@@ -132,8 +132,9 @@ func load(specPath string) (*bundler, error) {
 		return nil, err
 	}
 	shared := filepath.Clean(filepath.Join(dir, layout.SharedProblemsFile))
+	hasShared := false
 	if b.problemsOn {
-		hasShared, err := exists(shared)
+		hasShared, err = exists(shared)
 		if err != nil {
 			return nil, err
 		}
@@ -157,7 +158,7 @@ func load(specPath string) (*bundler, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = b.resolveSharedErrors(shared)
+	err = b.resolveSharedErrors(shared, hasShared)
 	if err != nil {
 		return nil, err
 	}
@@ -347,7 +348,7 @@ func (b *bundler) loadSharedErrors(root *yaml.Node, path string) error {
 
 // resolveSharedErrors gives every x-shared-errors entry its shared problem,
 // which must be one without members, and checks the error like a problem's.
-func (b *bundler) resolveSharedErrors(shared string) error {
+func (b *bundler) resolveSharedErrors(shared string, hasShared bool) error {
 	names := map[string]string{}
 	for _, p := range b.problems {
 		if p.Error != "" {
@@ -359,7 +360,7 @@ func (b *bundler) resolveSharedErrors(shared string) error {
 			return fmt.Errorf("%s: x-shared-errors belongs to a Backend's problems, not the shared ones", e.file)
 		}
 		for _, p := range b.problems {
-			if p.Slug == e.slug && p.file == shared {
+			if p.Slug == e.slug && (p.file == shared || (!hasShared && p.Error == "")) {
 				e.problem = p
 			}
 		}

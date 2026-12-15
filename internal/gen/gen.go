@@ -30,6 +30,7 @@ import (
 const (
 	oapiRuntimeModule  = "github.com/oapi-codegen/runtime"
 	oapiRuntimeVersion = "1.10.0"
+	chiModule          = "github.com/go-chi/chi/v5"
 )
 
 // Step runs each phase of generating, named as the tool that does it. The
@@ -148,12 +149,21 @@ func hasQueries(root string) (bool, error) {
 	return false, nil
 }
 
-// requireRuntime adds oapi-codegen's runtime to the Backend's go.mod when it
-// is missing.
+// requireRuntime adds the modules oapi-codegen's bindings import (chi and,
+// once operations exist, oapi-codegen/runtime) to the Backend's go.mod when
+// missing, so gluegen can load internal/openapi before go mod tidy runs.
 func requireRuntime(ctx context.Context, root string) error {
-	used, err := importsRuntime(filepath.Join(root, layout.OpenAPIDir))
-	if err != nil || !used {
-		return err // bindings with no operation yet don't; tidy would drop it
+	openapiDir := filepath.Join(root, layout.OpenAPIDir)
+	needChi, err := importsPackage(openapiDir, chiModule)
+	if err != nil {
+		return err
+	}
+	needRuntime, err := importsPackage(openapiDir, oapiRuntimeModule)
+	if err != nil {
+		return err
+	}
+	if !needChi && !needRuntime {
+		return nil
 	}
 	path := filepath.Join(root, "go.mod")
 	data, err := os.ReadFile(path) //nolint:gosec // the Backend's own go.mod
@@ -164,17 +174,29 @@ func requireRuntime(ctx context.Context, root string) error {
 	if err != nil {
 		return err
 	}
-	for _, r := range mod.Require {
-		if r.Mod.Path == oapiRuntimeModule {
-			return nil
+	has := func(m string) bool {
+		for _, r := range mod.Require {
+			if r.Mod.Path == m {
+				return true
+			}
 		}
+		return false
 	}
-	return command(ctx, root, "go", "get", oapiRuntimeModule+"@v"+oapiRuntimeVersion)
+	var add []string
+	if needChi && !has(chiModule) {
+		add = append(add, chiModule)
+	}
+	if needRuntime && !has(oapiRuntimeModule) {
+		add = append(add, oapiRuntimeModule+"@v"+oapiRuntimeVersion)
+	}
+	if len(add) == 0 {
+		return nil
+	}
+	return command(ctx, root, "go", append([]string{"get"}, add...)...)
 }
 
-// importsRuntime reports whether the generated bindings in dir import
-// oapi-codegen's runtime.
-func importsRuntime(dir string) (bool, error) {
+// importsPackage reports whether any generated binding in dir imports pkg.
+func importsPackage(dir, pkg string) (bool, error) {
 	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
 		return false, err
@@ -184,7 +206,7 @@ func importsRuntime(dir string) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if bytes.Contains(src, []byte(`"`+oapiRuntimeModule)) {
+		if bytes.Contains(src, []byte(`"`+pkg)) {
 			return true, nil
 		}
 	}

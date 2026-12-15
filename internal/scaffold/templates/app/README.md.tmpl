@@ -7,7 +7,9 @@ Go Backends made with `ts`: each one is a folder in `api/`, starting with `api/[
 - Go and [just](https://just.systems).
 - With the db part: [sqlc](https://sqlc.dev) for `just gen`, and a Postgres to run against.
 - With the cloudflare part: pnpm, for the Worker in `api/<name>/cloudflare`.
+[[- if .TSSrc]]
 - A ts checkout at `[[.TSSrc]]` (more below).
+[[- end]]
 
 ## First run
 
@@ -26,17 +28,19 @@ The Backend answers `GET /health` and serves its OpenAPI spec at `GET /docs/open
 | `just run <name>` | Runs a Backend with its `.env`. |
 | `just test` | Runs every Backend's Go tests. |
 | `just tidy` | Runs `go mod tidy` in every Backend. |
-| `just new-backend <name> [--db ...]` | Makes another Backend in `api/`. |
+| `just new-backend <name> [--db ...]` | Makes another Backend in `api/` (or at a custom path like `services/orders`). |
 | `just ts [args]` | Runs ts in the current folder. With no arguments it shows a menu; every command asks for what's missing, like `just ts add route` inside a Backend. `just ts help` lists the commands and their flags, and `-y` runs one without asking. |
 
 ## Layout
 
 - `api/<name>/`: a Backend. `api-spec.yml` is its root spec, each feature lives in `internal/features/<feature>/` with its own `spec.yml`, and `internal/app/build.go` wires them.
 - `api/problems.yml`: the problems every Backend shares (with the problems part).
+[[- if .Kit]]
 - `go.work`: the workspace. It lists every Backend and the kit.
 
-## Until ts is published
+## Local kit checkout
 
 The kit and the ts command come from a local checkout: `go.work` uses the kit at `[[.Kit]]`, and `just ts` builds ts from `[[.TSSrc]]`. Each Backend's `go.mod` replaces the kit with the same folder. If you move this repo or the checkout, update the `use` line in `go.work`, `ts_src` in the `justfile` and the `replace` lines in each Backend's `go.mod`.
-
-A Backend's Docker image builds from this repo's root, which doesn't hold the kit yet, so images build once ts is published.
+[[- else]]
+- `go.work`: the workspace. It lists every Backend in this repo.
+[[- end]]

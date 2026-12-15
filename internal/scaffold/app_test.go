@@ -107,3 +107,138 @@ func TestRelPath(t *testing.T) {
 		}
 	}
 }
+
+func TestNewAppPublishedKitByDefault(t *testing.T) {
+	root := t.TempDir()
+	app := filepath.Join(root, "minimal-app")
+	files, err := NewApp(app, "", "minimalapp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{".gitignore", "README.md", "go.work", "justfile"}
+	if !slices.Equal(files, want) {
+		t.Errorf("wrote %v, want %v", files, want)
+	}
+	w, err := FindWorkspace(app)
+	if err != nil {
+		t.Fatalf("FindWorkspace: %v", err)
+	}
+	if w.Root != app || w.kit != "" {
+		t.Errorf("workspace = (%q, %q), want (%q, %q)", w.Root, w.kit, app, "")
+	}
+
+	gowork := read(t, filepath.Join(app, "go.work"))
+	if strings.Contains(gowork, "use ") {
+		t.Errorf("published-kit go.work should not have a local kit use line:\n%s", gowork)
+	}
+
+	justfile := read(t, filepath.Join(app, "justfile"))
+	for _, want := range []string{"command -v ts", "github.com/TrieOH/ts/cmd/ts@latest", "api-spec.yml", `new-backend NAME *PARTS:`} {
+		if !strings.Contains(justfile, want) {
+			t.Errorf("justfile lacks %q:\n%s", want, justfile)
+		}
+	}
+	for _, forbidden := range []string{"ts_src", "api/*/go.mod", `cd "api/{{SVC}}"`} {
+		if strings.Contains(justfile, forbidden) {
+			t.Errorf("justfile should not contain %q:\n%s", forbidden, justfile)
+		}
+	}
+
+	readme := read(t, filepath.Join(app, "README.md"))
+	for _, forbidden := range []string{"Until ts is published", "Local kit checkout", "A ts checkout at"} {
+		if strings.Contains(readme, forbidden) {
+			t.Errorf("published-kit README.md should not contain %q:\n%s", forbidden, readme)
+		}
+	}
+}
+
+func TestNewBackendPublishedKit(t *testing.T) {
+	root := t.TempDir()
+	app := filepath.Join(root, "shop")
+	_, err := NewApp(app, "", "shopd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := FindWorkspace(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beDir := filepath.Join(app, "api", "shopd")
+	_, err = NewBackend(w, beDir, BackendOptions{Module: "example.com/shopd"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gomod := read(t, filepath.Join(beDir, "go.mod"))
+	if !strings.Contains(gomod, "require "+KitModule+" "+KitVersion()) {
+		t.Errorf("go.mod lacks published kit require:\n%s", gomod)
+	}
+	if strings.Contains(gomod, "replace ") {
+		t.Errorf("published-kit go.mod should not have replace:\n%s", gomod)
+	}
+}
+
+func TestNewBackendStandaloneInExistingDir(t *testing.T) {
+	root := t.TempDir()
+	beDir := filepath.Join(root, "my-orders")
+	err := os.MkdirAll(beDir, 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Existing non-backend file (e.g. README.md in a freshly cloned polyrepo) is allowed.
+	err = os.WriteFile(filepath.Join(beDir, "README.md"), []byte("# Orders\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = NewBackend(nil, beDir, BackendOptions{
+		Name:   "orders",
+		Module: "github.com/acme/orders",
+		Parts:  Parts{Problems: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gomod := read(t, filepath.Join(beDir, "go.mod"))
+	if !strings.Contains(gomod, "module github.com/acme/orders") || !strings.Contains(gomod, "require "+KitModule+" "+KitVersion()) {
+		t.Errorf("unexpected standalone go.mod:\n%s", gomod)
+	}
+	if strings.Contains(gomod, "replace ") {
+		t.Errorf("standalone go.mod should not have replace:\n%s", gomod)
+	}
+	if !exists(filepath.Join(beDir, "cmd", "orders", "main.go")) {
+		t.Error("expected cmd/orders/main.go")
+	}
+	dockerfile := read(t, filepath.Join(beDir, "Dockerfile"))
+	if strings.Contains(dockerfile, "COPY go.work") {
+		t.Errorf("standalone Dockerfile should not copy go.work:\n%s", dockerfile)
+	}
+	if !strings.Contains(dockerfile, "COPY go.mod go.sum ./") {
+		t.Errorf("standalone Dockerfile lacks COPY go.mod go.sum ./:\n%s", dockerfile)
+	}
+	// Standalone --problems writes self-contained problems.yml and does not write ../problems.yml.
+	if exists(filepath.Join(root, "problems.yml")) {
+		t.Error("standalone backend should not write ../problems.yml outside its directory")
+	}
+	probs := read(t, filepath.Join(beDir, "problems.yml"))
+	if !strings.Contains(probs, "slug: not-found") {
+		t.Errorf("standalone problems.yml lacks shared problems:\n%s", probs)
+	}
+	// Refuses scaffolding a second time into the same dir.
+	_, err = NewBackend(nil, beDir, BackendOptions{Name: "orders"})
+	if err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Errorf("second NewBackend in same dir: got %v, want already exists", err)
+	}
+}
+
+func TestNewBackendStandaloneWithLocalKit(t *testing.T) {
+	root := t.TempDir()
+	kit := fakeCheckout(t, root)
+	beDir := filepath.Join(root, "orders")
+	_, err := NewBackend(nil, beDir, BackendOptions{Kit: kit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gomod := read(t, filepath.Join(beDir, "go.mod"))
+	if !strings.Contains(gomod, "replace "+KitModule+" => ../ts/kit") {
+		t.Errorf("standalone --kit go.mod lacks replace:\n%s", gomod)
+	}
+}
