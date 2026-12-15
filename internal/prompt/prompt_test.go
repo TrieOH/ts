@@ -57,19 +57,23 @@ func flow(a *Answers) []Step {
 
 func TestAuto(t *testing.T) {
 	a := NewAnswers(map[string]any{"name": "shop"})
-	if err := Auto(flow, a); err != nil {
+	err := Auto(flow, a)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if a.Str("kind") != "widget" || a.Str("note") != "shop!" || len(a.List("parts")) != 0 || !a.Bool("go") {
 		t.Errorf("answers: %+v", a.v)
 	}
-	if err := Auto(flow, NewAnswers(nil)); err == nil || !strings.Contains(err.Error(), "missing name") {
+	err = Auto(flow, NewAnswers(nil))
+	if err == nil || !strings.Contains(err.Error(), "missing name") {
 		t.Errorf("no name: %v", err)
 	}
-	if err := Auto(flow, NewAnswers(map[string]any{"name": "Shop"})); err == nil || !strings.Contains(err.Error(), "lowercase") {
+	err = Auto(flow, NewAnswers(map[string]any{"name": "Shop"}))
+	if err == nil || !strings.Contains(err.Error(), "lowercase") {
 		t.Errorf("a bad name: %v", err)
 	}
-	if err := Auto(flow, NewAnswers(map[string]any{"name": "shop", "kind": "doohickey"})); err == nil || !strings.Contains(err.Error(), "isn't one of: widget, gadget") {
+	err = Auto(flow, NewAnswers(map[string]any{"name": "shop", "kind": "doohickey"}))
+	if err == nil || !strings.Contains(err.Error(), "isn't one of: widget, gadget") {
 		t.Errorf("an unknown kind: %v", err)
 	}
 }
@@ -78,7 +82,8 @@ func TestAuto(t *testing.T) {
 func keys(t *testing.T, a *Answers, ks ...string) error {
 	t.Helper()
 	w := &wizard{flow: flow, a: a, s: &screen{out: devNull(t)}}
-	if done, err := w.enter(1); done || err != nil {
+	done, err := w.enter(1)
+	if done || err != nil {
 		return err
 	}
 	for _, k := range ks {
@@ -112,10 +117,12 @@ func TestWizard(t *testing.T) {
 		t.Errorf("answers: %+v", a.v)
 	}
 
-	if err := keys(t, NewAnswers(nil), "a", "\x03"); !errors.Is(err, ErrCancelled) {
+	err = keys(t, NewAnswers(nil), "a", "\x03")
+	if !errors.Is(err, ErrCancelled) {
 		t.Errorf("Ctrl+C: %v", err)
 	}
-	if err := keys(t, NewAnswers(nil), "a", "\r", "\x1b[B", "\r", "\r", "n", "\r"); !errors.Is(err, ErrCancelled) {
+	err = keys(t, NewAnswers(nil), "a", "\r", "\x1b[B", "\r", "\r", "n", "\r")
+	if !errors.Is(err, ErrCancelled) {
 		t.Errorf("no: %v", err)
 	}
 }

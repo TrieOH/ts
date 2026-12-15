@@ -319,7 +319,7 @@ func route(a *prompt.Answers) (scaffold.Route, []string) {
 }
 
 func describeParams(r scaffold.Route) string {
-	var ps []string
+	ps := make([]string, 0, len(r.Params))
 	for _, p := range r.Params {
 		t := strings.TrimPrefix(strings.TrimPrefix(p.Type, "schema:"), "param:")
 		if t == "" {
@@ -419,7 +419,7 @@ func routeOp(root string, a *prompt.Answers, info *scaffold.Info) op {
 			if errors.Is(checkErr, prompt.ErrCancelled) {
 				return checkErr
 			}
-			for _, l := range strings.Split(fmt.Sprint(checkErr), "\n") {
+			for l := range strings.SplitSeq(fmt.Sprint(checkErr), "\n") {
 				if checkErr != nil && strings.Contains(l, "("+r.Op+")") {
 					notes = append(notes, "x-problems in "+relOr(root, spec)+": "+strings.TrimSpace(l))
 				}
@@ -457,7 +457,8 @@ func exported(op string) string {
 
 func relOr(root, path string) string {
 	cwd, _ := os.Getwd()
-	if r, err := filepath.Rel(cwd, path); err == nil && !strings.HasPrefix(r, "..") {
+	r, err := filepath.Rel(cwd, path)
+	if err == nil && !strings.HasPrefix(r, "..") {
 		return r
 	}
 	return rel(root, path)
@@ -504,7 +505,7 @@ func problemOp(root string, a *prompt.Answers) op {
 }
 
 func partsOp(root string, parts []string) op {
-	var changes []change
+	changes := make([]change, 0, len(parts)+1)
 	files := map[string]string{"problems": layout.ProblemsFile, "db": layout.DBDir + "/", "auth": "api-spec.yml securitySchemes", "jobs": "internal/jobs/", "email": "internal/config email settings", "cloudflare": layout.CloudflareDir + "/"}
 	for _, n := range parts {
 		changes = append(changes, change{"+", filepath.Join(root, files[n]), partHints[n]})

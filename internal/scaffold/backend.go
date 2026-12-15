@@ -23,7 +23,7 @@ import (
 const KitModule = layout.KitModule
 
 // Parts are a Backend's optional parts (ADR-0025). The core is always on.
-type Parts struct {
+type Parts struct { //nolint:recvcheck // only Set changes it
 	Problems, DB, Auth, Jobs, Email, Cloudflare bool
 }
 

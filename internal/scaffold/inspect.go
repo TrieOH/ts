@@ -2,6 +2,7 @@ package scaffold
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -130,9 +131,7 @@ func (info *Info) readFeature(name string, f *yamlFile) {
 			}
 		}
 	}
-	for slug, status := range problems(f.root) {
-		info.Problems[slug] = status
-	}
+	maps.Copy(info.Problems, problems(f.root))
 }
 
 // problems maps the slugs of a file's x-problem schemas to their statuses.

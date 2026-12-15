@@ -95,34 +95,43 @@ var (
 	methods      = []string{"get", "post", "put", "patch", "delete"}
 )
 
+// check says what's wrong with r, or nil.
+func (r Route) check(method string) error {
+	if !slices.Contains(methods, method) {
+		return fmt.Errorf("method %q: one of GET, POST, PUT, PATCH, DELETE", r.Method)
+	}
+	if !pathPattern.MatchString(r.Path) {
+		return fmt.Errorf("path %q: segments of lowercase words, or {snake_case} parameters, like /widgets/{widget_id} or /widgets/{code}:by-code", r.Path)
+	}
+	for _, p := range r.Params {
+		err := CheckParam(p)
+		if err != nil {
+			return fmt.Errorf("parameter %s: %w", p.Name, err)
+		}
+		if p.In == "path" && !slices.Contains(PathParams(r.Path), p.Name) {
+			return fmt.Errorf("parameter %s: not in the path %s", p.Name, r.Path)
+		}
+	}
+	if r.Status != 0 && (r.Status < 200 || r.Status > 299 || r.Status == 204 && r.Response != "") {
+		return fmt.Errorf("status %d: a 2xx, and not 204 with a response", r.Status)
+	}
+	if r.Optional && (r.Response == "" || r.List) {
+		return errors.New("an optional response: one schema, not none or a list")
+	}
+	if r.Cache && (!r.Public || method != "get") {
+		return errors.New("x-cache: shared is for a public GET")
+	}
+	return nil
+}
+
 // AddRoute writes the operation into the feature's spec.yml, then bundles
 // the spec to check it; when that fails, the file is put back as it was.
 // It returns the operationId.
 func AddRoute(root string, r Route) (string, error) {
 	method := strings.ToLower(r.Method)
-	if !slices.Contains(methods, method) {
-		return "", fmt.Errorf("method %q: one of GET, POST, PUT, PATCH, DELETE", r.Method)
-	}
-	if !pathPattern.MatchString(r.Path) {
-		return "", fmt.Errorf("path %q: segments of lowercase words, or {snake_case} parameters, like /widgets/{widget_id} or /widgets/{code}:by-code", r.Path)
-	}
-	for _, p := range r.Params {
-		err := CheckParam(p)
-		if err != nil {
-			return "", fmt.Errorf("parameter %s: %w", p.Name, err)
-		}
-		if p.In == "path" && !slices.Contains(PathParams(r.Path), p.Name) {
-			return "", fmt.Errorf("parameter %s: not in the path %s", p.Name, r.Path)
-		}
-	}
-	if r.Status != 0 && (r.Status < 200 || r.Status > 299 || r.Status == 204 && r.Response != "") {
-		return "", fmt.Errorf("status %d: a 2xx, and not 204 with a response", r.Status)
-	}
-	if r.Optional && (r.Response == "" || r.List) {
-		return "", errors.New("an optional response: one schema, not none or a list")
-	}
-	if r.Cache && (!r.Public || method != "get") {
-		return "", errors.New("x-cache: shared is for a public GET")
+	err := r.check(method)
+	if err != nil {
+		return "", err
 	}
 	op := r.Op
 	if op == "" {
@@ -171,8 +180,9 @@ func AddRoute(root string, r Route) (string, error) {
 
 // PathParams lists the path's parameters, in order.
 func PathParams(path string) []string {
-	var out []string
-	for _, m := range paramPattern.FindAllStringSubmatch(path, -1) {
+	matches := paramPattern.FindAllStringSubmatch(path, -1)
+	out := make([]string, 0, len(matches))
+	for _, m := range matches {
 		out = append(out, m[1])
 	}
 	return out
@@ -308,7 +318,8 @@ func (f *yamlFile) declares(r Route) map[string]bool {
 	components, _ := child(f.root, "components")
 	schemas, _ := child(components, "schemas")
 	out := map[string]bool{}
-	names := []string{r.Body, r.Response}
+	names := make([]string, 0, 2+len(r.Params))
+	names = append(names, r.Body, r.Response)
 	for _, p := range r.Params {
 		names = append(names, strings.TrimPrefix(strings.TrimLeft(p.Type, "[]"), "schema:"))
 	}
@@ -394,6 +405,12 @@ func operation(in int, r Route, method, op string, problems bool, local map[stri
 		lines = append(lines, at(1, "x-problems: [not-implemented]"))
 	}
 	lines = append(lines, at(1, "responses:"))
+	return append(lines, r.responses(at, ref, method, op)...)
+}
+
+// responses is what the operation answers when it succeeds, at depth 2.
+func (r Route) responses(at func(int, string) string, ref func(string) string, method, op string) []string {
+	var lines []string
 	switch r.Response {
 	case "":
 		status := 204
@@ -460,14 +477,13 @@ func parameter(at func(int, string) string, ref func(string) string, p Param, sh
 		return []string{at(2, "- $ref: '../../../"+layout.SpecFile+"#/components/parameters/"+component+"'")}
 	}
 	required := p.In == "path" || p.Required
-	lines := []string{
+	return slices.Concat([]string{
 		at(2, "- name: "+p.Name),
 		at(3, "in: "+p.In),
 		at(3, "required: "+strconv.FormatBool(required)),
 		at(3, "description: "+summary(pascal(strings.ReplaceAll(p.Name, "_", "-")))+"."),
 		at(3, "schema:"),
-	}
-	return append(lines, typeSchema(func(d int, s string) string { return at(4+d, s) }, ref, p.Type, p.Import)...)
+	}, typeSchema(func(d int, s string) string { return at(4+d, s) }, ref, p.Type, p.Import))
 }
 
 // typeSchema is the schema of a parameter of Go type t (see Param.Type).

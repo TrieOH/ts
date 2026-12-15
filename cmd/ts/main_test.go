@@ -10,7 +10,7 @@ import (
 
 // answer runs the command line's flow with -y against a Backend described
 // by info, as ts would.
-func answer(t *testing.T, info *scaffold.Info, args ...string) (*place, flowName, *prompt.Answers) {
+func answer(t *testing.T, info *scaffold.Info, args ...string) *prompt.Answers {
 	t.Helper()
 	c, err := parse(append(args, "-y"))
 	if err != nil {
@@ -26,7 +26,7 @@ func answer(t *testing.T, info *scaffold.Info, args ...string) (*place, flowName
 	if err != nil {
 		t.Fatal(err)
 	}
-	return p, f, a
+	return a
 }
 
 func shopd() *scaffold.Info {
@@ -40,7 +40,7 @@ func shopd() *scaffold.Info {
 }
 
 func TestRouteFromFlags(t *testing.T) {
-	_, _, a := answer(t, shopd(), "add", "route", "widgets", "post", "/shops/{shop_id}/widgets/{widget_id}/parts?dry_run",
+	a := answer(t, shopd(), "add", "route", "widgets", "post", "/shops/{shop_id}/widgets/{widget_id}/parts?dry_run",
 		"--param", "widget_id=int64", "--query", "tags=[]string,required", "--query", "since=civil.Date@cloud.google.com/go/civil",
 		"--security", "bearerAuth,apiKeyAuth", "--scope", "platform-only", "--status", "202", "--body", "none", "--response", "none")
 	r, fresh := route(a)
@@ -60,7 +60,7 @@ func TestRouteFromFlags(t *testing.T) {
 }
 
 func TestRouteDefaults(t *testing.T) {
-	_, _, a := answer(t, shopd(), "add", "route", "widgets", "GET", "/widgets/{widget_id}?project_id&page")
+	a := answer(t, shopd(), "add", "route", "widgets", "GET", "/widgets/{widget_id}?project_id&page")
 	r, fresh := route(a)
 	want := scaffold.Route{
 		Feature: "widgets", Method: "GET", Path: "/widgets/{widget_id}", Op: "getWidget", Description: "Get widget.",
@@ -75,7 +75,7 @@ func TestRouteDefaults(t *testing.T) {
 		t.Errorf("got  %+v %v\nwant %+v", r, fresh, want)
 	}
 	// A POST to a collection makes the body's schema, answers 201.
-	_, _, a = answer(t, shopd(), "add", "route", "widgets", "POST", "/widgets", "--response", "none")
+	a = answer(t, shopd(), "add", "route", "widgets", "POST", "/widgets", "--response", "none")
 	r, fresh = route(a)
 	if r.Body != "NewWidget" || r.Status != 204 || !reflect.DeepEqual(fresh, []string{"NewWidget"}) {
 		t.Errorf("POST: %+v %v", r, fresh)
@@ -96,7 +96,7 @@ func TestRouteShapes(t *testing.T) {
 		{[]string{"/shops", "--optional"}, false, true},
 		{[]string{"/shops/{shop_id}", "--list"}, true, false},
 	} {
-		_, _, a := answer(t, shopd(), append([]string{"add", "route", "widgets", "GET"}, c.args...)...)
+		a := answer(t, shopd(), append([]string{"add", "route", "widgets", "GET"}, c.args...)...)
 		if r, _ := route(a); r.List != c.list || r.Optional != c.optional || r.Status != 200 {
 			t.Errorf("%v: got %+v", c.args, r)
 		}
@@ -118,10 +118,12 @@ func TestParse(t *testing.T) {
 	if err != nil || !c.yes || c.flags["module"] != "m" || !c.bools["db"] || !reflect.DeepEqual(c.pos, []string{"new", "backend", "api/x"}) {
 		t.Errorf("got %+v, %v", c, err)
 	}
-	if _, err := parse([]string{"--nope"}); err == nil {
+	_, err = parse([]string{"--nope"})
+	if err == nil {
 		t.Error("an unknown flag was accepted")
 	}
-	if _, err := parse([]string{"add", "route", "--op"}); err == nil {
+	_, err = parse([]string{"add", "route", "--op"})
+	if err == nil {
 		t.Error("a flag without its value was accepted")
 	}
 }

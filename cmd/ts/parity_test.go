@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -69,7 +70,7 @@ type operation struct {
 
 func operations(t *testing.T, spec string) []operation {
 	t.Helper()
-	src, err := os.ReadFile(spec)
+	src, err := os.ReadFile(spec) //nolint:gosec // a copy of source
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +111,8 @@ func operations(t *testing.T, spec string) []operation {
 // readd takes o out of the spec, puts it back as ts add route would, and
 // compares the two. The spec ends as it was.
 func readd(t *testing.T, root, feature, spec string, o operation) {
-	original, err := os.ReadFile(spec)
+	t.Helper()
+	original, err := os.ReadFile(spec) //nolint:gosec // a copy of source
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,13 +250,14 @@ func commandLine(root, feature string, o operation) ([]string, error) {
 		}
 	}
 	args = append(args, "--body", body)
+	answers, err := responseFlags(o)
+	return append(args, answers...), err
+}
 
-	var statuses []string
+// responseFlags is the part of commandLine about what o answers.
+func responseFlags(o operation) ([]string, error) {
 	responses, _ := o.spec["responses"].(map[string]any)
-	for s := range responses {
-		statuses = append(statuses, s)
-	}
-	slices.Sort(statuses)
+	statuses := slices.Sorted(maps.Keys(responses))
 	if len(statuses) == 0 {
 		return nil, errors.New("no responses")
 	}
@@ -275,7 +278,7 @@ func commandLine(root, feature string, o operation) ([]string, error) {
 	if len(statuses) == 2 && statuses[1] == "204" {
 		shape = "--optional"
 	}
-	return append(args, shape, "--response", response, "--status", statuses[0]), nil
+	return []string{shape, "--response", response, "--status", statuses[0]}, nil
 }
 
 // parameterFlag is what --param or --query say for a parameter. A shared
@@ -286,7 +289,7 @@ func parameterFlag(root, feature string, param map[string]any) (name, in, typ st
 		if strings.HasPrefix(ref, "#") {
 			file = filepath.Join(root, layout.FeaturesDir, feature, layout.FeatureSpec)
 		}
-		src, err := os.ReadFile(file)
+		src, err := os.ReadFile(file) //nolint:gosec // a copy of source
 		if err != nil {
 			return "", "", "", false, err
 		}

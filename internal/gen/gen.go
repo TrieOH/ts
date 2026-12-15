@@ -34,7 +34,7 @@ const (
 
 // Step runs each phase of generating, named as the tool that does it. The
 // CLI replaces it to show the phases behind spinners.
-var Step = func(name string, fn func() error) error { return fn() }
+var Step = func(_ string, fn func() error) error { return fn() }
 
 // Spec bundles the Backend's spec and writes its problems package, the part
 // of Backend that the TypeScript clients need.

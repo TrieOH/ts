@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -129,9 +130,10 @@ func takeSnapshot(paths []string) (*snapshot, error) {
 			continue // inside one already kept
 		}
 		it := snapItem{path: p}
-		if _, err := os.Lstat(p); err == nil {
+		_, err := os.Lstat(p)
+		if err == nil {
 			it.existed = true
-			it.backup = filepath.Join(tmp, fmt.Sprint(i))
+			it.backup = filepath.Join(tmp, strconv.Itoa(i))
 			err = copyTree(p, it.backup)
 			if err != nil {
 				s.discard()
@@ -175,8 +177,9 @@ func prune(path, backup string) error {
 			return filepath.SkipDir
 		}
 		r, _ := filepath.Rel(path, p)
-		if _, err := os.Lstat(filepath.Join(backup, r)); errors.Is(err, fs.ErrNotExist) {
-			err := os.RemoveAll(p)
+		_, err = os.Lstat(filepath.Join(backup, r))
+		if errors.Is(err, fs.ErrNotExist) {
+			err = os.RemoveAll(p) //nolint:gosec // the person's own tree, put back
 			if err != nil {
 				return err
 			}
@@ -211,7 +214,7 @@ func copyTree(src, dst string) error {
 				return err
 			}
 			_ = os.Remove(target)
-			return os.Symlink(link, target)
+			return os.Symlink(link, target) //nolint:gosec // the person's own tree, copied
 		default:
 			return copyFile(p, target, info.Mode().Perm())
 		}
@@ -223,7 +226,7 @@ func copyFile(src, dst string, mode fs.FileMode) error {
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }()
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode) //nolint:gosec // its copy
 	if err != nil {
 		return err

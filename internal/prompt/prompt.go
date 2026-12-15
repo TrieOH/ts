@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -166,7 +167,7 @@ func DoneLine(st Step, a *Answers) string {
 func Auto(flow Flow, a *Answers) error {
 	var steps []Step
 	i := 0
-	for guard := 0; guard < 500; guard++ {
+	for range 500 {
 		steps = flow(a)
 		if i >= len(steps) || steps[i].Final {
 			break
@@ -185,58 +186,10 @@ func Auto(flow Flow, a *Answers) error {
 			}
 			continue
 		}
-		v, ok := a.v[st.ID]
-		if !ok {
-			v = st.def(a)
+		err := auto(st, a)
+		if err != nil {
+			return err
 		}
-		switch st.Kind {
-		case Text:
-			s := ""
-			if v != nil {
-				s = fmt.Sprint(v)
-			}
-			if s == "" && !st.Optional {
-				return missing(st)
-			}
-			if s != "" && st.Validate != nil {
-				if e := st.Validate(s, a); e != "" {
-					return fmt.Errorf("%s %q: %s", strings.ToLower(st.Label), s, e)
-				}
-			}
-			v = s
-		case Select:
-			opts := enabled(st.options(a))
-			if v == nil {
-				if st.Required != "" || len(opts) == 0 {
-					return missing(st)
-				}
-				v = opts[0].Value
-			}
-			hit := -1
-			for j, o := range opts {
-				if o.Value == v || strings.EqualFold(fmt.Sprint(o.Value), fmt.Sprint(v)) {
-					hit = j
-					break
-				}
-			}
-			if hit < 0 {
-				names := make([]string, 0, len(opts))
-				for _, o := range opts {
-					if s, ok := o.Value.(string); !ok || !strings.HasPrefix(s, "_") {
-						names = append(names, o.Label)
-					}
-				}
-				return fmt.Errorf("%s %q isn't one of: %s", strings.ToLower(st.Label), fmt.Sprint(v), strings.Join(names, ", "))
-			}
-			v = opts[hit].Value
-		case Multi:
-			l, _ := v.([]string)
-			if len(l) < st.Min {
-				return missing(st)
-			}
-			v = l
-		}
-		a.v[st.ID] = v
 	}
 	for _, st := range steps {
 		if st.Kind != Confirm && (st.Kind != Info || !st.Final) {
@@ -246,6 +199,63 @@ func Auto(flow Flow, a *Answers) error {
 		}
 	}
 	return nil
+}
+
+// auto answers a text, select or multi step.
+func auto(st Step, a *Answers) error {
+	v, ok := a.v[st.ID]
+	if !ok {
+		v = st.def(a)
+	}
+	switch st.Kind {
+	case Text:
+		s := ""
+		if v != nil {
+			s = fmt.Sprint(v)
+		}
+		if s == "" && !st.Optional {
+			return missing(st)
+		}
+		if s != "" && st.Validate != nil {
+			if e := st.Validate(s, a); e != "" {
+				return fmt.Errorf("%s %q: %s", strings.ToLower(st.Label), s, e)
+			}
+		}
+		v = s
+	case Select:
+		opts := enabled(st.options(a))
+		if v == nil {
+			if st.Required != "" || len(opts) == 0 {
+				return missing(st)
+			}
+			v = opts[0].Value
+		}
+		hit := slices.IndexFunc(opts, func(o Option) bool {
+			return o.Value == v || strings.EqualFold(fmt.Sprint(o.Value), fmt.Sprint(v))
+		})
+		if hit < 0 {
+			return notAnOption(st, v, opts)
+		}
+		v = opts[hit].Value
+	case Multi:
+		l, _ := v.([]string)
+		if len(l) < st.Min {
+			return missing(st)
+		}
+		v = l
+	}
+	a.v[st.ID] = v
+	return nil
+}
+
+func notAnOption(st Step, v any, opts []Option) error {
+	names := make([]string, 0, len(opts))
+	for _, o := range opts {
+		if s, ok := o.Value.(string); !ok || !strings.HasPrefix(s, "_") {
+			names = append(names, o.Label)
+		}
+	}
+	return fmt.Errorf("%s %q isn't one of: %s", strings.ToLower(st.Label), fmt.Sprint(v), strings.Join(names, ", "))
 }
 
 func missing(st Step) error {
@@ -293,7 +303,8 @@ type wizard struct {
 }
 
 func (w *wizard) run() error {
-	if done, err := w.enter(1); done || err != nil {
+	done, err := w.enter(1)
+	if done || err != nil {
 		return err
 	}
 	for {
@@ -461,7 +472,7 @@ func (w *wizard) move(d int) {
 	w.cur = j
 }
 
-func (w *wizard) handle(k key) (bool, error) {
+func (w *wizard) handle(k key) (bool, error) { //nolint:gocyclo // one flat case per key
 	switch k.name {
 	case "ctrlc":
 		return true, w.stop("Cancelled. Nothing was written.")

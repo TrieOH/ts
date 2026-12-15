@@ -226,7 +226,8 @@ func TestCheckType(t *testing.T) {
 		"param:ProjectID": true, "slug.Slug": true, "*time.Time": true,
 		"[]": false, "schema:": false, "param:": false, "not a type": false, "a.b.c": false,
 	} {
-		if err := CheckType(typ); (err == nil) != ok {
+		err := CheckType(typ)
+		if (err == nil) != ok {
 			t.Errorf("CheckType(%q) = %v", typ, err)
 		}
 	}

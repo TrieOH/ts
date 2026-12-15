@@ -115,7 +115,7 @@ func parse(args []string) (*cli, error) {
 						return nil, fmt.Errorf("--%s needs a value", name)
 					}
 					i++
-					v = args[i]
+					v = args[i] //nolint:gosec // checked above
 				}
 				if slices.Contains(repeated, name) {
 					c.multi[name] = append(c.multi[name], v)
@@ -185,11 +185,12 @@ func runCLI(args []string) error {
 	}
 	a := prompt.NewAnswers(init)
 	steps := func(a *prompt.Answers) []prompt.Step { return p.steps(flow, a) }
-	if c.yes {
+	switch {
+	case c.yes:
 		err = prompt.Auto(steps, a)
-	} else if !prompt.IsTerminal() {
+	case !prompt.IsTerminal():
 		return errors.New("no terminal to ask in; pass -y to run with the arguments, flags and defaults")
-	} else {
+	default:
 		err = prompt.Run(steps, a)
 	}
 	if err != nil {

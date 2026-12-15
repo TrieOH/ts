@@ -75,21 +75,21 @@ func Spin(ctx context.Context, label string, fn func() error) error {
 
 func finish(ctx context.Context, out *os.File, label string, start time.Time, err error, held *bytes.Buffer, tty bool) error {
 	took := Dim(fmt.Sprintf("%.1fs", time.Since(start).Seconds()))
-	clear := ""
+	wipe := ""
 	if tty {
-		clear = "\r\x1b[K"
+		wipe = "\r\x1b[K"
 	}
 	if ctx.Err() != nil {
-		fmt.Fprintln(out, clear+Red("✖")+" "+label)
+		fmt.Fprintln(out, wipe+Red("✖")+" "+label)
 		return ErrCancelled
 	}
 	if err == nil {
-		fmt.Fprintln(out, clear+Green("✔")+" "+label+" "+took)
+		fmt.Fprintln(out, wipe+Green("✔")+" "+label+" "+took)
 		return nil
 	}
-	fmt.Fprintln(out, clear+Red("✖")+" "+label+" "+took)
+	fmt.Fprintln(out, wipe+Red("✖")+" "+label+" "+took)
 	if held != nil {
-		for _, l := range strings.Split(strings.TrimRight(held.String(), "\n"), "\n") {
+		for l := range strings.SplitSeq(strings.TrimRight(held.String(), "\n"), "\n") {
 			if l != "" {
 				fmt.Fprintln(out, "  "+Red("│")+" "+l)
 			}

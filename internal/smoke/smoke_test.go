@@ -87,7 +87,8 @@ func addPart(t *testing.T, tsBin, part string, parts, want []string, skip []stri
 	t.Helper()
 	newBackend := func(parts []string) string {
 		work := workspace(t)
-		args := []string{"new", "backend", "api/shopd", "-y"}
+		args := make([]string, 0, 4+len(parts))
+		args = append(args, "new", "backend", "api/shopd", "-y")
 		for _, p := range parts {
 			args = append(args, "--"+p)
 		}
@@ -157,7 +158,7 @@ func scaffoldAll(t *testing.T, tsBin string) {
 	work := workspace(t)
 	run(t, work, tsBin, "new", "backend", "api/shopd", "--problems", "--db", "-y")
 	backend := filepath.Join(work, "api", "shopd")
-	ts := func(args ...string) string { return run(t, backend, tsBin, append(args, "-y")...) }
+	ts := func(args ...string) { run(t, backend, tsBin, append(args, "-y")...) }
 
 	ts("add", "feature", "widgets")
 	ts("add", "migration", "widget_names")
@@ -250,7 +251,8 @@ func newApp(t *testing.T, tsBin string) {
 	backend := filepath.Join(app, "api", "shopd")
 	check(t, backend)
 	for _, p := range []string{".git", "justfile", "README.md", ".gitignore", "api/problems.yml"} {
-		if _, err := os.Stat(filepath.Join(app, p)); err != nil {
+		_, err := os.Stat(filepath.Join(app, p))
+		if err != nil {
 			t.Errorf("ts new app didn't make %s: %v", p, err)
 		}
 	}
@@ -281,7 +283,8 @@ func newApp(t *testing.T, tsBin string) {
 func newWithParts(t *testing.T, tsBin, name string, parts []string) {
 	t.Helper()
 	work := workspace(t)
-	args := []string{"new", "backend", "api/" + name}
+	args := make([]string, 0, 4+len(parts))
+	args = append(args, "new", "backend", "api/"+name)
 	for _, p := range parts {
 		args = append(args, "--"+p)
 	}
