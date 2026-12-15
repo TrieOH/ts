@@ -137,7 +137,7 @@ func specVersion(dir string) string {
 	if err != nil {
 		return ""
 	}
-	svc := filepath.Base(abs)
+	svc := layout.Name(abs)
 	//nolint:gosec // codegen step; svc is the Backend's own directory name
 	out, err := exec.CommandContext(context.Background(), "git", "-C", abs, "tag", "-l", svc+"/v*", "--sort=-v:refname").Output()
 	if err != nil {

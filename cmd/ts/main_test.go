@@ -728,3 +728,62 @@ func TestAddRouteInferredOpForOptionalAndIrregular(t *testing.T) {
 		t.Errorf("GET /people/{person_id}: op=%q, want getPerson", r.Op)
 	}
 }
+
+func TestNewBackendExistingGoModMessage(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "poly2")
+	err := os.MkdirAll(dir, 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module github.com/acme/payments\n\ngo 1.27\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	err = runCLI([]string{"new", "backend", ".", "--problems", "-y"})
+	if err == nil || !strings.Contains(err.Error(), "go.mod already exists in .") {
+		t.Fatalf("ts new backend . with existing go.mod: got %v, want 'go.mod already exists in .'", err)
+	}
+}
+
+func TestGenDisplaysBackendName(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "poly1")
+	err := os.MkdirAll(dir, 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = scaffold.NewBackend(nil, dir, scaffold.BackendOptions{Name: "invoices", Parts: scaffold.Parts{Problems: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+
+	oldStderr := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	genErr := genCmd(nil, true)
+	_ = w.Close()
+	os.Stderr = oldStderr
+	if genErr != nil {
+		t.Fatalf("genCmd(--spec-only): %v", genErr)
+	}
+	var buf strings.Builder
+	b := make([]byte, 4096)
+	for {
+		n, readErr := r.Read(b)
+		if n > 0 {
+			buf.Write(b[:n])
+		}
+		if readErr != nil {
+			break
+		}
+	}
+	_ = r.Close()
+	out := buf.String()
+	if !strings.Contains(out, "invoices") || strings.Contains(out, "poly1") {
+		t.Errorf("ts gen stderr = %q, want backend name 'invoices' (not dir 'poly1')", out)
+	}
+}

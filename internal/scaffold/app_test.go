@@ -263,3 +263,145 @@ func TestBackendNameRejectsGoKeywords(t *testing.T) {
 		t.Errorf("CheckBackendName(shopd) = %v, want nil", err)
 	}
 }
+
+func TestNewBackendExistingGoModError(t *testing.T) {
+	dir := t.TempDir()
+	err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/pay\n\ngo 1.27\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = NewBackend(nil, dir, BackendOptions{Name: "payments"})
+	if err == nil || !strings.Contains(err.Error(), "go.mod already exists in") {
+		t.Fatalf("NewBackend with existing go.mod: got %v, want 'go.mod already exists in'", err)
+	}
+}
+
+func TestNewBackendStandaloneGitignore(t *testing.T) {
+	// Standalone backend gets a .gitignore ignoring .env and generated files.
+	dir := filepath.Join(t.TempDir(), "invoices")
+	_, err := NewBackend(nil, dir, BackendOptions{Name: "invoices", Parts: Parts{Problems: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gi := read(t, filepath.Join(dir, ".gitignore"))
+	for _, want := range []string{".env", "!*.example.env", "/.bin/", "api-spec.gen.yml", "internal/openapi/", "internal/problems/", "internal/sqlc/"} {
+		if !strings.Contains(gi, want) {
+			t.Errorf("standalone .gitignore lacks %q:\n%s", want, gi)
+		}
+	}
+
+	// Existing .gitignore in dir is preserved.
+	dir2 := filepath.Join(t.TempDir(), "custom")
+	err = os.MkdirAll(dir2, 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+	custom := "# custom ignore\nsecret.txt\n"
+	err = os.WriteFile(filepath.Join(dir2, ".gitignore"), []byte(custom), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = NewBackend(nil, dir2, BackendOptions{Name: "custom"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, filepath.Join(dir2, ".gitignore")); got != custom {
+		t.Errorf("existing .gitignore was overwritten: got %q, want %q", got, custom)
+	}
+
+	// Monorepo backend does not write its own .gitignore (the app root has one).
+	appDir := filepath.Join(t.TempDir(), "mono")
+	_, err = NewApp(appDir, "", "billing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := FindWorkspace(appDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	monoBE := filepath.Join(appDir, "api", "billing")
+	_, err = NewBackend(ws, monoBE, BackendOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exists(filepath.Join(monoBE, ".gitignore")) {
+		t.Error("monorepo backend should not write a backend-local .gitignore")
+	}
+}
+
+func TestNewBackendCustomPathSharesWorkspaceProblems(t *testing.T) {
+	appDir := filepath.Join(t.TempDir(), "mono")
+	_, err := NewApp(appDir, "", "billing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := FindWorkspace(appDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = NewBackend(ws, filepath.Join(appDir, "api", "billing"), BackendOptions{Parts: Parts{Problems: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !exists(filepath.Join(appDir, "api", "problems.yml")) {
+		t.Fatal("expected api/problems.yml from first backend")
+	}
+
+	// Second backend at custom path services/orders reuses api/problems.yml.
+	ordersDir := filepath.Join(appDir, "services", "orders")
+	_, err = NewBackend(ws, ordersDir, BackendOptions{Parts: Parts{Problems: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exists(filepath.Join(appDir, "services", "problems.yml")) {
+		t.Error("services/orders should reuse api/problems.yml instead of creating services/problems.yml")
+	}
+	dockerfile := read(t, filepath.Join(ordersDir, "Dockerfile"))
+	if !strings.Contains(dockerfile, "COPY api/problems.yml ./api/problems.yml") {
+		t.Errorf("services/orders Dockerfile should copy api/problems.yml:\n%s", dockerfile)
+	}
+	info, err := Inspect(ordersDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(info.Shared, "not-found") {
+		t.Errorf("Inspect(services/orders).Shared = %v, want not-found from api/problems.yml", info.Shared)
+	}
+}
+
+func TestTemplatesPolish(t *testing.T) {
+	appDir := filepath.Join(t.TempDir(), "polish")
+	_, err := NewApp(appDir, "", "shopd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	just := read(t, filepath.Join(appDir, "justfile"))
+	if strings.Contains(just, "# Backend. Arguments pass through") {
+		t.Errorf("justfile still has wrapped multi-line comment above ts recipe:\n%s", just)
+	}
+	if !strings.Contains(just, "# Run ts in the current folder, e.g. `just ts add feature widgets`.\n[no-cd]") {
+		t.Errorf("justfile ts recipe should have a single-line comment:\n%s", just)
+	}
+
+	ws, err := FindWorkspace(appDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beDir := filepath.Join(appDir, "api", "shopd")
+	_, err = NewBackend(ws, beDir, BackendOptions{Parts: Parts{Problems: true, Auth: true, Cloudflare: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{
+		"api-spec.yml",
+		"internal/app/build.go",
+		"cloudflare/src/index.ts",
+		"cloudflare/wrangler.jsonc",
+		"../problems.yml",
+	} {
+		content := read(t, filepath.Join(beDir, rel))
+		if strings.Contains(content, "ADR-") {
+			t.Errorf("%s leaks internal ADR reference:\n%s", rel, content)
+		}
+	}
+}

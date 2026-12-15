@@ -426,14 +426,15 @@ func genCmd(args []string, specOnly bool) error {
 	gen.Step = func(name string, fn func() error) error { return prompt.Spin(ctx, name, fn) }
 	cwd, _ := os.Getwd()
 	for _, root := range roots {
-		fmt.Fprintln(os.Stderr, prompt.Dim("==>")+" "+filepath.Base(root)+"  "+prompt.Dim(rel(cwd, root)))
+		name := layout.Name(root)
+		fmt.Fprintln(os.Stderr, prompt.Dim("==>")+" "+name+"  "+prompt.Dim(rel(cwd, root)))
 		if specOnly {
 			err = gen.Step("problemgen", func() error { return gen.Spec(root) })
 		} else {
 			err = gen.Backend(ctx, root)
 		}
 		if err != nil {
-			return fmt.Errorf("%s: %w", filepath.Base(root), err)
+			return fmt.Errorf("%s: %w", name, err)
 		}
 	}
 	return nil

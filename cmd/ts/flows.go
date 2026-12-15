@@ -339,7 +339,7 @@ func (p *place) pickBackend() prompt.Step {
 	return prompt.Step{ID: "be", Label: "Which backend?", Kind: prompt.Select, MissingErr: "no Backend here: run this inside a Backend folder (one with " + layout.SpecFile + ")", Options: func(*prompt.Answers) []prompt.Option {
 		var opts []prompt.Option
 		for _, b := range p.below {
-			opts = append(opts, prompt.Option{Value: b, Label: filepath.Base(b), Hint: p.rel(b)})
+			opts = append(opts, prompt.Option{Value: b, Label: layout.Name(b), Hint: p.rel(b)})
 		}
 		if p.ws != nil {
 			h := ""
@@ -401,8 +401,11 @@ func (p *place) backendSteps() []prompt.Step {
 			}
 			a2 := prompt.NewAnswers(map[string]any{"nbName": v, "nbArg": a.Str("nbArg")})
 			dir := p.newBackendDir(a2)
-			if exists(filepath.Join(dir, layout.SpecFile)) || exists(filepath.Join(dir, "go.mod")) {
-				return p.rel(dir) + " already exists"
+			if exists(filepath.Join(dir, layout.SpecFile)) {
+				return layout.SpecFile + " already exists in " + p.rel(dir)
+			}
+			if exists(filepath.Join(dir, "go.mod")) {
+				return "go.mod already exists in " + p.rel(dir)
 			}
 			return ""
 		}, Hint: hint("one lowercase word; goes in api/<name> by default")},

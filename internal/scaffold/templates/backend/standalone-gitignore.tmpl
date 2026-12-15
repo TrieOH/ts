@@ -1,0 +1,19 @@
+# Secrets: .env (.example.env is committed).
+.env
+*.env
+!*.example.env
+
+# Local tool binaries.
+/.bin/
+
+# Written by ts gen; never committed.
+api-spec.gen.yml
+errs/errs.gen.go
+internal/problems/
+internal/openapi/
+internal/sqlc/
+internal/app/server.gen.go
+internal/features/*/handlers.gen.go
+
+# The Worker's generated types (cloudflare/ ignores its own node_modules).
+worker-configuration.d.ts
