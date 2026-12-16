@@ -8,25 +8,38 @@ import (
 	"testing"
 
 	"github.com/TrieOH/ts/internal/layout"
+	"github.com/TrieOH/ts/internal/problemgen"
 )
 
 func TestDefaultOp(t *testing.T) {
-	for _, c := range []struct{ method, path, want string }{
-		{"get", "/widgets", "listWidgets"},
-		{"get", "/widgets/{widget_id}", "getWidget"},
-		{"post", "/widgets", "createWidget"},
-		{"put", "/widgets/{widget_id}", "updateWidget"},
-		{"patch", "/widgets/{widget_id}", "updateWidget"},
-		{"delete", "/widgets/{widget_id}", "deleteWidget"},
-		{"get", "/forms/{form_id}/api_keys", "listApiKeys"},
-		{"post", "/forms/{form_id}/webhook-endpoints", "createWebhookEndpoint"},
-		{"get", "/shops/{shop_slug}:by-slug/widgets/{code}:by_code", "getWidgetByCode"},
-		{"get", "/shops/{shop_slug}:by-slug/widgets", "listWidgets"},
-		{"post", "/widgets/{widget_id}:archive", "archiveWidget"},
-		{"post", "/projects/{project_id}/domain:verify", "verifyDomain"},
+	for _, c := range []struct {
+		method, path string
+		singleItem   bool
+		want         string
+	}{
+		{"get", "/widgets", false, "listWidgets"},
+		{"get", "/widgets/{widget_id}", false, "getWidget"},
+		{"get", "/widgets/{widget_id}/draft", false, "listDraft"},
+		{"get", "/widgets/{widget_id}/draft", true, "getDraft"},
+		{"get", "/widgets/{widget_id}/status", true, "getStatus"},
+		{"get", "/people", false, "listPeople"},
+		{"get", "/people/{person_id}", false, "getPerson"},
+		{"get", "/people/{person_id}", true, "getPerson"},
+		{"post", "/people", false, "createPerson"},
+		{"get", "/categories/{category_id}", false, "getCategory"},
+		{"post", "/widgets", false, "createWidget"},
+		{"put", "/widgets/{widget_id}", false, "updateWidget"},
+		{"patch", "/widgets/{widget_id}", false, "updateWidget"},
+		{"delete", "/widgets/{widget_id}", false, "deleteWidget"},
+		{"get", "/forms/{form_id}/api_keys", false, "listApiKeys"},
+		{"post", "/forms/{form_id}/webhook-endpoints", false, "createWebhookEndpoint"},
+		{"get", "/shops/{shop_slug}:by-slug/widgets/{code}:by_code", false, "getWidgetByCode"},
+		{"get", "/shops/{shop_slug}:by-slug/widgets", false, "listWidgets"},
+		{"post", "/widgets/{widget_id}:archive", false, "archiveWidget"},
+		{"post", "/projects/{project_id}/domain:verify", false, "verifyDomain"},
 	} {
-		if got := defaultOp(c.method, c.path); got != c.want {
-			t.Errorf("%s %s: got %s, want %s", c.method, c.path, got, c.want)
+		if got := defaultOp(c.method, c.path, c.singleItem); got != c.want {
+			t.Errorf("%s %s (single=%v): got %s, want %s", c.method, c.path, c.singleItem, got, c.want)
 		}
 	}
 }
@@ -312,5 +325,59 @@ components:
 	_, err = AddRoute(root, Route{Feature: "widgets", Method: "GET", Path: "/widgets", Public: true, Scope: "platform-only"})
 	if err == nil || !strings.Contains(err.Error(), "public route") {
 		t.Errorf("public route with scope: got %v", err)
+	}
+}
+
+func TestUndeclaredScopeSuggestionPassesProblemgen(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "shopd")
+	_, err := NewBackend(nil, root, BackendOptions{
+		Name:  "shopd",
+		Parts: Parts{Problems: true, Auth: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = AddFeature(root, "widgets")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Undeclared scope suggests insufficient-role (not forbidden).
+	_, err = AddRoute(root, Route{
+		Feature: "widgets",
+		Method:  "DELETE",
+		Path:    "/widgets/{widget_id}",
+		Scope:   "widgets:write",
+	})
+	if err == nil || !strings.Contains(err.Error(), "widgets:write: [insufficient-role]") {
+		t.Fatalf("undeclared scope: got %v, want suggestion with insufficient-role", err)
+	}
+
+	// Following the suggestion makes AddRoute and problemgen.Run succeed cleanly.
+	specPath := filepath.Join(root, layout.SpecFile)
+	raw, err := os.ReadFile(specPath) //nolint:gosec // test temp dir
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := strings.Replace(string(raw), "x-before-handler:\n", "x-before-handler:\n  scopes:\n    widgets:write: [insufficient-role]\n", 1)
+	if updated == string(raw) {
+		t.Fatalf("expected x-before-handler in %s", specPath)
+	}
+	err = os.WriteFile(specPath, []byte(updated), 0o600) //nolint:gosec // test temp dir
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = AddRoute(root, Route{
+		Feature: "widgets",
+		Method:  "DELETE",
+		Path:    "/widgets/{widget_id}",
+		Scope:   "widgets:write",
+	})
+	if err != nil {
+		t.Fatalf("AddRoute after declaring suggested scope: %v", err)
+	}
+	err = problemgen.Run(specPath, filepath.Join(root, layout.BundleFile), filepath.Join(root, layout.ProblemsGoFile))
+	if err != nil {
+		t.Fatalf("problemgen.Run after declaring suggested scope: %v", err)
 	}
 }

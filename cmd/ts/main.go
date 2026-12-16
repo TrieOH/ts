@@ -63,6 +63,9 @@ answers' defaults; -y takes them without asking.
   ts add [part...]                     problems db auth jobs email cloudflare
   ts gen [--spec-only] [dir...]        the backend you're in, or all below
   ts version                           show ts's version
+  ts help [topic]                      this help, or a guide for a topic
+
+  Topics: models, migrations, queries, ports, repo, operations, spec, problems, parts
 
   -y, --yes      never ask: take the arguments, flags and defaults; fail
                  when something required is missing. Without a terminal
@@ -187,9 +190,8 @@ func runCLI(args []string) error {
 		return err
 	}
 	prompt.Verbose = c.verbose
-	if c.bools["help"] || c.arg(0) == "help" {
-		fmt.Println(usage)
-		return nil
+	if topic, isHelp := helpTopicArg(args, c); isHelp {
+		return runHelp(topic)
 	}
 	if c.bools["version"] || c.arg(0) == "version" {
 		fmt.Println("ts " + tsVersion())
@@ -409,7 +411,7 @@ func (c *cli) problemAnswers(init map[string]any) map[string]any {
 		init["pWhere"], init["pFeature"] = "feature", c.flag("feature")
 	}
 	if cs := c.multi["constraint"]; len(cs) > 0 {
-		init["pConstraints"] = cs
+		init["pConstraint"] = strings.Join(cs, ", ")
 	}
 	return init
 }
@@ -426,14 +428,15 @@ func genCmd(args []string, specOnly bool) error {
 	gen.Step = func(name string, fn func() error) error { return prompt.Spin(ctx, name, fn) }
 	cwd, _ := os.Getwd()
 	for _, root := range roots {
-		fmt.Fprintln(os.Stderr, prompt.Dim("==>")+" "+filepath.Base(root)+"  "+prompt.Dim(rel(cwd, root)))
+		name := layout.Name(root)
+		fmt.Fprintln(os.Stderr, prompt.Dim("==>")+" "+name+"  "+prompt.Dim(rel(cwd, root)))
 		if specOnly {
 			err = gen.Step("problemgen", func() error { return gen.Spec(root) })
 		} else {
 			err = gen.Backend(ctx, root)
 		}
 		if err != nil {
-			return fmt.Errorf("%s: %w", filepath.Base(root), err)
+			return fmt.Errorf("%s: %w", name, err)
 		}
 	}
 	return nil

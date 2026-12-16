@@ -3,7 +3,7 @@
 	"name": "{{.Name}}-api",
 	"main": "src/index.ts",
 	"compatibility_date": "2026-10-19",
-	// Workers Caching in front of reads only (ADR-0020): the gateway (default
+	// Workers Caching in front of reads only: the gateway (default
 	// entrypoint) runs on every request, Cached keeps what the backend marks
 	// shareable.
 	"exports": {

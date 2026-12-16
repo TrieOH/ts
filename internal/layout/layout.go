@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -53,6 +54,8 @@ const (
 	QueriesDir = DBDir + "/queries"
 	// SQLCFile is sqlc's config. The db part needs it.
 	SQLCFile = "sqlc.yaml"
+	// SQLCDir is sqlc's generated package.
+	SQLCDir = "internal/sqlc"
 	// CloudflareDir holds the Backend's Worker. It turns the cloudflare
 	// part on.
 	CloudflareDir = "cloudflare"
@@ -143,4 +146,74 @@ func FindBackends(dir string) ([]string, error) {
 		return nil
 	})
 	return roots, err
+}
+
+// Name returns the Backend's name at root: its cmd/<name> binary when there is
+// a single command (or one matching the folder's basename), falling back to
+// filepath.Base(root).
+func Name(root string) string {
+	base := filepath.Base(filepath.Clean(root))
+	entries, err := os.ReadDir(filepath.Join(root, "cmd"))
+	if err != nil {
+		return base
+	}
+	var cmds []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		if e.Name() == base {
+			return base
+		}
+		cmds = append(cmds, e.Name())
+	}
+	if len(cmds) == 1 {
+		return cmds[0]
+	}
+	return base
+}
+
+// FindSharedProblems locates the repo's shared problems file for the Backend
+// at root: ../problems.yml first, then api/problems.yml or problems.yml at the
+// enclosing go.work root (if any). Returns ("", false, nil) when none exists.
+func FindSharedProblems(root string) (string, bool, error) {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return "", false, err
+	}
+	own := filepath.Join(abs, ProblemsFile)
+	candidates := []string{filepath.Clean(filepath.Join(abs, SharedProblemsFile))}
+	if wsRoot := findWorkRoot(abs); wsRoot != "" {
+		for _, c := range []string{
+			filepath.Join(wsRoot, "api", ProblemsFile),
+			filepath.Join(wsRoot, ProblemsFile),
+		} {
+			c = filepath.Clean(c)
+			if c != own && !slices.Contains(candidates, c) {
+				candidates = append(candidates, c)
+			}
+		}
+	}
+	for _, c := range candidates {
+		ok, err := exists(c)
+		if err != nil {
+			return "", false, err
+		}
+		if ok {
+			return c, true, nil
+		}
+	}
+	return "", false, nil
+}
+
+func findWorkRoot(dir string) string {
+	for d := dir; ; d = filepath.Dir(d) {
+		ok, err := exists(filepath.Join(d, "go.work"))
+		if err == nil && ok {
+			return d
+		}
+		if filepath.Dir(d) == d {
+			return ""
+		}
+	}
 }

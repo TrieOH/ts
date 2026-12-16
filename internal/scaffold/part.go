@@ -195,12 +195,16 @@ func (a *adder) problems() error {
 	if err != nil {
 		return err
 	}
-	shared := filepath.Join(a.root, layout.SharedProblemsFile)
-	missing, err := checkSharedProblems(shared, a.d.Auth)
+	shared, hasShared, err := layout.FindSharedProblems(a.root)
 	if err != nil {
 		return err
 	}
-	if missing {
+	if hasShared {
+		err = checkSharedProblems(shared, a.d.Auth)
+		if err != nil {
+			return err
+		}
+	} else {
 		src, err := renderFile("templates/backend/shared-problems.yml.tmpl", a.d)
 		if err != nil {
 			return err
@@ -231,7 +235,16 @@ func (a *adder) problems() error {
 	if err != nil {
 		return err
 	}
-	a.dockerfileAfterSelf(inWork(a.selfInWork(), layout.SharedProblemsFile))
+	sharedInWork := inWork(a.selfInWork(), layout.SharedProblemsFile)
+	if hasShared {
+		if wsRoot := workRoot(a.root); wsRoot != "" {
+			rel, relErr := filepath.Rel(wsRoot, shared)
+			if relErr == nil && !strings.HasPrefix(rel, "..") {
+				sharedInWork = filepath.ToSlash(filepath.Clean(rel))
+			}
+		}
+	}
+	a.dockerfileAfterSelf(sharedInWork)
 	return nil
 }
 
@@ -318,8 +331,14 @@ func (a *adder) auth() error {
 // file when it has none of them, before InsufficientRole as ts new backend
 // writes them.
 func (a *adder) sharedAuthProblems() error {
-	p := filepath.Join(a.root, layout.SharedProblemsFile)
-	_, err := checkSharedProblems(p, true)
+	p, ok, err := layout.FindSharedProblems(a.root)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		p = filepath.Join(a.root, layout.SharedProblemsFile)
+	}
+	err = checkSharedProblems(p, true)
 	if err == nil {
 		return nil
 	}
@@ -349,7 +368,12 @@ func (a *adder) sharedAuthProblems() error {
 	if err != nil {
 		return err
 	}
-	a.edited(layout.SharedProblemsFile)
+	rel := layout.SharedProblemsFile
+	r, relErr := filepath.Rel(a.root, p)
+	if relErr == nil {
+		rel = r
+	}
+	a.edited(rel)
 	return nil
 }
 
@@ -710,7 +734,7 @@ var (
 		"      description: Static IdentityX API key",
 	}
 	beforeHandler = []string{
-		"# The problems answered before a handler runs (ADR-0024): what each",
+		"# The problems answered before a handler runs: what each",
 		"# security scheme answers. problemgen adds them to every operation's",
 		"# x-problems, with a 500 and, for an operation that takes parameters or a",
 		"# body, a validation problem.",

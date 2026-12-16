@@ -37,6 +37,25 @@ func TestQueriesNeedsConfig(t *testing.T) {
 	}
 }
 
+func TestQueriesWritesStubWithoutQueries(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, layout.SQLCFile), "version: \"2\"\n")
+	write(t, filepath.Join(root, layout.QueriesDir, "widgets.sql"), "-- comment only\n")
+	err := queries(t.Context(), root)
+	if err != nil {
+		t.Fatalf("queries() with zero queries: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(root, layout.SQLCDir, "db.go")) //nolint:gosec // test file
+	if err != nil {
+		t.Fatalf("expected stub %s/db.go: %v", layout.SQLCDir, err)
+	}
+	for _, want := range []string{"package sqlc", "type Queries struct", "func New(db DBTX) *Queries", "func (q *Queries) WithTx(tx pgx.Tx) *Queries"} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("stub db.go lacks %q:\n%s", want, got)
+		}
+	}
+}
+
 func TestRequireRuntimeKeepsTheBackendsVersion(t *testing.T) {
 	root := t.TempDir()
 	goMod := "module example.com/b\n\ngo 1.27\n\nrequire " + oapiRuntimeModule + " v1.0.0\n"

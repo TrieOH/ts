@@ -65,7 +65,7 @@ async function instance(env: Env) {
 	return getRandom(env.{{.Upper}}, INSTANCES);
 }
 
-// Reads, with Workers Caching in front (ADR-0020).
+// Reads, with Workers Caching in front.
 export class Cached extends CachedEntrypoint<Env> {
 	protected async origin(request: Request): Promise<Response> {
 		return (await instance(this.env)).fetch(request);

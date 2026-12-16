@@ -1,8 +1,4 @@
 -- +goose Up
-CREATE TABLE {{.Name}} (
-    id         bigserial PRIMARY KEY,
-    created_at timestamptz NOT NULL DEFAULT now()
-);
+-- Create the {{.Name}} table here.
 
 -- +goose Down
-DROP TABLE {{.Name}};

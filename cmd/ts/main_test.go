@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -611,7 +612,7 @@ func TestAddRouteScopeValidation(t *testing.T) {
 	noScopes := shopd()
 	noScopes.Scopes = nil
 	err = answerErr(t, noScopes, "add", "route", "widgets", "GET", "/items", "--scope", "widgets:write", "--response", "none")
-	if err == nil || !strings.Contains(err.Error(), "x-before-handler.scopes") || !strings.Contains(err.Error(), "widgets:write: [forbidden]") {
+	if err == nil || !strings.Contains(err.Error(), "x-before-handler.scopes") || !strings.Contains(err.Error(), "widgets:write: [insufficient-role]") {
 		t.Errorf("undeclared scope (no scopes): got %v", err)
 	}
 
@@ -637,4 +638,370 @@ func TestAddRouteScopeValidation(t *testing.T) {
 	if r, _ := route(a); r.Scope != "widgets:write" {
 		t.Errorf("scope without problems: got %q, want widgets:write", r.Scope)
 	}
+}
+
+func TestNewBackendAndAppRejectGoKeywords(t *testing.T) {
+	p := &place{cwd: t.TempDir(), infos: map[string]*scaffold.Info{}}
+	for _, args := range [][]string{
+		{"new", "backend", "type", "-y"},
+		{"new", "app", "myapp", "--backend", "type", "-y"},
+		{"new", "app", "myapp", "--backend", "func", "-y"},
+	} {
+		c, err := parse(args)
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		flow, init, err := c.request()
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		a := prompt.NewAnswers(init)
+		err = prompt.Auto(func(a *prompt.Answers) []prompt.Step { return p.steps(flow, a) }, a)
+		if err == nil || !strings.Contains(err.Error(), "Go keyword") {
+			t.Errorf("ts %s: got %v, want Go keyword error", strings.Join(args, " "), err)
+		}
+	}
+
+	// ts new app type -y falls back its default backend name from "type" to "api".
+	c, err := parse([]string{"new", "app", "type", "-y"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	flow, init, err := c.request()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := prompt.NewAnswers(init)
+	err = prompt.Auto(func(a *prompt.Answers) []prompt.Step { return p.steps(flow, a) }, a)
+	if err != nil {
+		t.Fatalf("ts new app type -y: %v", err)
+	}
+	if got := a.Str("appBackend"); got != "api" {
+		t.Errorf("ts new app type -y: appBackend = %q, want api", got)
+	}
+}
+
+func TestAddProblemConstraintSummaryEcho(t *testing.T) {
+	info := shopd()
+	a := answer(t, info, "add", "problem", "duplicate-widget",
+		"--status", "409", "--detail", "widget name already exists",
+		"--error", "ErrDuplicateWidget", "--constraint", "widgets_name_key")
+	if got := a.Str("pConstraint"); got != "widgets_name_key" {
+		t.Errorf("pConstraint = %q, want widgets_name_key", got)
+	}
+	steps := problemSteps(a, info)
+	var constraintStep prompt.Step
+	for _, st := range steps {
+		if st.ID == "pConstraint" {
+			constraintStep = st
+		}
+	}
+	line := prompt.DoneLine(constraintStep, a)
+	if !strings.Contains(line, "widgets_name_key") || strings.Contains(line, "(none)") {
+		t.Errorf("DoneLine(pConstraint) = %q, want widgets_name_key (not (none))", line)
+	}
+
+	// Multiple --constraint flags echo comma-separated and validate each.
+	a2 := answer(t, info, "add", "problem", "duplicate-widget",
+		"--status", "409", "--detail", "widget name already exists",
+		"--error", "ErrDuplicateWidget", "--constraint", "widgets_name_key", "--constraint", "widgets_slug_key")
+	if got := a2.Str("pConstraint"); got != "widgets_name_key, widgets_slug_key" {
+		t.Errorf("multi pConstraint = %q, want %q", got, "widgets_name_key, widgets_slug_key")
+	}
+}
+
+func TestAddRouteInferredOpForOptionalAndIrregular(t *testing.T) {
+	info := shopd()
+	info.Features = append(info.Features, "people")
+
+	a := answer(t, info, "add", "route", "widgets", "GET", "/widgets/{widget_id}/draft", "--optional", "--response", "Widget")
+	if r, _ := route(a); r.Op != "getDraft" || !r.Optional {
+		t.Errorf("--optional GET draft: op=%q optional=%v, want getDraft/true", r.Op, r.Optional)
+	}
+
+	a = answer(t, info, "add", "route", "widgets", "GET", "/widgets/{widget_id}/draft", "--one", "--response", "Widget")
+	if r, _ := route(a); r.Op != "getDraft" || r.List || r.Optional {
+		t.Errorf("--one GET draft: op=%q list=%v optional=%v, want getDraft/false/false", r.Op, r.List, r.Optional)
+	}
+
+	a = answer(t, info, "add", "route", "people", "GET", "/people/{person_id}", "--one", "--response", "Person")
+	if r, _ := route(a); r.Op != "getPerson" {
+		t.Errorf("GET /people/{person_id}: op=%q, want getPerson", r.Op)
+	}
+}
+
+func TestNewBackendExistingGoModMessage(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "poly2")
+	err := os.MkdirAll(dir, 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module github.com/acme/payments\n\ngo 1.27\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	err = runCLI([]string{"new", "backend", ".", "--problems", "-y"})
+	if err == nil || !strings.Contains(err.Error(), "go.mod already exists in .") {
+		t.Fatalf("ts new backend . with existing go.mod: got %v, want 'go.mod already exists in .'", err)
+	}
+}
+
+func TestGenDisplaysBackendName(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "poly1")
+	err := os.MkdirAll(dir, 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = scaffold.NewBackend(nil, dir, scaffold.BackendOptions{Name: "invoices", Parts: scaffold.Parts{Problems: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+
+	oldStderr := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	genErr := genCmd(nil, true)
+	_ = w.Close()
+	os.Stderr = oldStderr
+	if genErr != nil {
+		t.Fatalf("genCmd(--spec-only): %v", genErr)
+	}
+	var buf strings.Builder
+	b := make([]byte, 4096)
+	for {
+		n, readErr := r.Read(b)
+		if n > 0 {
+			buf.Write(b[:n])
+		}
+		if readErr != nil {
+			break
+		}
+	}
+	_ = r.Close()
+	out := buf.String()
+	if !strings.Contains(out, "invoices") || strings.Contains(out, "poly1") {
+		t.Errorf("ts gen stderr = %q, want backend name 'invoices' (not dir 'poly1')", out)
+	}
+}
+
+func TestAddFeatureNextSteps(t *testing.T) {
+	repo := t.TempDir()
+	root := filepath.Join(repo, "api", "yogurt")
+	err := os.MkdirAll(root, 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("with db on from repo root", func(t *testing.T) {
+		t.Chdir(repo)
+		info := scaffold.Planned([]string{"db", "problems"})
+		o := featureOp(root, "tasks", info)
+		got := o.later()
+		want := []string{
+			"define Task fields in api/yogurt/models/tasks.go",
+			"write the table migration in api/yogurt/db/migrations/001_create_tasks.sql and SQL queries in api/yogurt/db/queries/tasks.sql",
+			"add storage methods in api/yogurt/ports/tasks.go and api/yogurt/internal/features/tasks/repo.go",
+			"run ts gen (after editing queries/spec), then ts add route tasks",
+			"see ts help models|migrations|queries|ports|repo for examples",
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("featureOp(db=true).later():\ngot  %q\nwant %q", got, want)
+		}
+	})
+
+	t.Run("with db off from backend root", func(t *testing.T) {
+		t.Chdir(root)
+		info := scaffold.Planned([]string{"problems"})
+		o := featureOp(root, "tasks", info)
+		got := o.later()
+		want := []string{
+			"define Task fields in models/tasks.go",
+			"ts add route tasks",
+			"see ts help models for examples",
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("featureOp(db=false).later():\ngot  %q\nwant %q", got, want)
+		}
+	})
+}
+
+func TestAddRouteEmptyModelNote(t *testing.T) {
+	root := t.TempDir()
+	specDir := filepath.Join(root, "internal", "features", "tasks")
+	modelsDir := filepath.Join(root, "models")
+	for _, d := range []string{specDir, modelsDir} {
+		err := os.MkdirAll(d, 0o750)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := os.WriteFile(filepath.Join(root, "api-spec.yml"), []byte("openapi: 3.1.0\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.WriteFile(filepath.Join(specDir, "spec.yml"), []byte("paths: {}\ncomponents:\n  schemas:\n    Task:\n      type: object\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+
+	info := scaffold.Planned(nil)
+	info.Features = []string{"tasks"}
+	a := prompt.NewAnswers(map[string]any{
+		"rFeature": "tasks",
+		"rMethod":  "GET",
+		"rPath":    "/tasks/{task_id}",
+		"rOp":      "getTask",
+		"rResp":    "Task",
+		"rShape":   shapeOne,
+		"rStatus":  "200",
+	})
+
+	// Empty model struct triggers a single By hand note.
+	err = os.WriteFile(filepath.Join(modelsDir, "tasks.go"), []byte("package models\n\ntype Task struct{}\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := routeOp(root, a, info)
+	notes := o.notes()
+	wantNote := "model Task in models/tasks.go is still empty — add its fields"
+	if len(notes) != 1 || notes[0] != wantNote {
+		t.Errorf("empty model notes = %q, want [%q]", notes, wantNote)
+	}
+
+	// Once fields are added, no empty-model note is emitted.
+	err = os.WriteFile(filepath.Join(modelsDir, "tasks.go"), []byte("package models\n\ntype Task struct {\n\tID string\n}\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o = routeOp(root, a, info)
+	if notes := o.notes(); len(notes) != 0 {
+		t.Errorf("populated model notes = %q, want empty", notes)
+	}
+}
+
+func TestAddDBAndNewAppNextSteps(t *testing.T) {
+	repo := t.TempDir()
+	root := filepath.Join(repo, "api", "yogurt")
+	err := os.MkdirAll(root, 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+
+	dbNext := partsOp(root, []string{"db"}).later()
+	if len(dbNext) != 2 || !strings.Contains(dbNext[0], "api/yogurt/.example.env") || !strings.Contains(dbNext[1], "ts add migration") {
+		t.Errorf("partsOp(db).later() = %q", dbNext)
+	}
+
+	p := &place{cwd: repo}
+	a := prompt.NewAnswers(map[string]any{
+		"appName":    "my-app",
+		"appBackend": "yogurt",
+		"appModule":  "yogurt",
+		"appParts":   []string{"db", "cloudflare"},
+	})
+	appNext := p.newAppOp(a).next
+	if !slices.Contains(appNext, "ts add feature") {
+		t.Errorf("newAppOp.next = %q, want 'ts add feature'", appNext)
+	}
+	if !slices.Contains(appNext, "pnpm install, for the Worker in api/yogurt/cloudflare/") {
+		t.Errorf("newAppOp.next = %q, want cloudflare pnpm install hint", appNext)
+	}
+}
+
+func TestHelpTopics(t *testing.T) {
+	t.Run("general help lists topics", func(t *testing.T) {
+		for _, args := range [][]string{{"help"}, {"--help"}, {"-h"}, {"add", "--help"}} {
+			out, err := captureStdout(t, func() error { return runCLI(args) })
+			if err != nil {
+				t.Fatalf("runCLI(%v): %v", args, err)
+			}
+			if !strings.Contains(out, "Topics: ") {
+				t.Errorf("runCLI(%v) missing Topics line:\n%s", args, out)
+			}
+			for _, name := range topicNames() {
+				if !strings.Contains(out, name) {
+					t.Errorf("runCLI(%v) missing topic %q in usage", args, name)
+				}
+			}
+		}
+	})
+
+	t.Run("all canonical topics via help and flags", func(t *testing.T) {
+		wantSnippets := map[string]string{
+			"models":     "x-go-type",
+			"migrations": "+goose Up",
+			"queries":    "sqlc",
+			"ports":      "TaskRepo",
+			"repo":       "database.One",
+			"operations": "ErrNotImplemented",
+			"spec":       "x-problems",
+			"problems":   "problemgen check",
+			"parts":      "cloudflare",
+		}
+		for topic, want := range wantSnippets {
+			for _, args := range [][]string{{"help", topic}, {"--help", topic}, {"-h", topic}} {
+				out, err := captureStdout(t, func() error { return runCLI(args) })
+				if err != nil {
+					t.Fatalf("runCLI(%v): %v", args, err)
+				}
+				if !strings.Contains(out, want) {
+					t.Errorf("runCLI(%v) output missing %q:\n%s", args, want, out)
+				}
+			}
+		}
+	})
+}
+
+func TestHelpTopicAliasesAndErrors(t *testing.T) {
+	t.Run("aliases and case insensitivity", func(t *testing.T) {
+		aliases := map[string]string{
+			"model":     "models",
+			"migration": "migrations",
+			"query":     "queries",
+			"port":      "ports",
+			"repos":     "repo",
+			"op":        "operations",
+			"operation": "operations",
+			"problem":   "problems",
+			"part":      "parts",
+			"Models":    "models",
+		}
+		for alias, canonical := range aliases {
+			got, err := captureStdout(t, func() error { return runCLI([]string{"help", alias}) })
+			if err != nil {
+				t.Fatalf("runCLI(help %s): %v", alias, err)
+			}
+			want, err := captureStdout(t, func() error { return runCLI([]string{"help", canonical}) })
+			if err != nil {
+				t.Fatalf("runCLI(help %s): %v", canonical, err)
+			}
+			if got != want {
+				t.Errorf("help %q did not match help %q", alias, canonical)
+			}
+		}
+	})
+
+	t.Run("unknown topic errors with available topics", func(t *testing.T) {
+		for _, args := range [][]string{{"help", "bogus"}, {"--help", "bogus"}, {"-h", "bogus"}} {
+			_, err := captureStdout(t, func() error { return runCLI(args) })
+			if err == nil {
+				t.Fatalf("runCLI(%v): expected error, got nil", args)
+			}
+			if !strings.Contains(err.Error(), `unknown help topic "bogus"`) {
+				t.Errorf("runCLI(%v) err = %q, want unknown help topic message", args, err.Error())
+			}
+			for _, name := range topicNames() {
+				if !strings.Contains(err.Error(), name) {
+					t.Errorf("runCLI(%v) err = %q, missing available topic %q", args, err.Error(), name)
+				}
+			}
+		}
+	})
 }

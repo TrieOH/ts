@@ -339,7 +339,7 @@ func (p *place) pickBackend() prompt.Step {
 	return prompt.Step{ID: "be", Label: "Which backend?", Kind: prompt.Select, MissingErr: "no Backend here: run this inside a Backend folder (one with " + layout.SpecFile + ")", Options: func(*prompt.Answers) []prompt.Option {
 		var opts []prompt.Option
 		for _, b := range p.below {
-			opts = append(opts, prompt.Option{Value: b, Label: filepath.Base(b), Hint: p.rel(b)})
+			opts = append(opts, prompt.Option{Value: b, Label: layout.Name(b), Hint: p.rel(b)})
 		}
 		if p.ws != nil {
 			h := ""
@@ -367,7 +367,7 @@ func (p *place) appSteps() []prompt.Step {
 		}},
 		{ID: "appBackend", Label: "First backend", Kind: prompt.Text, Default: func(a *prompt.Answers) any {
 			n := sanitizeBackendName(a.Str("appName"))
-			if n == "" {
+			if n == "" || scaffold.CheckBackendName(n) != nil {
 				n = "api"
 			}
 			return n
@@ -386,10 +386,10 @@ func (p *place) backendSteps() []prompt.Step {
 			}
 			if arg == "." || arg == ".." {
 				base := filepath.Base(p.newBackendDir(a))
-				if scaffold.BackendNamePattern.MatchString(base) {
+				if scaffold.CheckBackendName(base) == nil {
 					return base
 				}
-				if clean := sanitizeBackendName(base); clean != "" {
+				if clean := sanitizeBackendName(base); clean != "" && scaffold.CheckBackendName(clean) == nil {
 					return clean
 				}
 				return nil
@@ -401,8 +401,11 @@ func (p *place) backendSteps() []prompt.Step {
 			}
 			a2 := prompt.NewAnswers(map[string]any{"nbName": v, "nbArg": a.Str("nbArg")})
 			dir := p.newBackendDir(a2)
-			if exists(filepath.Join(dir, layout.SpecFile)) || exists(filepath.Join(dir, "go.mod")) {
-				return p.rel(dir) + " already exists"
+			if exists(filepath.Join(dir, layout.SpecFile)) {
+				return layout.SpecFile + " already exists in " + p.rel(dir)
+			}
+			if exists(filepath.Join(dir, "go.mod")) {
+				return "go.mod already exists in " + p.rel(dir)
 			}
 			return ""
 		}, Hint: hint("one lowercase word; goes in api/<name> by default")},
@@ -412,8 +415,9 @@ func (p *place) backendSteps() []prompt.Step {
 }
 
 func backendNameErr(v string, _ *prompt.Answers) string {
-	if !scaffold.BackendNamePattern.MatchString(v) {
-		return "one lowercase word: start with a lowercase letter, then lowercase letters or digits, like shopd"
+	err := scaffold.CheckBackendName(v)
+	if err != nil {
+		return strings.TrimPrefix(err.Error(), fmt.Sprintf("backend name %q: ", v))
 	}
 	return ""
 }
@@ -564,7 +568,8 @@ func operationSteps(info *scaffold.Info) []prompt.Step {
 	return []prompt.Step{{ID: "rOp", Label: "Operation", Kind: prompt.Text,
 		Default: func(a *prompt.Answers) any {
 			path, _ := splitPath(a.Str("rPath"))
-			return scaffold.DefaultOp(a.Str("rMethod"), path)
+			shape := a.Str("rShape")
+			return scaffold.DefaultOp(a.Str("rMethod"), path, shape == shapeOptional || shape == shapeOne)
 		},
 		Validate: func(v string, _ *prompt.Answers) string {
 			if !scaffold.OpPattern.MatchString(v) {
@@ -1024,8 +1029,11 @@ func problemSteps(a *prompt.Answers, info *scaffold.Info) []prompt.Step {
 		detail, errStep)
 	if info.Parts.DB {
 		s = append(s, prompt.Step{ID: "pConstraint", Label: "Database constraint", Kind: prompt.Text, Optional: true, Validate: func(v string, _ *prompt.Answers) string {
-			if !regexp.MustCompile(`^[a-z][a-z0-9_]*$`).MatchString(v) {
-				return "a constraint's name, like widgets_name_key"
+			for part := range strings.SplitSeq(v, ",") {
+				c := strings.TrimSpace(part)
+				if !regexp.MustCompile(`^[a-z][a-z0-9_]*$`).MatchString(c) {
+					return "a constraint's name, like widgets_name_key"
+				}
 			}
 			return ""
 		}, Hint: hint("whose violation surfaces as the error; ⏎ on empty for none")})

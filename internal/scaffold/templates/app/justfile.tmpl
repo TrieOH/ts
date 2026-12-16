@@ -10,8 +10,7 @@ ts_src := "[[.TSSrc]]"
 default:
     @just --list
 
-# Run ts in the current folder, e.g. `just ts add feature widgets` inside a
-# Backend. Arguments pass through as given, spaces included.
+# Run ts in the current folder, e.g. `just ts add feature widgets`.
 [no-cd]
 [positional-arguments]
 ts *ARGS:

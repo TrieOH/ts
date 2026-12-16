@@ -75,20 +75,23 @@ func Inspect(root string) (*Info, error) {
 		info.Features = append(info.Features, e.Name())
 		info.readFeature(e.Name(), f)
 	}
-	for _, file := range []string{layout.ProblemsFile, layout.SharedProblemsFile} {
-		f, err := readYAML(filepath.Join(root, file))
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
+	pf, err := readYAML(filepath.Join(root, layout.ProblemsFile))
+	if err == nil {
+		maps.Copy(info.Problems, problems(pf.root))
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	sharedPath, ok, err := layout.FindSharedProblems(root)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		f, err := readYAML(sharedPath)
 		if err != nil {
 			return nil, err
 		}
-		for slug, status := range problems(f.root) {
-			if file == layout.SharedProblemsFile {
-				info.Shared = append(info.Shared, slug)
-			} else {
-				info.Problems[slug] = status
-			}
+		for slug := range problems(f.root) {
+			info.Shared = append(info.Shared, slug)
 		}
 	}
 	slices.Sort(info.Shared)
@@ -201,7 +204,11 @@ var (
 )
 
 // DefaultOp is the operationId ts add route suggests for a method and path.
-func DefaultOp(method, path string) string { return defaultOp(strings.ToLower(method), path) }
+// When singleItem is true (e.g. --one or --optional), GET without a trailing
+// path parameter suggests get<Single> instead of list<Plural>.
+func DefaultOp(method, path string, singleItem bool) string {
+	return defaultOp(strings.ToLower(method), path, singleItem)
+}
 
 // ModelType is the feature's model type: widgets → Widget, api_keys →
 // ApiKey, people → Person, auth → Auth.

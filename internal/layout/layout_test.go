@@ -96,3 +96,59 @@ func TestFindBackends(t *testing.T) {
 		t.Errorf("FindBackends = %v, want %v", got, want)
 	}
 }
+
+func TestName(t *testing.T) {
+	// Single cmd/<name> wins over folder basename (standalone --name).
+	root := filepath.Join(t.TempDir(), "poly1")
+	write(t, filepath.Join(root, "cmd", "invoices", "main.go"), "package main\n")
+	if got := Name(root); got != "invoices" {
+		t.Errorf("Name(%s) = %q, want invoices", root, got)
+	}
+
+	// Multiple cmds: prefers the one matching folder basename.
+	multi := filepath.Join(t.TempDir(), "orders")
+	write(t, filepath.Join(multi, "cmd", "orders", "main.go"), "package main\n")
+	write(t, filepath.Join(multi, "cmd", "migrate", "main.go"), "package main\n")
+	if got := Name(multi); got != "orders" {
+		t.Errorf("Name(%s) = %q, want orders", multi, got)
+	}
+
+	// No cmd/ falls back to folder basename.
+	plain := filepath.Join(t.TempDir(), "billing")
+	write(t, filepath.Join(plain, SpecFile), "")
+	if got := Name(plain); got != "billing" {
+		t.Errorf("Name(%s) = %q, want billing", plain, got)
+	}
+}
+
+func TestFindSharedProblems(t *testing.T) {
+	ws := t.TempDir()
+	write(t, filepath.Join(ws, "go.work"), "go 1.27\n")
+	apiShared := filepath.Join(ws, "api", ProblemsFile)
+	write(t, apiShared, "components: {}\n")
+
+	// Backend at api/billing finds ../problems.yml (api/problems.yml).
+	billing := filepath.Join(ws, "api", "billing")
+	write(t, filepath.Join(billing, SpecFile), "")
+	got, ok, err := FindSharedProblems(billing)
+	if err != nil || !ok || got != apiShared {
+		t.Errorf("FindSharedProblems(api/billing) = (%q, %v, %v), want %q", got, ok, err, apiShared)
+	}
+
+	// Backend at custom path services/orders falls back to <ws>/api/problems.yml.
+	orders := filepath.Join(ws, "services", "orders")
+	write(t, filepath.Join(orders, SpecFile), "")
+	got, ok, err = FindSharedProblems(orders)
+	if err != nil || !ok || got != apiShared {
+		t.Errorf("FindSharedProblems(services/orders) = (%q, %v, %v), want %q", got, ok, err, apiShared)
+	}
+
+	// Backend at workspace root does not treat its own problems.yml as shared.
+	rootWS := t.TempDir()
+	write(t, filepath.Join(rootWS, "go.work"), "go 1.27\n")
+	write(t, filepath.Join(rootWS, ProblemsFile), "components: {}\n")
+	got, ok, err = FindSharedProblems(rootWS)
+	if err != nil || ok {
+		t.Errorf("FindSharedProblems(rootWS) = (%q, %v, %v), want not found", got, ok, err)
+	}
+}

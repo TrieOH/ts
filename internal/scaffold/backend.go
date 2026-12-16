@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"go/format"
+	"go/token"
 	"io/fs"
 	"os"
 	"path"
@@ -52,6 +53,17 @@ func (p *Parts) Set(name string) error {
 }
 
 var backendName = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
+
+// CheckBackendName says what's wrong with a backend name, or nil.
+func CheckBackendName(name string) error {
+	if !backendName.MatchString(name) {
+		return fmt.Errorf("backend name %q: one lowercase word: start with a lowercase letter, then lowercase letters or digits, like shopd", name)
+	}
+	if token.IsKeyword(name) {
+		return fmt.Errorf("backend name %q: Go keyword; pick another name", name)
+	}
+	return nil
+}
 
 // backendData fills the backend templates.
 type backendData struct {
@@ -167,8 +179,11 @@ func checkBackendDir(dir string) error {
 	if !stat.IsDir() {
 		return fmt.Errorf("%s already exists and is not a directory", dir)
 	}
-	if exists(filepath.Join(dir, layout.SpecFile)) || exists(filepath.Join(dir, "go.mod")) {
-		return fmt.Errorf("%s already exists", dir)
+	if exists(filepath.Join(dir, layout.SpecFile)) {
+		return fmt.Errorf("%s already exists in %s", layout.SpecFile, dir)
+	}
+	if exists(filepath.Join(dir, "go.mod")) {
+		return fmt.Errorf("go.mod already exists in %s", dir)
 	}
 	return nil
 }
@@ -202,8 +217,9 @@ func NewBackend(w *Workspace, dir string, opts BackendOptions) ([]string, error)
 	if name == "" {
 		name = filepath.Base(dir)
 	}
-	if !backendName.MatchString(name) {
-		return nil, fmt.Errorf("backend name %q: one lowercase word: start with a lowercase letter, then lowercase letters or digits, like shopd", name)
+	err = CheckBackendName(name)
+	if err != nil {
+		return nil, err
 	}
 	module := opts.Module
 	if module == "" {
@@ -225,11 +241,11 @@ func NewBackend(w *Workspace, dir string, opts BackendOptions) ([]string, error)
 			return nil, fmt.Errorf("%s is outside the workspace at %s", dir, w.Root)
 		}
 	}
-	writeShared, inlineShared, err := planSharedProblems(w, dir, self, parts)
+	sharedPath, writeShared, inlineShared, err := planSharedProblems(w, dir, self, parts)
 	if err != nil {
 		return nil, err
 	}
-	d, err := makeBackendData(w, dir, self, name, module, parts, inlineShared)
+	d, err := makeBackendData(w, dir, self, name, module, parts, sharedPath)
 	if err != nil {
 		return nil, err
 	}
@@ -237,9 +253,24 @@ func NewBackend(w *Workspace, dir string, opts BackendOptions) ([]string, error)
 	if err != nil {
 		return nil, err
 	}
-	files["go.mod"], err = goMod(w, dir, module, kit)
+	err = addBackendExtras(files, w, dir, module, kit, d, writeShared, inlineShared)
 	if err != nil {
 		return nil, err
+	}
+	return writeFiles(dir, files)
+}
+
+func addBackendExtras(files map[string][]byte, w *Workspace, dir, module, kit string, d backendData, writeShared, inlineShared bool) error {
+	var err error
+	files["go.mod"], err = goMod(w, dir, module, kit)
+	if err != nil {
+		return err
+	}
+	if w == nil && !exists(filepath.Join(dir, ".gitignore")) {
+		files[".gitignore"], err = renderFile("templates/backend/standalone-gitignore.tmpl", d)
+		if err != nil {
+			return err
+		}
 	}
 	if writeShared || inlineShared {
 		target := layout.SharedProblemsFile
@@ -248,31 +279,37 @@ func NewBackend(w *Workspace, dir string, opts BackendOptions) ([]string, error)
 		}
 		files[target], err = renderFile("templates/backend/shared-problems.yml.tmpl", d)
 		if err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return writeFiles(dir, files)
+	return nil
 }
 
-func planSharedProblems(w *Workspace, dir, self string, parts Parts) (writeShared, inlineShared bool, err error) {
+func planSharedProblems(w *Workspace, dir, self string, parts Parts) (sharedPath string, writeShared, inlineShared bool, err error) {
 	if !parts.Problems {
-		return false, false, nil
+		return "", false, false, nil
 	}
-	shared := filepath.Join(dir, layout.SharedProblemsFile)
-	writeShared, err = checkSharedProblems(shared, parts.Auth)
+	found, ok, err := layout.FindSharedProblems(dir)
 	if err != nil {
-		return false, false, err
+		return "", false, false, err
+	}
+	if ok {
+		err = checkSharedProblems(found, parts.Auth)
+		if err != nil {
+			return "", false, false, err
+		}
+		return found, false, false, nil
 	}
 	// For standalone backends (no workspace) or a backend at workspace root,
 	// avoid writing ../problems.yml outside the repo; inline the shared
 	// problems into problems.yml instead.
-	if writeShared && (w == nil || self == ".") {
-		return false, true, nil
+	if w == nil || self == "." {
+		return "", false, true, nil
 	}
-	return writeShared, false, nil
+	return filepath.Clean(filepath.Join(dir, layout.SharedProblemsFile)), true, false, nil
 }
 
-func makeBackendData(w *Workspace, dir, self, name, module string, parts Parts, inlineShared bool) (backendData, error) {
+func makeBackendData(w *Workspace, dir, self, name, module string, parts Parts, sharedPath string) (backendData, error) {
 	d := backendData{
 		Parts:     parts,
 		Name:      name,
@@ -292,7 +329,14 @@ func makeBackendData(w *Workspace, dir, self, name, module string, parts Parts, 
 	if err != nil {
 		return d, err
 	}
-	d.Docker, err = dockerfileData(w, filepath.ToSlash(self), parts.Problems && !inlineShared)
+	var sharedInWork string
+	if sharedPath != "" {
+		rel, relErr := filepath.Rel(w.Root, sharedPath)
+		if relErr == nil && !strings.HasPrefix(rel, "..") {
+			sharedInWork = path.Clean(filepath.ToSlash(rel))
+		}
+	}
+	d.Docker, err = dockerfileData(w, filepath.ToSlash(self), sharedInWork)
 	return d, err
 }
 
@@ -446,7 +490,7 @@ func dockerfileDataStandalone() dockerData {
 // dockerfileData lists what the Dockerfile copies: every workspace module's
 // go.mod (go.work names them all), the sources of every module that isn't
 // another Backend, and this Backend.
-func dockerfileData(w *Workspace, self string, problems bool) (dockerData, error) {
+func dockerfileData(w *Workspace, self, sharedProblems string) (dockerData, error) {
 	d := dockerData{Work: "go.work", Self: self}
 	if exists(filepath.Join(w.Root, "go.work.sum")) {
 		d.Work += " go.work.sum"
@@ -487,9 +531,8 @@ func dockerfileData(w *Workspace, self string, problems bool) (dockerData, error
 		}
 	}
 	d.Sources = append(d.Sources, self+"/ ./"+self+"/")
-	if problems {
-		p := path.Clean(path.Join(self, filepath.ToSlash(layout.SharedProblemsFile)))
-		d.Sources = append(d.Sources, p+" ./"+p)
+	if sharedProblems != "" {
+		d.Sources = append(d.Sources, sharedProblems+" ./"+sharedProblems)
 	}
 	return d, nil
 }
@@ -574,16 +617,12 @@ var (
 	authSlugs   = []string{"unauthenticated", "invalid-token", "token-expired", "invalid-api-key", "api-keys-not-accepted", "email-not-verified", "identity-unavailable"}
 )
 
-// checkSharedProblems reports whether the repo's shared problems file is
-// missing (so the new Backend writes it); when it exists, it must declare
+// checkSharedProblems checks that the repo's shared problems file declares
 // every shared problem the parts need.
-func checkSharedProblems(p string, auth bool) (bool, error) {
+func checkSharedProblems(p string, auth bool) error {
 	raw, err := os.ReadFile(p) //nolint:gosec // the repo's shared problems
-	if errors.Is(err, fs.ErrNotExist) {
-		return true, nil
-	}
 	if err != nil {
-		return false, err
+		return err
 	}
 	want := sharedSlugs
 	if auth {
@@ -596,7 +635,7 @@ func checkSharedProblems(p string, auth bool) (bool, error) {
 		}
 	}
 	if len(missing) > 0 {
-		return false, fmt.Errorf("%s lacks the shared problems %s, which the generated problems package answers with", p, strings.Join(missing, ", "))
+		return fmt.Errorf("%s lacks the shared problems %s, which the generated problems package answers with", p, strings.Join(missing, ", "))
 	}
-	return false, nil
+	return nil
 }
