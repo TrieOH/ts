@@ -30,24 +30,28 @@ go run github.com/TrieOH/ts/cmd/ts@v0.4.0 help
 
 ## Quickstart
 
+Run `ts` in any directory and it adapts to where you are — or jump straight into a subcommand and follow the prompts:
+
 ```sh
-# 1. Create a new app (or just run `ts` for the interactive wizard)
-ts new app breakfast --backend yogurt --problems --db -y
+# 1. Create a new app (pick your backend name & parts interactively)
+ts new app breakfast
 cd breakfast
 
 # 2. Add a feature and a route
-ts add feature tasks -y
-ts add route tasks POST /tasks --body CreateTask --response Task --one --status 201 -y
+ts add feature
+ts add route
 
 # 3. Boot it
-cp api/yogurt/.example.env api/yogurt/.env
-just run yogurt
+cp api/<backend>/.example.env api/<backend>/.env
+just run <backend>
 ```
 
 Your backend is now listening on `:8080` with:
 - `GET /health` — health check
 - `GET /docs/openapi.yml` — live bundled OpenAPI spec
-- `POST /tasks` — wired to a typed `CreateTask` stub in `internal/features/tasks/operations.go` returning a valid RFC 9457 `501 Not Implemented` response until you implement it.
+- Your new route wired to a typed stub in `internal/features/<feature>/operations.go` (returning a valid RFC 9457 `501 Not Implemented` response until you implement it).
+
+> **Tip:** Running bare `ts` anywhere opens a context-aware menu — creating an app in an empty folder, adding backends or running `ts gen` at a repo root, and adding features, routes, problems, migrations, or parts inside a backend.
 
 ---
 
@@ -58,10 +62,9 @@ Your backend is now listening on `:8080` with:
 `ts new app` creates a Go workspace (`go.work`) with your first backend under `api/<name>` and a `justfile` that discovers all backends automatically.
 
 ```sh
-ts new backend billing --db --jobs           # creates api/billing
-ts new backend services/orders --email       # custom path — also discovered by ts gen & just
-ts gen                                       # generates every backend in the repo
-just test                                    # runs tests across all backends
+ts new backend                 # interactive prompt: name (api/<name> or custom path like services/orders) & parts
+ts gen                         # generates every backend in the repo
+just test                      # runs tests across all backends
 ```
 
 ### Standalone / Polyrepo Microservice
@@ -69,16 +72,16 @@ just test                                    # runs tests across all backends
 You don't need a `go.work` workspace to use `ts`. Inside any empty (or freshly `git init`'d) repo:
 
 ```sh
-ts new backend . --name orders --problems --db -y
+ts new backend .
 ```
 
-This creates a self-contained Go module, `problems.yml`, `Dockerfile`, and `.gitignore` directly at the repo root.
+Follow the prompts to pick the backend name and parts. This creates a self-contained Go module, `problems.yml`, `Dockerfile`, and `.gitignore` directly at the repo root.
 
 ---
 
 ## Modular Parts
 
-Turn parts on when creating an app/backend (`--db --auth ...`) or add them later at any time with `ts add <part>`:
+Pick the parts you want during `ts new app` / `ts new backend`, or turn them on later at any time with `ts add`:
 
 | Part | What it adds |
 | --- | --- |
@@ -90,7 +93,7 @@ Turn parts on when creating an app/backend (`--db --auth ...`) or add them later
 | `cloudflare` | Cloudflare Worker gateway & Container deployment config (`cloudflare/`) |
 
 ```sh
-ts add db auth         # turn on parts later inside any backend
+ts add                 # interactively toggle additional parts inside any backend
 ```
 
 ---
@@ -100,16 +103,16 @@ ts add db auth         # turn on parts later inside any backend
 | Command | Description |
 | --- | --- |
 | `ts` | Context-aware interactive menu (adapts to empty dir, repo root, or inside a backend) |
-| `ts new app [dir]` | Create a workspace repo with its first backend |
-| `ts new backend [dir]` | Add a backend (`api/<name>` for bare names, exact path if `/` is given, or `.` for standalone) |
-| `ts add feature [name]` | Scaffold a vertical feature slice (`models`, `ports`, `repo`, `operations`, `spec.yml`, migrations/queries) |
-| `ts add route [feature] [METHOD] [path]` | Add an OpenAPI operation, stub its Go handler, and regenerate (`--body`, `--response`, `--one`/`--list`/`--optional`, `--param`, `--query`, `--security`, `--scope`, `--cache`) |
-| `ts add problem [slug]` | Declare a feature or shared RFC 9457 problem (`--status`, `--title`, `--detail`, `--error`, `--constraint`) |
-| `ts add migration [name]` | Add a numbered goose SQL migration in `db/migrations/` |
-| `ts add [part...]` | Enable parts (`problems`, `db`, `auth`, `jobs`, `email`, `cloudflare`) |
-| `ts gen [--spec-only] [dir...]` | Run `sqlc`, `problemgen`, `oapi-codegen`, `gluegen`, `strictmount`, and `problemgen check` |
+| `ts new app` | Create a workspace repo with its first backend |
+| `ts new backend` | Add a backend to a monorepo, or run `ts new backend .` for a standalone service |
+| `ts add feature` | Scaffold a vertical feature slice (`models`, `ports`, `repo`, `operations`, `spec.yml`, migrations/queries) |
+| `ts add route` | Add an OpenAPI operation, stub its Go handler, and regenerate |
+| `ts add problem` | Declare a feature or shared RFC 9457 problem |
+| `ts add migration` | Add a numbered goose SQL migration in `db/migrations/` |
+| `ts add` | Enable additional parts (`problems`, `db`, `auth`, `jobs`, `email`, `cloudflare`) |
+| `ts gen` | Run `sqlc`, `problemgen`, `oapi-codegen`, `gluegen`, `strictmount`, and `problemgen check` |
 | `ts help [topic]` | Show command usage or a built-in topic guide |
-| `ts version` / `--version` / `-v` | Print the installed `ts` version |
+| `ts version` | Print the installed `ts` version |
 
 ### Built-in Topic Guides
 
@@ -127,7 +130,7 @@ ts help problems     # RFC 9457 problems, errs/, and problemgen check
 ts help parts        # overview of optional backend parts
 ```
 
-Global flags: `-y` / `--yes` (non-interactive; uses args, flags, and defaults) and `--verbose` (stream underlying tool output).
+> **Scripting & CI:** Every command also accepts positional arguments, flags, and `-y` / `--yes` to skip prompts (plus `--verbose` to stream underlying tool output). Run `ts help` for the full flag reference.
 
 ---
 
