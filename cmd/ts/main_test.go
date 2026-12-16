@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -785,5 +786,129 @@ func TestGenDisplaysBackendName(t *testing.T) {
 	out := buf.String()
 	if !strings.Contains(out, "invoices") || strings.Contains(out, "poly1") {
 		t.Errorf("ts gen stderr = %q, want backend name 'invoices' (not dir 'poly1')", out)
+	}
+}
+
+func TestAddFeatureNextSteps(t *testing.T) {
+	repo := t.TempDir()
+	root := filepath.Join(repo, "api", "yogurt")
+	err := os.MkdirAll(root, 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("with db on from repo root", func(t *testing.T) {
+		t.Chdir(repo)
+		info := scaffold.Planned([]string{"db", "problems"})
+		o := featureOp(root, "tasks", info)
+		got := o.later()
+		want := []string{
+			"define Task fields in api/yogurt/models/tasks.go (and mirror in api/yogurt/internal/features/tasks/spec.yml)",
+			"write the table migration in api/yogurt/db/migrations/001_create_tasks.sql and SQL queries in api/yogurt/db/queries/tasks.sql",
+			"add storage methods in api/yogurt/ports/tasks.go and api/yogurt/internal/features/tasks/repo.go",
+			"run ts gen (after editing queries/spec), then ts add route tasks",
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("featureOp(db=true).later():\ngot  %q\nwant %q", got, want)
+		}
+	})
+
+	t.Run("with db off from backend root", func(t *testing.T) {
+		t.Chdir(root)
+		info := scaffold.Planned([]string{"problems"})
+		o := featureOp(root, "tasks", info)
+		got := o.later()
+		want := []string{
+			"define Task fields in models/tasks.go (and mirror in internal/features/tasks/spec.yml)",
+			"ts add route tasks",
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("featureOp(db=false).later():\ngot  %q\nwant %q", got, want)
+		}
+	})
+}
+
+func TestAddRouteEmptyModelNote(t *testing.T) {
+	root := t.TempDir()
+	specDir := filepath.Join(root, "internal", "features", "tasks")
+	modelsDir := filepath.Join(root, "models")
+	for _, d := range []string{specDir, modelsDir} {
+		err := os.MkdirAll(d, 0o750)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := os.WriteFile(filepath.Join(root, "api-spec.yml"), []byte("openapi: 3.1.0\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.WriteFile(filepath.Join(specDir, "spec.yml"), []byte("paths: {}\ncomponents:\n  schemas:\n    Task:\n      type: object\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+
+	info := scaffold.Planned(nil)
+	info.Features = []string{"tasks"}
+	a := prompt.NewAnswers(map[string]any{
+		"rFeature": "tasks",
+		"rMethod":  "GET",
+		"rPath":    "/tasks/{task_id}",
+		"rOp":      "getTask",
+		"rResp":    "Task",
+		"rShape":   shapeOne,
+		"rStatus":  "200",
+	})
+
+	// Empty model struct triggers a single By hand note.
+	err = os.WriteFile(filepath.Join(modelsDir, "tasks.go"), []byte("package models\n\ntype Task struct{}\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := routeOp(root, a, info)
+	notes := o.notes()
+	wantNote := "model Task in models/tasks.go is still empty — add its fields (and mirror in internal/features/tasks/spec.yml)"
+	if len(notes) != 1 || notes[0] != wantNote {
+		t.Errorf("empty model notes = %q, want [%q]", notes, wantNote)
+	}
+
+	// Once fields are added, no empty-model note is emitted.
+	err = os.WriteFile(filepath.Join(modelsDir, "tasks.go"), []byte("package models\n\ntype Task struct {\n\tID string\n}\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o = routeOp(root, a, info)
+	if notes := o.notes(); len(notes) != 0 {
+		t.Errorf("populated model notes = %q, want empty", notes)
+	}
+}
+
+func TestAddDBAndNewAppNextSteps(t *testing.T) {
+	repo := t.TempDir()
+	root := filepath.Join(repo, "api", "yogurt")
+	err := os.MkdirAll(root, 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+
+	dbNext := partsOp(root, []string{"db"}).later()
+	if len(dbNext) != 2 || !strings.Contains(dbNext[0], "api/yogurt/.example.env") || !strings.Contains(dbNext[1], "ts add migration") {
+		t.Errorf("partsOp(db).later() = %q", dbNext)
+	}
+
+	p := &place{cwd: repo}
+	a := prompt.NewAnswers(map[string]any{
+		"appName":    "my-app",
+		"appBackend": "yogurt",
+		"appModule":  "yogurt",
+		"appParts":   []string{"db", "cloudflare"},
+	})
+	appNext := p.newAppOp(a).next
+	if !slices.Contains(appNext, "ts add feature") {
+		t.Errorf("newAppOp.next = %q, want 'ts add feature'", appNext)
+	}
+	if !slices.Contains(appNext, "pnpm install, for the Worker in api/yogurt/cloudflare/") {
+		t.Errorf("newAppOp.next = %q, want cloudflare pnpm install hint", appNext)
 	}
 }

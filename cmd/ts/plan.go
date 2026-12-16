@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"slices"
@@ -89,17 +92,24 @@ func (p *place) plan(f flowName, a *prompt.Answers) []op {
 			n = 1
 		}
 		name := a.Str("mName")
+		migPath := filepath.Join(root, layout.MigrationsDir, fmt.Sprintf("%03d_%s.sql", n, name))
 		ops = append(ops, op{
 			title:   "migration " + name,
-			changes: []change{{"+", filepath.Join(root, layout.MigrationsDir, fmt.Sprintf("%03d_%s.sql", n, name)), "goose Up and Down"}},
+			changes: []change{{"+", migPath, "goose Up and Down"}},
 			keep:    []string{root},
 			run: func(ctx context.Context) error {
 				return prompt.Spin(ctx, "Writing the migration", func() error {
-					_, err := scaffold.Migration(root, name)
-					return err
+					p, err := scaffold.Migration(root, name)
+					if err != nil {
+						return err
+					}
+					migPath = p
+					return nil
 				})
 			},
-			next: []string{"fill in its -- +goose Up and Down sections"},
+			later: func() []string {
+				return []string{"fill in -- +goose Up and Down in " + relOr(root, migPath)}
+			},
 		})
 	case flowParts:
 		ops = append(ops, partsOp(root, a.List("parts")))
@@ -113,6 +123,15 @@ func (p *place) newAppOp(a *prompt.Answers) op {
 	parts := a.List("appParts")
 	be := filepath.Join(dir, "api", backend)
 	inner := p.backendRun(be, backend, a.Str("appModule"), "", parts)
+	next := []string{
+		"cd " + p.rel(dir),
+		"cp api/" + backend + "/.example.env api/" + backend + "/.env",
+		"just run " + backend,
+		"ts add feature",
+	}
+	if slices.Contains(parts, "cloudflare") {
+		next = append(next, "pnpm install, for the Worker in api/"+backend+"/cloudflare/")
+	}
 	return op{
 		title: "new app " + a.Str("appName"),
 		changes: []change{
@@ -138,7 +157,7 @@ func (p *place) newAppOp(a *prompt.Answers) op {
 			}
 			return prompt.Spin(ctx, "git init", func() error { return gitInit(ctx, dir) })
 		},
-		next: []string{"cd " + p.rel(dir), "cp api/" + backend + "/.example.env api/" + backend + "/.env", "just run " + backend},
+		next: next,
 	}
 }
 
@@ -239,37 +258,69 @@ func generate(ctx context.Context, root string) error {
 
 func featureOp(root, name string, info *scaffold.Info) op {
 	dir := filepath.Join(root, layout.FeaturesDir, name)
+	modelType := scaffold.ModelType(name)
+	specPath := filepath.Join(dir, layout.FeatureSpec)
+	modelsPath := filepath.Join(root, "models", name+".go")
+	migPath := filepath.Join(root, layout.MigrationsDir, fmt.Sprintf("%03d_create_%s.sql", info.Migrations+1, name))
+	repoPath := filepath.Join(dir, "repo.go")
+	portsPath := filepath.Join(root, "ports", name+".go")
+	queriesPath := filepath.Join(root, layout.QueriesDir, name+".sql")
+
 	changes := []change{
-		{"+", filepath.Join(dir, layout.FeatureSpec), "schema " + scaffold.ModelType(name)},
+		{"+", specPath, "schema " + modelType},
 		{"+", filepath.Join(dir, "operations.go"), ""},
 		{"+", filepath.Join(dir, "operations_test.go"), ""},
-		{"+", filepath.Join(root, "models", name+".go"), ""},
+		{"+", modelsPath, ""},
 	}
 	if info.Parts.DB {
 		changes = append(changes,
-			change{"+", filepath.Join(root, layout.MigrationsDir, fmt.Sprintf("%03d_create_%s.sql", info.Migrations+1, name)), ""},
-			change{"+", filepath.Join(dir, "repo.go"), ""},
-			change{"+", filepath.Join(root, "ports", name+".go"), ""},
-			change{"+", filepath.Join(root, layout.QueriesDir, name+".sql"), ""})
+			change{"+", migPath, ""},
+			change{"+", repoPath, ""},
+			change{"+", portsPath, ""},
+			change{"+", queriesPath, ""})
 		if info.Parts.Problems {
-			changes = append(changes, change{"~", filepath.Join(root, layout.SpecFile), "x-shared-errors: Err" + scaffold.ModelType(name) + "NotFound → not-found"})
+			changes = append(changes, change{"~", filepath.Join(root, layout.SpecFile), "x-shared-errors: Err" + modelType + "NotFound → not-found"})
 		}
 	}
+	actualMigPath := migPath
 	return op{
 		title:   "feature " + name,
 		changes: changes,
 		keep:    []string{root},
 		run: func(ctx context.Context) error {
 			err := prompt.Spin(ctx, "Writing the feature", func() error {
-				_, err := scaffold.AddFeature(root, name)
-				return err
+				written, err := scaffold.AddFeature(root, name)
+				if err != nil {
+					return err
+				}
+				for _, relPath := range written {
+					if filepath.Dir(relPath) == layout.MigrationsDir {
+						actualMigPath = filepath.Join(root, relPath)
+						break
+					}
+				}
+				return nil
 			})
 			if err != nil {
 				return err
 			}
 			return generate(ctx, root)
 		},
-		next: []string{"ts add route " + name},
+		later: func() []string {
+			next := []string{
+				fmt.Sprintf("define %s fields in %s (and mirror in %s)", modelType, relOr(root, modelsPath), relOr(root, specPath)),
+			}
+			if info.Parts.DB {
+				next = append(next,
+					fmt.Sprintf("write the table migration in %s and SQL queries in %s", relOr(root, actualMigPath), relOr(root, queriesPath)),
+					fmt.Sprintf("add storage methods in %s and %s", relOr(root, portsPath), relOr(root, repoPath)),
+					"run ts gen (after editing queries/spec), then ts add route "+name,
+				)
+			} else {
+				next = append(next, "ts add route "+name)
+			}
+			return next
+		},
 	}
 }
 
@@ -397,6 +448,55 @@ func stubbedSchemaNotes(root, spec, feature string, schemas []string) []string {
 	return notes
 }
 
+func emptyModelTypes(modelsPath string, names []string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, modelsPath, nil, 0)
+	if err != nil {
+		return nil
+	}
+	want := map[string]bool{}
+	for _, n := range names {
+		want[n] = true
+	}
+	var empty []string
+	for _, decl := range f.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.TYPE {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			ts, ok := spec.(*ast.TypeSpec)
+			if !ok || !want[ts.Name.Name] {
+				continue
+			}
+			st, ok := ts.Type.(*ast.StructType)
+			if ok && (st.Fields == nil || len(st.Fields.List) == 0) {
+				empty = append(empty, ts.Name.Name)
+			}
+		}
+	}
+	return empty
+}
+
+func emptyModelNotes(root, spec, feature string, r scaffold.Route, autoStubbed []string) []string {
+	var check []string
+	for _, name := range []string{r.Body, r.Response} {
+		if name != "" && !slices.Contains(autoStubbed, name) && !slices.Contains(check, name) {
+			check = append(check, name)
+		}
+	}
+	modelsPath := filepath.Join(root, "models", feature+".go")
+	empty := emptyModelTypes(modelsPath, check)
+	notes := make([]string, 0, len(empty))
+	for _, name := range empty {
+		notes = append(notes, fmt.Sprintf("model %s in %s is still empty — add its fields (and mirror in %s)", name, relOr(root, modelsPath), relOr(root, spec)))
+	}
+	return notes
+}
+
 func routeOp(root string, a *prompt.Answers, info *scaffold.Info) op {
 	r, fresh := route(a)
 	fresh, autoStubbed := resolveFreshSchemas(root, r, info, a.Str("rFeature") == optNew, fresh)
@@ -484,7 +584,9 @@ func routeOp(root string, a *prompt.Answers, info *scaffold.Info) op {
 			}
 			return nil
 		},
-		notes: func() []string { return notes },
+		notes: func() []string {
+			return append(slices.Clone(notes), emptyModelNotes(root, spec, r.Feature, r, autoStubbed)...)
+		},
 	}
 	o.later = func() []string {
 		if stubbed {
@@ -591,14 +693,21 @@ func partsOp(root string, parts []string) op {
 		}
 		return generate(ctx, root)
 	}
-	if slices.Contains(parts, "db") {
-		o.next = append(o.next, "ts add migration")
-	}
-	if slices.Contains(parts, "cloudflare") {
-		o.next = append(o.next, "pnpm install, for the Worker in cloudflare/")
-	}
-	if len(o.next) == 0 {
-		o.next = []string{"ts add feature"}
+	o.later = func() []string {
+		var next []string
+		if slices.Contains(parts, "db") {
+			next = append(next,
+				fmt.Sprintf("copy the new Postgres vars from %s into %s", relOr(root, filepath.Join(root, ".example.env")), relOr(root, filepath.Join(root, ".env"))),
+				"ts add migration (or ts add feature)",
+			)
+		}
+		if slices.Contains(parts, "cloudflare") {
+			next = append(next, "pnpm install, for the Worker in "+relOr(root, filepath.Join(root, layout.CloudflareDir))+"/")
+		}
+		if len(next) == 0 {
+			next = []string{"ts add feature"}
+		}
+		return next
 	}
 	return o
 }
