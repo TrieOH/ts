@@ -308,16 +308,20 @@ func featureOp(root, name string, info *scaffold.Info) op {
 		},
 		later: func() []string {
 			next := []string{
-				fmt.Sprintf("define %s fields in %s (and mirror in %s)", modelType, relOr(root, modelsPath), relOr(root, specPath)),
+				fmt.Sprintf("define %s fields in %s", modelType, relOr(root, modelsPath)),
 			}
 			if info.Parts.DB {
 				next = append(next,
 					fmt.Sprintf("write the table migration in %s and SQL queries in %s", relOr(root, actualMigPath), relOr(root, queriesPath)),
 					fmt.Sprintf("add storage methods in %s and %s", relOr(root, portsPath), relOr(root, repoPath)),
 					"run ts gen (after editing queries/spec), then ts add route "+name,
+					"see ts help models|migrations|queries|ports|repo for examples",
 				)
 			} else {
-				next = append(next, "ts add route "+name)
+				next = append(next,
+					"ts add route "+name,
+					"see ts help models for examples",
+				)
 			}
 			return next
 		},
@@ -481,7 +485,7 @@ func emptyModelTypes(modelsPath string, names []string) []string {
 	return empty
 }
 
-func emptyModelNotes(root, spec, feature string, r scaffold.Route, autoStubbed []string) []string {
+func emptyModelNotes(root, feature string, r scaffold.Route, autoStubbed []string) []string {
 	var check []string
 	for _, name := range []string{r.Body, r.Response} {
 		if name != "" && !slices.Contains(autoStubbed, name) && !slices.Contains(check, name) {
@@ -492,7 +496,7 @@ func emptyModelNotes(root, spec, feature string, r scaffold.Route, autoStubbed [
 	empty := emptyModelTypes(modelsPath, check)
 	notes := make([]string, 0, len(empty))
 	for _, name := range empty {
-		notes = append(notes, fmt.Sprintf("model %s in %s is still empty — add its fields (and mirror in %s)", name, relOr(root, modelsPath), relOr(root, spec)))
+		notes = append(notes, fmt.Sprintf("model %s in %s is still empty — add its fields", name, relOr(root, modelsPath)))
 	}
 	return notes
 }
@@ -585,7 +589,7 @@ func routeOp(root string, a *prompt.Answers, info *scaffold.Info) op {
 			return nil
 		},
 		notes: func() []string {
-			return append(slices.Clone(notes), emptyModelNotes(root, spec, r.Feature, r, autoStubbed)...)
+			return append(slices.Clone(notes), emptyModelNotes(root, r.Feature, r, autoStubbed)...)
 		},
 	}
 	o.later = func() []string {

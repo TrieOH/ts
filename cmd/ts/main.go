@@ -63,6 +63,9 @@ answers' defaults; -y takes them without asking.
   ts add [part...]                     problems db auth jobs email cloudflare
   ts gen [--spec-only] [dir...]        the backend you're in, or all below
   ts version                           show ts's version
+  ts help [topic]                      this help, or a guide for a topic
+
+  Topics: models, migrations, queries, ports, repo, operations, spec, problems, parts
 
   -y, --yes      never ask: take the arguments, flags and defaults; fail
                  when something required is missing. Without a terminal
@@ -187,9 +190,8 @@ func runCLI(args []string) error {
 		return err
 	}
 	prompt.Verbose = c.verbose
-	if c.bools["help"] || c.arg(0) == "help" {
-		fmt.Println(usage)
-		return nil
+	if topic, isHelp := helpTopicArg(args, c); isHelp {
+		return runHelp(topic)
 	}
 	if c.bools["version"] || c.arg(0) == "version" {
 		fmt.Println("ts " + tsVersion())

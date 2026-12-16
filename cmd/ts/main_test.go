@@ -803,10 +803,11 @@ func TestAddFeatureNextSteps(t *testing.T) {
 		o := featureOp(root, "tasks", info)
 		got := o.later()
 		want := []string{
-			"define Task fields in api/yogurt/models/tasks.go (and mirror in api/yogurt/internal/features/tasks/spec.yml)",
+			"define Task fields in api/yogurt/models/tasks.go",
 			"write the table migration in api/yogurt/db/migrations/001_create_tasks.sql and SQL queries in api/yogurt/db/queries/tasks.sql",
 			"add storage methods in api/yogurt/ports/tasks.go and api/yogurt/internal/features/tasks/repo.go",
 			"run ts gen (after editing queries/spec), then ts add route tasks",
+			"see ts help models|migrations|queries|ports|repo for examples",
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("featureOp(db=true).later():\ngot  %q\nwant %q", got, want)
@@ -819,8 +820,9 @@ func TestAddFeatureNextSteps(t *testing.T) {
 		o := featureOp(root, "tasks", info)
 		got := o.later()
 		want := []string{
-			"define Task fields in models/tasks.go (and mirror in internal/features/tasks/spec.yml)",
+			"define Task fields in models/tasks.go",
 			"ts add route tasks",
+			"see ts help models for examples",
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("featureOp(db=false).later():\ngot  %q\nwant %q", got, want)
@@ -867,7 +869,7 @@ func TestAddRouteEmptyModelNote(t *testing.T) {
 	}
 	o := routeOp(root, a, info)
 	notes := o.notes()
-	wantNote := "model Task in models/tasks.go is still empty — add its fields (and mirror in internal/features/tasks/spec.yml)"
+	wantNote := "model Task in models/tasks.go is still empty — add its fields"
 	if len(notes) != 1 || notes[0] != wantNote {
 		t.Errorf("empty model notes = %q, want [%q]", notes, wantNote)
 	}
@@ -911,4 +913,95 @@ func TestAddDBAndNewAppNextSteps(t *testing.T) {
 	if !slices.Contains(appNext, "pnpm install, for the Worker in api/yogurt/cloudflare/") {
 		t.Errorf("newAppOp.next = %q, want cloudflare pnpm install hint", appNext)
 	}
+}
+
+func TestHelpTopics(t *testing.T) {
+	t.Run("general help lists topics", func(t *testing.T) {
+		for _, args := range [][]string{{"help"}, {"--help"}, {"-h"}, {"add", "--help"}} {
+			out, err := captureStdout(t, func() error { return runCLI(args) })
+			if err != nil {
+				t.Fatalf("runCLI(%v): %v", args, err)
+			}
+			if !strings.Contains(out, "Topics: ") {
+				t.Errorf("runCLI(%v) missing Topics line:\n%s", args, out)
+			}
+			for _, name := range topicNames() {
+				if !strings.Contains(out, name) {
+					t.Errorf("runCLI(%v) missing topic %q in usage", args, name)
+				}
+			}
+		}
+	})
+
+	t.Run("all canonical topics via help and flags", func(t *testing.T) {
+		wantSnippets := map[string]string{
+			"models":     "x-go-type",
+			"migrations": "+goose Up",
+			"queries":    "sqlc",
+			"ports":      "TaskRepo",
+			"repo":       "database.One",
+			"operations": "ErrNotImplemented",
+			"spec":       "x-problems",
+			"problems":   "problemgen check",
+			"parts":      "cloudflare",
+		}
+		for topic, want := range wantSnippets {
+			for _, args := range [][]string{{"help", topic}, {"--help", topic}, {"-h", topic}} {
+				out, err := captureStdout(t, func() error { return runCLI(args) })
+				if err != nil {
+					t.Fatalf("runCLI(%v): %v", args, err)
+				}
+				if !strings.Contains(out, want) {
+					t.Errorf("runCLI(%v) output missing %q:\n%s", args, want, out)
+				}
+			}
+		}
+	})
+}
+
+func TestHelpTopicAliasesAndErrors(t *testing.T) {
+	t.Run("aliases and case insensitivity", func(t *testing.T) {
+		aliases := map[string]string{
+			"model":     "models",
+			"migration": "migrations",
+			"query":     "queries",
+			"port":      "ports",
+			"repos":     "repo",
+			"op":        "operations",
+			"operation": "operations",
+			"problem":   "problems",
+			"part":      "parts",
+			"Models":    "models",
+		}
+		for alias, canonical := range aliases {
+			got, err := captureStdout(t, func() error { return runCLI([]string{"help", alias}) })
+			if err != nil {
+				t.Fatalf("runCLI(help %s): %v", alias, err)
+			}
+			want, err := captureStdout(t, func() error { return runCLI([]string{"help", canonical}) })
+			if err != nil {
+				t.Fatalf("runCLI(help %s): %v", canonical, err)
+			}
+			if got != want {
+				t.Errorf("help %q did not match help %q", alias, canonical)
+			}
+		}
+	})
+
+	t.Run("unknown topic errors with available topics", func(t *testing.T) {
+		for _, args := range [][]string{{"help", "bogus"}, {"--help", "bogus"}, {"-h", "bogus"}} {
+			_, err := captureStdout(t, func() error { return runCLI(args) })
+			if err == nil {
+				t.Fatalf("runCLI(%v): expected error, got nil", args)
+			}
+			if !strings.Contains(err.Error(), `unknown help topic "bogus"`) {
+				t.Errorf("runCLI(%v) err = %q, want unknown help topic message", args, err.Error())
+			}
+			for _, name := range topicNames() {
+				if !strings.Contains(err.Error(), name) {
+					t.Errorf("runCLI(%v) err = %q, missing available topic %q", args, err.Error(), name)
+				}
+			}
+		}
+	})
 }
