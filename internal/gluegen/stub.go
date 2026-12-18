@@ -91,15 +91,20 @@ func (w *world) stub(fp *featPkg, name string) (stub, error) {
 	if err != nil {
 		return stub{}, err
 	}
+	var sig []types.Type
 	params := []string{"ctx context.Context"}
 	for _, s := range g.srcs {
 		if strings.HasPrefix(s.expr, "req.Body.") || s == g.whole {
 			continue
 		}
-		params = append(params, paramName(s.name)+" "+types.TypeString(types.Unalias(s.typ), g.qual))
+		t := deepUnalias(s.typ)
+		sig = append(sig, t)
+		params = append(params, paramName(s.name)+" "+types.TypeString(t, g.qual))
 	}
 	if g.whole != nil {
-		params = append(params, "body "+types.TypeString(types.Unalias(g.whole.typ), g.qual))
+		t := deepUnalias(g.whole.typ)
+		sig = append(sig, t)
+		params = append(params, "body "+types.TypeString(t, g.qual))
 	}
 
 	success, empty, err := w.success(name)
@@ -108,6 +113,8 @@ func (w *world) stub(fp *featPkg, name string) (stub, error) {
 	}
 	results, ret := "error", ""
 	if t, named := w.resultType(success); named || !emptyStruct(success.Type()) {
+		t = deepUnalias(t)
+		sig = append(sig, t)
 		if empty != nil {
 			if _, ok := t.(*types.Pointer); !ok {
 				t = types.NewPointer(t)
@@ -115,6 +122,12 @@ func (w *world) stub(fp *featPkg, name string) (stub, error) {
 		}
 		results = "(" + types.TypeString(t, g.qual) + ", error)"
 		ret = zero(t, g.qual) + ", "
+	}
+
+	for _, t := range sig {
+		if n := generatedIn(t, w.module); n != nil {
+			return stub{}, fmt.Errorf("the stub would take or return %s, a generated type; bind its schema to a model with x-go-type", types.TypeString(n, nil))
+		}
 	}
 
 	var b strings.Builder
@@ -183,16 +196,104 @@ func zero(t types.Type, q types.Qualifier) string {
 	return "*new(" + types.TypeString(t, q) + ")"
 }
 
-// paramName is the parameter derive matches to the request input name:
-// GadgetId → gadgetId. A Go keyword keeps its capital (Type), which still
-// matches, since matching ignores case.
+// paramName is the parameter derive matches to the request input name,
+// spelled the Go way: WidgetId → widgetID, ApiKey → apiKey, Url → url. A Go
+// keyword keeps its capital (Type), which still matches, since matching
+// ignores case.
 func paramName(name string) string {
-	r := []rune(name)
-	r[0] = unicode.ToLower(r[0])
-	if token.IsKeyword(string(r)) || string(r) == "ctx" || string(r) == "body" {
+	words := camelWords(name)
+	for i, w := range words {
+		lw := strings.ToLower(w)
+		switch {
+		case i == 0:
+			words[i] = lw
+		case initialisms[lw]:
+			words[i] = strings.ToUpper(lw)
+		default:
+			words[i] = strings.ToUpper(lw[:1]) + lw[1:]
+		}
+	}
+	out := strings.Join(words, "")
+	if token.IsKeyword(out) || out == "ctx" || out == "body" {
 		return name
 	}
-	return string(r)
+	return out
+}
+
+// initialisms are the words Go spells in one case (Go Code Review Comments).
+var initialisms = map[string]bool{"id": true, "url": true, "uri": true, "api": true, "http": true, "https": true, "ip": true, "json": true, "uuid": true, "sql": true, "html": true, "xml": true}
+
+// camelWords splits a Go identifier into its words: WidgetId → Widget Id,
+// APIKey → API Key, widget_id → widget id.
+func camelWords(s string) []string {
+	var words []string
+	r := []rune(s)
+	start := 0
+	for i := 1; i <= len(r); i++ {
+		if i < len(r) && r[i] == '_' {
+			if i > start {
+				words = append(words, string(r[start:i]))
+			}
+			start = i + 1
+			continue
+		}
+		boundary := i == len(r)
+		if !boundary && unicode.IsUpper(r[i]) {
+			// lower→Upper, or the last capital of an acronym before a lower.
+			boundary = unicode.IsLower(r[i-1]) || unicode.IsDigit(r[i-1]) || (i+1 < len(r) && unicode.IsLower(r[i+1]) && unicode.IsUpper(r[i-1]))
+		}
+		if boundary && i > start {
+			words = append(words, string(r[start:i]))
+			start = i
+		}
+	}
+	return words
+}
+
+// deepUnalias is t with every alias replaced by what it stands for, also
+// inside slices, pointers, maps and arrays: []openapi.Todo, where
+// openapi.Todo aliases models.Todo, is []models.Todo.
+func deepUnalias(t types.Type) types.Type {
+	switch u := types.Unalias(t).(type) {
+	case *types.Slice:
+		return types.NewSlice(deepUnalias(u.Elem()))
+	case *types.Pointer:
+		return types.NewPointer(deepUnalias(u.Elem()))
+	case *types.Map:
+		return types.NewMap(deepUnalias(u.Key()), deepUnalias(u.Elem()))
+	case *types.Array:
+		return types.NewArray(deepUnalias(u.Elem()), u.Len())
+	default:
+		return u
+	}
+}
+
+// generatedIn is the first named type in t that lives in one of the
+// Backend's generated packages (internal/openapi, internal/sqlc), or nil:
+// code the user edits never references them.
+func generatedIn(t types.Type, module string) *types.Named {
+	switch u := t.(type) {
+	case *types.Slice:
+		return generatedIn(u.Elem(), module)
+	case *types.Pointer:
+		return generatedIn(u.Elem(), module)
+	case *types.Map:
+		if n := generatedIn(u.Key(), module); n != nil {
+			return n
+		}
+		return generatedIn(u.Elem(), module)
+	case *types.Array:
+		return generatedIn(u.Elem(), module)
+	case *types.Named:
+		if pkg := u.Obj().Pkg(); pkg != nil {
+			for _, dir := range []string{layout.OpenAPIDir, layout.SQLCDir} {
+				if pkg.Path() == module+"/"+dir {
+					return u
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // appendStubs adds the stubs at the end of the file declaring Operations,

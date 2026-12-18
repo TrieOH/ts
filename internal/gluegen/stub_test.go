@@ -6,7 +6,7 @@ import (
 )
 
 func TestParamName(t *testing.T) {
-	for in, want := range map[string]string{"GadgetId": "gadgetId", "Type": "Type", "Ctx": "Ctx", "Body": "Body", "q": "q"} {
+	for in, want := range map[string]string{"GadgetId": "gadgetID", "WidgetId": "widgetID", "Url": "url", "ApiKey": "apiKey", "APIKey": "apiKey", "ProjectIdQuery": "projectIDQuery", "Type": "Type", "Ctx": "Ctx", "Body": "Body", "q": "q", "Limit": "limit"} {
 		if got := paramName(in); got != want {
 			t.Errorf("%s: got %s, want %s", in, got, want)
 		}
@@ -31,5 +31,24 @@ func TestZero(t *testing.T) {
 		if got := zero(c.typ, q); got != c.want {
 			t.Errorf("%s: got %s, want %s", types.TypeString(c.typ, q), got, c.want)
 		}
+	}
+}
+
+func TestDeepUnaliasAndGeneratedIn(t *testing.T) {
+	models := types.NewPackage("example.com/m/models", "models")
+	api := types.NewPackage("example.com/m/internal/openapi", "openapi")
+	todo := types.NewNamed(types.NewTypeName(0, models, "Todo", nil), types.NewStruct(nil, nil), nil)
+	alias := types.NewAlias(types.NewTypeName(0, api, "Todo", nil), todo)
+	q := func(p *types.Package) string { return p.Name() }
+	got := deepUnalias(types.NewSlice(alias))
+	if s := types.TypeString(got, q); s != "[]models.Todo" {
+		t.Errorf("deepUnalias([]openapi.Todo) = %s, want []models.Todo", s)
+	}
+	if n := generatedIn(got, "example.com/m"); n != nil {
+		t.Errorf("[]models.Todo: generatedIn = %v, want nil", n)
+	}
+	gen := types.NewNamed(types.NewTypeName(0, api, "Envelope", nil), types.NewStruct(nil, nil), nil)
+	if n := generatedIn(types.NewPointer(types.NewSlice(gen)), "example.com/m"); n != gen {
+		t.Errorf("*[]openapi.Envelope: generatedIn = %v, want openapi.Envelope", n)
 	}
 }

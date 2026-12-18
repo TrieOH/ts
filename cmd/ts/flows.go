@@ -817,9 +817,7 @@ func typeSteps(a *prompt.Answers, id, label, name string, query bool, info *scaf
 				if slices.Contains(info.Schemas, "UUID") {
 					return "schema:UUID"
 				}
-				if info.Parts.DB {
-					return "int64"
-				}
+				return "uuid.UUID"
 			case slices.Contains([]string{"page", "limit", "offset", "size", "page_size", "count"}, name):
 				return "int"
 			}

@@ -195,13 +195,14 @@ ALTER TABLE widgets DROP COLUMN name;
 
 import (
 	"testing"
+	"uuid"
 
 	"shopd/internal/features/widgets"
 	"shopd/internal/problems"
 )
 
 func TestStubAnswers501(t *testing.T) {
-	_, err := widgets.New(widgets.Deps{}).GetWidget(t.Context(), 1)
+	_, err := widgets.New(widgets.Deps{}).GetWidget(t.Context(), uuid.UUID{})
 	if p := problems.Mapper(nil)(err); p == nil || p.Status != 501 {
 		t.Fatalf("a stub's error maps to %+v, want a 501", p)
 	}
@@ -214,7 +215,7 @@ func TestStubAnswers501(t *testing.T) {
 	ops := read(t, filepath.Join(backend, "internal", "features", "gadgets", "operations.go"))
 	for _, want := range []string{
 		"func (o *Operations) CreateGadget(ctx context.Context, body models.Gadget) (*models.Gadget, error) { //nolint:revive // a stub until written",
-		"func (o *Operations) DeleteGadget(ctx context.Context, gadgetId int64) error { //nolint:revive // a stub until written",
+		"func (o *Operations) DeleteGadget(ctx context.Context, gadgetID uuid.UUID) error { //nolint:revive // a stub until written",
 	} {
 		if !strings.Contains(ops, want) {
 			t.Errorf("operations.go lacks %q:\n%s", want, ops)
