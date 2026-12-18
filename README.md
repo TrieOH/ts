@@ -7,7 +7,7 @@
 - **Spec-first, zero hand-written router glue**: `ts gen` bundles OpenAPI specs, runs `sqlc`, generates typed handlers/problems, and verifies that every error you return is declared.
 - **Interactive or scripted**: Run bare `ts` for a context-aware menu and guided prompts (`↑↓`, `Space`, `Enter`, `Esc` to go back, `Ctrl+C` cancels cleanly), or pass flags + `-y` for CI and scripts.
 - **Transactional by default**: If a scaffold or spec change fails validation, `ts` rolls everything back and leaves your working tree untouched.
-- **Monorepos or standalone microservices**: Start a multi-backend workspace (`api/<name>`, `services/<name>`) or scaffold a single standalone service right in `.`.
+- **One layout for one API or many**: `ts new app` makes the repo (`go.work`, `justfile`, `tools.versions`) with its first backend in `api/<name>`; add more with `ts new backend`.
 - **Fast**: Full `ts gen` + static error-flow verification runs in sub-second time.
 
 ---
@@ -67,16 +67,6 @@ ts gen                         # generates every backend in the repo
 just test                      # runs tests across all backends
 ```
 
-### Standalone / Polyrepo Microservice
-
-You don't need a `go.work` workspace to use `ts`. Inside any empty (or freshly `git init`'d) repo:
-
-```sh
-ts new backend .
-```
-
-Follow the prompts to pick the backend name and parts. This creates a self-contained Go module, `problems.yml`, `Dockerfile`, and `.gitignore` directly at the repo root.
-
 ---
 
 ## Modular Parts
@@ -102,9 +92,9 @@ ts add                 # interactively toggle additional parts inside any backen
 
 | Command | Description |
 | --- | --- |
-| `ts` | Context-aware interactive menu (adapts to empty dir, repo root, or inside a backend) |
+| `ts` | Interactive menu: outside an app it offers only `new app`; at the app root, `new backend`, gen and adding to a backend; inside a backend, the `add` commands and gen |
 | `ts new app` | Create a workspace repo with its first backend |
-| `ts new backend` | Add a backend to a monorepo, or run `ts new backend .` for a standalone service |
+| `ts new backend` | Add a backend to the app (run it inside an app) |
 | `ts add feature` | Scaffold a vertical feature slice (`models`, `ports`, `repo`, `operations`, `spec.yml`, migrations/queries) |
 | `ts add route` | Add an OpenAPI operation, stub its Go handler, and regenerate |
 | `ts add problem` | Declare a feature or shared RFC 9457 problem |

@@ -362,6 +362,8 @@ func workspace(t *testing.T) string {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(work, "go.work"), "go 1.27.5\n\nuse "+kit+"\n")
+	// A go.work and a justfile make an app, where backends go.
+	write(t, filepath.Join(work, "justfile"), "default:\n    @just --list\n")
 	return work
 }
 

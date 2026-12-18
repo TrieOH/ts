@@ -329,8 +329,9 @@ components:
 }
 
 func TestUndeclaredScopeSuggestionPassesProblemgen(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "shopd")
-	_, err := NewBackend(nil, root, BackendOptions{
+	w := testApp(t)
+	root := filepath.Join(w.Root, "api", "shopd")
+	_, err := NewBackend(w, root, BackendOptions{
 		Name:  "shopd",
 		Parts: Parts{Problems: true, Auth: true},
 	})

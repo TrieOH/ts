@@ -43,7 +43,7 @@ answers' defaults; -y takes them without asking.
   ts                                   pick what to do from a menu
   ts new app [dir]                     a repo with its first backend
       --backend B  --module M  --kit K  --problems --db --auth --jobs --email --cloudflare
-  ts new backend [dir]                 a backend, api/<name> by default ('.' for here; works without go.work)
+  ts new backend [dir]                 a backend in this app, api/<name> by default
       --name N  --module M  --kit K  --problems --db --auth --jobs --email --cloudflare
   ts add feature [name]                a feature with no routes yet
   ts add route [feature] [METHOD] [path]
@@ -198,14 +198,27 @@ func runCLI(args []string) error {
 		fmt.Println("ts " + tsVersion())
 		return nil
 	}
+	p, err := here()
+	if err != nil {
+		return err
+	}
+	if n := p.legacyNote(); n != "" {
+		fmt.Fprintln(os.Stderr, prompt.Dim("note: "+n))
+	}
 	if c.arg(0) == "gen" {
+		if len(c.pos) == 1 {
+			err = p.allowed(flowGen)
+			if err != nil {
+				return err
+			}
+		}
 		return genCmd(c.pos[1:], c.bools["spec-only"])
 	}
 	flow, init, err := c.request()
 	if err != nil {
 		return err
 	}
-	p, err := here()
+	err = p.allowed(flow)
 	if err != nil {
 		return err
 	}
@@ -222,7 +235,12 @@ func runCLI(args []string) error {
 	if err != nil {
 		return err
 	}
-	switch f := resolve(flow, a); f {
+	f := resolve(flow, a)
+	err = p.allowed(f)
+	if err != nil {
+		return err
+	}
+	switch f {
 	case flowHelp:
 		fmt.Println(usage)
 		return nil

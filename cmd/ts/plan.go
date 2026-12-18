@@ -66,8 +66,6 @@ func (p *place) plan(f flowName, a *prompt.Answers) []op {
 	switch a.Str("be") {
 	case optNew:
 		ops = append(ops, p.newBackendOp(p.newBackendDir(a), a.Str("nbName"), a.Str("nbModule"), a.Str("nbKit"), a.List("nbParts")))
-	case optNewApp:
-		ops = append(ops, p.newAppOp(a))
 	}
 	root, info := p.target(a)
 	switch f {
@@ -201,8 +199,8 @@ func (p *place) relTo(base, path string) string {
 	return r
 }
 
-// backendRun writes the Backend at dir (joining go.work above it if one
-// exists, or standalone otherwise), then generates and tidies it.
+// backendRun writes the Backend at dir, joins it to the app's go.work, pins
+// ts as its tool, then generates and tidies it.
 func (p *place) backendRun(dir, name, module, kit string, names []string) func(context.Context) error {
 	return func(ctx context.Context) error {
 		var parts scaffold.Parts

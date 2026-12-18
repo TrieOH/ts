@@ -56,6 +56,24 @@ type appData struct {
 	TSSrc   string // the ts module's folder (the kit's parent), relative to the repo (empty when using published kit)
 }
 
+// FindApp walks up from dir to the app around it: the first folder with
+// both the go.work and the justfile ts new app writes. An app is the outer
+// structure of every repo ts makes, even one with a single backend.
+func FindApp(dir string) (string, bool) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", false
+	}
+	for d := abs; ; d = filepath.Dir(d) {
+		if exists(filepath.Join(d, "go.work")) && exists(filepath.Join(d, "justfile")) {
+			return d, true
+		}
+		if filepath.Dir(d) == d {
+			return "", false
+		}
+	}
+}
+
 // FindKit finds a local kit checkout among the go.work modules around dir.
 func FindKit(dir string) (string, error) {
 	w, err := FindWorkspace(dir)
