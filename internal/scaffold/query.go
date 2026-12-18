@@ -84,6 +84,114 @@ func FeatureTable(root, feature string) bool {
 	return false
 }
 
+// HasQuery reports whether db/queries/<feature>.sql already declares name.
+func HasQuery(root, feature, name string) bool {
+	if root == "" || feature == "" || name == "" {
+		return false
+	}
+	src, err := os.ReadFile(filepath.Join(root, layout.QueriesDir, feature+".sql")) //nolint:gosec // the backend's own queries
+	if err != nil {
+		return false
+	}
+	return regexp.MustCompile(`(?m)^-- name:\s+` + regexp.QuoteMeta(name) + `\b`).Match(src)
+}
+
+// HasPortMethod reports whether ports/<feature>.go already declares method name.
+func HasPortMethod(root, feature, name string) bool {
+	if root == "" || feature == "" || name == "" {
+		return false
+	}
+	path := filepath.Join(root, "ports", feature+".go")
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+	if err != nil {
+		return false
+	}
+	found := false
+	ast.Inspect(file, func(n ast.Node) bool {
+		it, ok := n.(*ast.InterfaceType)
+		if !ok || it.Methods == nil {
+			return true
+		}
+		for _, m := range it.Methods.List {
+			for _, id := range m.Names {
+				if id.Name == name {
+					found = true
+					return false
+				}
+			}
+		}
+		return true
+	})
+	return found
+}
+
+// hasRepoMethod reports whether repoPath already declares (*Repo).name.
+func hasRepoMethod(repoPath, name string) bool {
+	file, err := parser.ParseFile(token.NewFileSet(), repoPath, nil, 0)
+	if err != nil {
+		return false
+	}
+	for _, d := range file.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if ok && fn.Recv != nil && fn.Name.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// WireExistingQuery adds the port method and waiting repo stub for a query
+// already declared in db/queries/<feature>.sql, skipping whichever already
+// exists. It returns the files it changed.
+func WireExistingQuery(root string, q Query) ([]string, error) {
+	err := CheckQueryName(q.Name)
+	if err != nil {
+		return nil, err
+	}
+	db, err := layout.HasDB(root)
+	if err != nil {
+		return nil, err
+	}
+	if !db {
+		return nil, errors.New("the db part is off: this backend has no " + layout.DBDir + "/ (ts add db)")
+	}
+	if q.Kind == "" {
+		q.Kind = DefaultQueryKind(q.Name)
+	}
+	if !slices.Contains([]string{QueryOne, QueryMany, QueryExec}, q.Kind) {
+		return nil, fmt.Errorf("query kind %q: one, many or exec", q.Kind)
+	}
+	module, err := layout.Module(root)
+	if err != nil {
+		return nil, err
+	}
+	d := buildFeatureData(q.Feature, module, true, false)
+	ports := filepath.Join(root, "ports", q.Feature+".go")
+	repo := filepath.Join(root, layout.FeaturesDir, q.Feature, "repo.go")
+	for _, p := range []string{ports, repo} {
+		if !exists(p) {
+			return nil, fmt.Errorf("%s doesn't exist: is %s a feature with the db part?", relTo(root, p), q.Feature)
+		}
+	}
+	sig := portSignature(q, d)
+	var changed []string
+	if !HasPortMethod(root, q.Feature, q.Name) {
+		err = addPortMethod(ports, d.Type+"Repo", q.Name+sig, module)
+		if err != nil {
+			return nil, err
+		}
+		changed = append(changed, relTo(root, ports))
+	}
+	if !hasRepoMethod(repo, q.Name) {
+		err = addRepoStub(repo, q.Name, sig, module)
+		if err != nil {
+			return nil, err
+		}
+		changed = append(changed, relTo(root, repo))
+	}
+	return changed, nil
+}
+
 // AddQuery writes q's skeleton at the end of db/queries/<feature>.sql (at
 // column 1, with @name params), the port method in ports/<feature>.go and a
 // repo method that answers 501 until ts gen --fix wires it to the query.

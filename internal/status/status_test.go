@@ -37,10 +37,12 @@ CREATE TABLE todos (
 ALTER TABLE todos DROP CONSTRAINT todos_gone;
 `)
 	write(t, at("db/migrations/002_empty.sql"), "-- +goose Up\n-- nothing yet\n\n-- +goose Down\n")
-	write(t, at("db/queries/todos.sql"), "-- name: GetTodo :one\nSELECT 1;\n")
+	write(t, at("db/queries/todos.sql"), "-- name: GetTodo :one\nSELECT 1;\n\n-- name: CountTodos :one\nSELECT count(*) FROM todos;\n")
 	write(t, at("db/queries/owners.sql"), "-- The owners queries.\n")
 	write(t, at("internal/sqlc/todos.sql.go"), "package sqlc\n\nfunc (q *Queries) GetTodo(ctx context.Context) error { return nil }\n\nfunc (q *Queries) ListTodos(ctx context.Context) error { return nil }\n")
 	write(t, at("internal/features/todos/repo.go"), "package todos\n\nfunc (r *Repo) List() { r.q.ListTodos(nil) }\n")
+	write(t, at("internal/features/todos/spec.yml"), "paths:\n  /todos/{id}:\n    get:\n      operationId: getTodo\n      x-problems: [not-implemented]\n")
+	write(t, at("internal/features/todos/operations.go"), "package todos\n\nfunc (o *Operations) GetTodo() error { //nolint:revive // a stub until written\n\treturn nil\n}\n")
 	write(t, at("models/todos.go"), "package models\n\ntype Todo struct{}\n\ntype Owner struct{ ID string }\n")
 	write(t, at(".example.env"), "APP_NAME=Todo # [required]\nAPI_URL=x\n")
 	write(t, at(".env"), "APP_NAME=Todo\n")
@@ -51,6 +53,9 @@ ALTER TABLE todos DROP CONSTRAINT todos_gone;
 		got = append(got, f.Check+": "+f.What)
 	}
 	for _, want := range []string{
+		"stub markers: 1 written operation carries stub markers",
+		"problems: getTodo lists not-implemented in x-problems, but the operation is written",
+		"queries: CountTodos isn't generated yet",
 		"queries: GetTodo is never called",
 		"constraints: todos_title_unique has no problem: a violation answers 500",
 		"migrations: db/migrations/002_empty.sql has no SQL yet",

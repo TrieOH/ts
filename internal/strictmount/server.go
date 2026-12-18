@@ -180,5 +180,5 @@ func writeServer(root, out string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(out, src, 0o600)
+	return os.WriteFile(out, src, 0o644) //nolint:gosec // generated Go source, readable like the rest of the tree
 }

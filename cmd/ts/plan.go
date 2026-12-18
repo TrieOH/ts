@@ -77,15 +77,8 @@ func (p *place) plan(f flowName, a *prompt.Answers) []op {
 		if a.Str("rFeature") == optNew {
 			ops = append(ops, featureOp(root, a.Str("rFeatName"), info))
 		}
-		if a.Str("rQuery") == "yes" {
-			kind := scaffold.QueryOne
-			switch {
-			case a.Str("rShape") == shapeList:
-				kind = scaffold.QueryMany
-			case a.Str("rMethod") == "DELETE" || a.Str("rResp") == "":
-				kind = scaffold.QueryExec
-			}
-			ops = append(ops, queryOp(root, scaffold.Query{Feature: featureOf(a), Name: exported(a.Str("rOp")), Kind: kind}))
+		if qop, ok := routeQueryOp(root, a); ok {
+			ops = append(ops, qop)
 		}
 		ops = append(ops, routeOp(root, a, info))
 	case flowQuery:
@@ -167,6 +160,7 @@ func (p *place) newAppOp(a *prompt.Answers) op {
 			if err != nil {
 				return err
 			}
+			runlog.Relocate(dir)
 			err = inner(ctx)
 			if err != nil {
 				return err
@@ -318,7 +312,7 @@ func featureOp(root, name string, info *scaffold.Info) op {
 			change{"+", portsPath, ""},
 			change{"+", queriesPath, ""})
 		if info.Parts.Problems {
-			changes = append(changes, change{"~", filepath.Join(root, layout.SpecFile), "x-shared-errors: Err" + modelType + "NotFound → not-found"})
+			changes = append(changes, change{"~", filepath.Join(root, layout.ProblemsFile), "x-shared-errors: Err" + modelType + "NotFound → not-found"})
 		}
 	}
 	actualMigPath := migPath
@@ -359,6 +353,53 @@ func featureOp(root, name string, info *scaffold.Info) op {
 			}
 		},
 		more: "workflow",
+	}
+}
+
+func routeQueryOp(root string, a *prompt.Answers) (op, bool) {
+	if a.Str("rQuery") != "yes" && a.Str("rQueryAlt") == "" {
+		return op{}, false
+	}
+	kind := scaffold.QueryOne
+	switch {
+	case a.Str("rShape") == shapeList:
+		kind = scaffold.QueryMany
+	case a.Str("rMethod") == "DELETE" || a.Str("rResp") == "":
+		kind = scaffold.QueryExec
+	}
+	feat := featureOf(a)
+	switch {
+	case a.Str("rQueryAlt") != "":
+		return queryOp(root, scaffold.Query{Feature: feat, Name: a.Str("rQueryAlt"), Kind: kind}), true
+	case scaffold.HasQuery(root, feat, exported(a.Str("rOp"))):
+		return wireQueryOp(root, scaffold.Query{Feature: feat, Name: exported(a.Str("rOp")), Kind: kind}), true
+	default:
+		return queryOp(root, scaffold.Query{Feature: feat, Name: exported(a.Str("rOp")), Kind: kind}), true
+	}
+}
+
+// wireQueryOp adds the port and waiting repo methods for a query already
+// declared in db/queries/<feature>.sql.
+func wireQueryOp(root string, q scaffold.Query) op {
+	return op{
+		title: "wire query " + q.Name,
+		changes: []change{
+			{"~", filepath.Join(root, "ports", q.Feature+".go"), "+ " + q.Name},
+			{"~", filepath.Join(root, layout.FeaturesDir, q.Feature, "repo.go"), "+ " + q.Name + ", waiting for ts gen --fix"},
+		},
+		keep: []string{root},
+		run: func(ctx context.Context) error {
+			err := prompt.Spin(ctx, "Wiring "+q.Name, func() error {
+				_, err := scaffold.WireExistingQuery(root, q)
+				return err
+			})
+			if err != nil {
+				return err
+			}
+			return generate(ctx, root)
+		},
+		next: []string{"ts gen --fix (it wires the repo and the operation to " + q.Name + ")"},
+		more: "queries",
 	}
 }
 
@@ -639,17 +680,14 @@ func routeOp(root string, a *prompt.Answers, info *scaffold.Info) op {
 					return err
 				}
 				stubbed = len(stubs) > 0
-				// Again, for the stub's handler and a new feature's newServer parameter.
-				err = gen.Prepare(ctx, root)
+				// Re-run only gluegen + strictmount for the stub's handler and
+				// a new feature's newServer parameter (no need to re-run sqlc).
+				err = gen.Handlers(root)
 				if err != nil {
 					return err
 				}
 				return wire(root)
 			})
-			if err != nil {
-				return err
-			}
-			err = prompt.Spin(ctx, "ts gen", func() error { return gen.Prepare(ctx, root) })
 			if err != nil {
 				return err
 			}
@@ -749,7 +787,6 @@ func problemOp(root string, a *prompt.Answers) op {
 	switch a.Str("pWhere") {
 	case "shared":
 		p.Shared, p.Slug = true, a.Str("pShared")
-		file = filepath.Join(root, layout.SpecFile)
 		note = "x-shared-errors: " + p.Error + " → " + p.Slug
 	case "feature":
 		p.Feature = a.Str("pFeature")

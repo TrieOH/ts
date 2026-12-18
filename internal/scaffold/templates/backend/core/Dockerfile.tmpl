@@ -1,7 +1,7 @@
 # Versions come from tools.versions: GO_VERSION as a build arg (compose and
 # the deploy workflow pass it), the codegen tools by sourcing the file.
 ARG GO_VERSION
-FROM golang:${GO_VERSION:?pass GO_VERSION from tools.versions: docker compose build does} AS builder
+FROM golang:${GO_VERSION:?set_GO_VERSION_from_tools.versions} AS builder
 ARG TARGETARCH
 WORKDIR /app
 {{- if .DB}}

@@ -29,11 +29,14 @@ import (
 	"github.com/TrieOH/ts/internal/scaffold"
 )
 
+var smokeStateDir string
+
 func TestSmoke(t *testing.T) {
 	_, err := exec.LookPath("sqlc")
 	if err != nil {
 		t.Fatal("the smoke test needs sqlc on PATH")
 	}
+	smokeStateDir = t.TempDir()
 	tsBin := filepath.Join(workDir(t), "ts")
 	run(t, ".", "go", "build", "-o", tsBin, "../../cmd/ts")
 
@@ -515,7 +518,11 @@ func runEnv(t *testing.T, dir string, env []string, name string, args ...string)
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), name, args...) //nolint:gosec // the test's own commands
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = os.Environ()
+	if smokeStateDir != "" {
+		cmd.Env = append(cmd.Env, "XDG_STATE_HOME="+smokeStateDir)
+	}
+	cmd.Env = append(cmd.Env, env...)
 	out, err := cmd.CombinedOutput()
 	line := filepath.Base(name) + " " + strings.Join(args, " ")
 	if err != nil {

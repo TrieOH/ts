@@ -491,7 +491,15 @@ func (p *place) routeSteps(a *prompt.Answers, root string, info *scaffold.Info) 
 	s = append(s, accessSteps(a, info)...)
 	s = append(s, answerSteps(a, feature, info, local)...)
 	if info.Parts.DB && feature != "" && a.Str("rFeature") != optNew {
-		s = append(s, prompt.Step{ID: "rQuery", Label: "Add a query for it?", Kind: prompt.Select, Default: func(a *prompt.Answers) any {
+		s = append(s, routeQuerySteps(a, root, feature)...)
+	}
+	return s
+}
+
+func routeQuerySteps(a *prompt.Answers, root, feature string) []prompt.Step {
+	qName := exported(a.Str("rOp"))
+	if !scaffold.HasQuery(root, feature, qName) {
+		return []prompt.Step{{ID: "rQuery", Label: "Add a query for it?", Kind: prompt.Select, Default: func(a *prompt.Answers) any {
 			// The skeleton reads the feature's table: offer it once it exists.
 			if scaffold.FeatureTable(root, feature) && scaffold.QueryVerb(exported(a.Str("rOp"))) != "" {
 				return "yes"
@@ -503,14 +511,39 @@ func (p *place) routeSteps(a *prompt.Answers, root string, info *scaffold.Info) 
 				{Value: "yes", Label: "Yes", Hint: n + " in db/queries/" + feature + ".sql, its port and repo methods; ts gen --fix wires them"},
 				{Value: "no", Label: "No"},
 			}
-		}})
+		}}}
+	}
+	s := []prompt.Step{{ID: "rQuery", Label: "Query " + qName + " already exists — wire it?", Kind: prompt.Select, Default: func(*prompt.Answers) any {
+		if scaffold.HasPortMethod(root, feature, qName) {
+			return "no"
+		}
+		return "yes"
+	}, Options: func(*prompt.Answers) []prompt.Option {
+		return []prompt.Option{
+			{Value: "yes", Label: "Yes", Hint: "add " + qName + " to ports/" + feature + ".go and repo.go; ts gen --fix wires them"},
+			{Value: "no", Label: "No", Hint: "pick another query name, or none"},
+		}
+	}}}
+	if a.Str("rQuery") == "no" {
+		s = append(s, prompt.Step{ID: "rQueryAlt", Label: "Another query", Kind: prompt.Text, Optional: true, Default: def(""),
+			Validate: func(v string, _ *prompt.Answers) string {
+				err := scaffold.CheckQueryName(v)
+				if err != nil {
+					return strings.TrimPrefix(err.Error(), fmt.Sprintf("query name %q: ", v))
+				}
+				if scaffold.HasQuery(root, feature, v) {
+					return v + " is already declared in db/queries/" + feature + ".sql"
+				}
+				return ""
+			},
+			Hint: hint("name a new query for db/queries/" + feature + ".sql, or ⏎ for none")})
 	}
 	return s
 }
 
 // querySteps asks ts add query's questions: the feature, the name, the
 // kind, and whether to add the route that calls it.
-func querySteps(_ *prompt.Answers, _ string, info *scaffold.Info) []prompt.Step {
+func querySteps(_ *prompt.Answers, root string, info *scaffold.Info) []prompt.Step {
 	return []prompt.Step{
 		{ID: "qFeature", Label: "Feature", Kind: prompt.Select, Required: "the feature", Options: func(*prompt.Answers) []prompt.Option {
 			opts := make([]prompt.Option, 0, len(info.Features))
@@ -519,10 +552,13 @@ func querySteps(_ *prompt.Answers, _ string, info *scaffold.Info) []prompt.Step 
 			}
 			return opts
 		}},
-		{ID: "qName", Label: "Query name", Kind: prompt.Text, Validate: func(v string, _ *prompt.Answers) string {
+		{ID: "qName", Label: "Query name", Kind: prompt.Text, Validate: func(v string, a *prompt.Answers) string {
 			err := scaffold.CheckQueryName(v)
 			if err != nil {
 				return strings.TrimPrefix(err.Error(), fmt.Sprintf("query name %q: ", v))
+			}
+			if f := a.Str("qFeature"); f != "" && scaffold.HasQuery(root, f, v) {
+				return v + " is already declared in db/queries/" + f + ".sql"
 			}
 			return ""
 		}, Hint: hint("Get…, List…, Create…, Update… or Delete… shape its skeleton, like ListTodos")},

@@ -85,6 +85,12 @@ migrate SVC ACTION="up":
       *) echo "unsupported goose action: {{ACTION}} (use up or status)" >&2; exit 2 ;;
     esac
     dir=$(just _dir "{{SVC}}")
+    shopt -s nullglob
+    migrations=("$dir/db/migrations"/*.sql)
+    if [ ${#migrations[@]} -eq 0 ]; then
+        echo "no migrations in $dir/db/migrations yet"
+        exit 0
+    fi
     [ -f "$dir/.env" ] || { echo "$dir/.env is missing: cp $dir/.example.env $dir/.env and fill it in" >&2; exit 2; }
     prefix=$(grep -oE '^[A-Z0-9]+_POSTGRES_USER=' "$dir/.example.env" | head -1 | sed 's/_POSTGRES_USER=$//')
     [ -n "$prefix" ] || { echo "$dir/.example.env has no <PREFIX>_POSTGRES_USER: is the db part on?" >&2; exit 2; }

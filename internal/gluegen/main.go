@@ -88,7 +88,7 @@ func run(dir string, compare bool) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", f.name, err)
 		}
-		err = os.WriteFile(filepath.Join(f.dir, genFile), src, 0o600)
+		err = os.WriteFile(filepath.Join(f.dir, genFile), src, 0o644) //nolint:gosec // generated Go source, readable like the rest of the tree
 		if err != nil {
 			return err
 		}

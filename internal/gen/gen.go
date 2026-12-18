@@ -227,7 +227,14 @@ func Prepare(ctx context.Context, root string) error {
 	if err != nil {
 		return fmt.Errorf("require %s: %w", oapiRuntimeModule, err)
 	}
-	err = Step("gluegen", func() error { return gluegen.Run(root, false) })
+	return Handlers(root)
+}
+
+// Handlers runs gluegen and strictmount on the Backend at root (without
+// re-running sqlc, problemgen or oapi-codegen).
+func Handlers(root string) error {
+	at := func(rel string) string { return filepath.Join(root, rel) }
+	err := Step("gluegen", func() error { return gluegen.Run(root, false) })
 	if err != nil {
 		return fmt.Errorf("gluegen: %w", err)
 	}

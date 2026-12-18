@@ -101,7 +101,7 @@ func cut(file string, rs [][2]int) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(file, out, 0o600) //nolint:gosec // codegen step; the path is the build's own
+	return os.WriteFile(file, out, 0o644) //nolint:gosec // codegen step; source, readable like the rest of the tree
 }
 
 // onlyPlainHandlers reports whether a file holds nothing but

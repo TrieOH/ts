@@ -102,6 +102,39 @@ func TestAddQueryAndWire(t *testing.T) {
 	wireAfterSQLC(t, root)
 }
 
+func TestWireExistingQuery(t *testing.T) {
+	root := queryBackend(t)
+	sqlPath := filepath.Join(root, "db/queries/todos.sql")
+	err := os.WriteFile(sqlPath, []byte("-- name: GetTodo :one\nSELECT * FROM todos WHERE id = @id;\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !HasQuery(root, "todos", "GetTodo") || HasQuery(root, "todos", "ListTodos") {
+		t.Error("HasQuery should find GetTodo only")
+	}
+	if HasPortMethod(root, "todos", "GetTodo") {
+		t.Error("HasPortMethod should be false before wiring")
+	}
+	changed, err := WireExistingQuery(root, Query{Feature: "todos", Name: "GetTodo", Kind: QueryOne})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changed) != 2 {
+		t.Errorf("changed = %v, want ports and repo", changed)
+	}
+	if !HasPortMethod(root, "todos", "GetTodo") {
+		t.Error("HasPortMethod should be true after wiring")
+	}
+	// Idempotent: a second call should not duplicate methods.
+	changed2, err := WireExistingQuery(root, Query{Feature: "todos", Name: "GetTodo", Kind: QueryOne})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changed2) != 0 {
+		t.Errorf("second WireExistingQuery changed %v, want none", changed2)
+	}
+}
+
 // wireAfterSQLC writes what sqlc writes once the SQL is filled in, and
 // checks what WireQueries proposes.
 func wireAfterSQLC(t *testing.T, root string) {

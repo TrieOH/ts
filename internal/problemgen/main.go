@@ -86,7 +86,7 @@ func Run(specPath, specOut, goOut string) error {
 	if err != nil {
 		return err
 	}
-	err = os.WriteFile(specOut, spec, 0o600)
+	err = os.WriteFile(specOut, spec, 0o644) //nolint:gosec // generated spec, readable like the rest of the tree
 	if err != nil {
 		return err
 	}
@@ -109,7 +109,7 @@ func Run(specPath, specOut, goOut string) error {
 	if err != nil {
 		return err
 	}
-	err = os.WriteFile(goOut, src, 0o600)
+	err = os.WriteFile(goOut, src, 0o644) //nolint:gosec // generated Go source, readable like the rest of the tree
 	if err != nil {
 		return err
 	}
@@ -161,7 +161,7 @@ func writeErrs(path string, src []byte) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, src, 0o600)
+	return os.WriteFile(path, src, 0o644) //nolint:gosec // generated Go source, readable like the rest of the tree
 }
 
 // writeRoutes renders the route list the Backend's Worker checks before it

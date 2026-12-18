@@ -156,8 +156,54 @@ func Command(dir, name string, args []string, err error) {
 	current.printf("$ (cd %s && %s %s)  exit %d\n", dir, name, strings.Join(args, " "), code)
 }
 
-// Finish records how the run ended, with err's whole chain, and closes
-// the log. It returns the log's path.
+// Relocate moves the current run's log into the state folder of root (used
+// when ts new app creates a project outside any existing one).
+func Relocate(root string) {
+	l := current
+	if l == nil {
+		return
+	}
+	dir, err := ProjectDir(root)
+	if err != nil || dir == l.dir {
+		return
+	}
+	runs := filepath.Join(dir, "runs")
+	if os.MkdirAll(runs, 0o700) != nil {
+		return
+	}
+	oldPath, oldDir := l.Path, l.dir
+	name := filepath.Base(oldPath)
+	newPath := filepath.Join(runs, name)
+	_ = l.f.Close()
+	if os.Rename(oldPath, newPath) != nil {
+		f, err := os.OpenFile(oldPath, os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec // ts's own state folder
+		if err == nil {
+			l.f = f
+		}
+		return
+	}
+	f, err := os.OpenFile(newPath, os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec // ts's own state folder
+	if err != nil {
+		current = nil
+		return
+	}
+	l.f, l.Path, l.dir = f, newPath, dir
+	latest := filepath.Join(dir, "latest.log")
+	_ = os.Remove(latest)
+	_ = os.Symlink(filepath.Join("runs", name), latest)
+	prune(runs)
+	// Clean up the previous project folder if this run was its only entry.
+	oldLatest := filepath.Join(oldDir, "latest.log")
+	target, err := os.Readlink(oldLatest)
+	if err == nil && target == filepath.Join("runs", name) {
+		_ = os.Remove(oldLatest)
+	}
+	_ = os.Remove(filepath.Join(oldDir, "runs"))
+	_ = os.Remove(oldDir)
+}
+
+// Finish records how the run ended and closes the log. It returns the log's
+// path.
 func Finish(err error) string {
 	l := current
 	if l == nil {
@@ -167,10 +213,7 @@ func Finish(err error) string {
 	if err == nil {
 		l.printf("\n== done\n")
 	} else {
-		l.printf("\n== error\n")
-		for e := err; e != nil; e = errors.Unwrap(e) {
-			l.printf("%s\n", e.Error())
-		}
+		l.printf("\n== error\n%s\n", err.Error())
 	}
 	_ = l.f.Close()
 	return l.Path

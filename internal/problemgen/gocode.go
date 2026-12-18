@@ -72,7 +72,7 @@ func Mapper(app fp.ErrorMapper) fp.ErrorMapper {
 	return m
 }
 
-// shared maps the lib errors every backend answers alike. A batch's items
+// shared maps the kit errors every backend answers alike. A batch's items
 // go through the whole mapper m.
 func shared(err error, m fp.ErrorMapper) *fp.Problem {
 	var (
@@ -112,7 +112,7 @@ type sentinel struct {
 	problem func(detail string) *fp.Problem
 }
 
-// sharedSentinels are the lib's named errors, each answered by its shared
+// sharedSentinels are the kit's named errors, each answered by its shared
 // problem with its own text as the detail.
 var sharedSentinels = []sentinel{
 	{database.ErrNotFound, NotFound},
@@ -262,7 +262,7 @@ func (b *bundler) errsSource() ([]byte, error) {
 	}
 	if len(b.sharedErrors) > 0 {
 		s.WriteString("\n// The named errors the backend answers with a shared problem\n")
-		s.WriteString("// (x-shared-errors): repos join a not-found one with lib/database's\n")
+		s.WriteString("// (x-shared-errors): repos join a not-found one with kit/database's\n")
 		s.WriteString("// ErrNotFound, and a check constraint's with its class.\n")
 		s.WriteString("var (\n")
 		for _, e := range b.sharedErrors {

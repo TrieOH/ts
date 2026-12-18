@@ -25,10 +25,13 @@ func TestLogKeepsAnswersOutputAndError(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := string(raw)
-	for _, want := range []string{"ts v1.2.3", "argv: add route --detail API_KEY=[redacted]", "rOp = listTodos", "dbPassword = [redacted]", "-- sqlc (failed: sqlc exited with 1", "boom", "TODO_POSTGRES_PASSWORD=[redacted]", "== error\ntodo: sqlc exited with 1\nsqlc exited with 1"} {
+	for _, want := range []string{"ts v1.2.3", "argv: add route --detail API_KEY=[redacted]", "rOp = listTodos", "dbPassword = [redacted]", "-- sqlc (failed: sqlc exited with 1", "boom", "TODO_POSTGRES_PASSWORD=[redacted]", "== error\ntodo: sqlc exited with 1\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("log lacks %q:\n%s", want, got)
 		}
+	}
+	if strings.Count(got, "sqlc exited with 1") != 2 {
+		t.Errorf("wrapped error duplicated in log:\n%s", got)
 	}
 	if strings.Contains(got, "hunter2") || strings.Contains(got, "=secret") || strings.Contains(got, "abc") {
 		t.Errorf("a secret reached the log:\n%s", got)
@@ -44,6 +47,24 @@ func TestLogKeepsAnswersOutputAndError(t *testing.T) {
 	runs, err := Runs(project)
 	if err != nil || len(runs) != 1 || runs[0] != path {
 		t.Errorf("Runs = %v, %v", runs, err)
+	}
+}
+
+func TestRelocateMovesLogToNewProject(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	parent := filepath.Join(t.TempDir(), "Projects")
+	app := filepath.Join(parent, "my-app")
+	Start(parent, "v1.2.3", "new app", []string{"new", "app"})
+	Relocate(app)
+	path := Finish(nil)
+	appDir, _ := ProjectDir(app)
+	if !strings.HasPrefix(path, appDir+string(filepath.Separator)) {
+		t.Errorf("relocated path %s not under %s", path, appDir)
+	}
+	parentDir, _ := ProjectDir(parent)
+	_, err := os.Stat(parentDir)
+	if !os.IsNotExist(err) {
+		t.Errorf("old project dir %s still exists", parentDir)
 	}
 }
 

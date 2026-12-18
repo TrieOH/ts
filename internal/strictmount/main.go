@@ -55,7 +55,7 @@ func Mount(r chi.Router, s StrictServerInterface, chains map[string][]func(http.
 // Run writes the Mount glue to mountOut and the server type to serverOut,
 // for the Backend at root.
 func Run(root, mountOut, serverOut string) error {
-	err := os.WriteFile(mountOut, []byte(source), 0o600)
+	err := os.WriteFile(mountOut, []byte(source), 0o644) //nolint:gosec // generated Go source, readable like the rest of the tree
 	if err != nil {
 		return err
 	}
