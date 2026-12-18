@@ -13,6 +13,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strings"
 
 	"golang.org/x/mod/modfile"
 
@@ -219,23 +221,47 @@ func writeEmptySQLC(root string) error {
 	return nil
 }
 
+// nameLine matches a sqlc annotation, indented or not: sqlc only sees one
+// that starts at column 1.
+var nameLine = regexp.MustCompile(`(?m)^([ \t]*)-- name:`)
+
 // hasQueries reports whether any file in the queries folder declares a
-// query.
+// query. An indented annotation is an error naming its file and line:
+// sqlc skips it and fails with "no queries contained in paths".
 func hasQueries(root string) (bool, error) {
 	files, err := filepath.Glob(filepath.Join(root, layout.QueriesDir, "*.sql"))
 	if err != nil {
 		return false, err
 	}
+	found := false
+	var indented []string
 	for _, f := range files {
 		src, err := os.ReadFile(f) //nolint:gosec // the Backend's own queries
 		if err != nil {
 			return false, err
 		}
-		if bytes.Contains(src, []byte("-- name:")) {
-			return true, nil
+		for _, m := range nameLine.FindAllSubmatchIndex(src, -1) {
+			if m[3] > m[2] {
+				line := bytes.Count(src[:m[0]], []byte("\n")) + 1
+				indented = append(indented, fmt.Sprintf("%s:%d", relTo(root, f), line))
+				continue
+			}
+			found = true
 		}
 	}
-	return false, nil
+	if len(indented) > 0 {
+		return false, fmt.Errorf("sqlc: `-- name:` must start at column 1 for sqlc to see it:\n  %s", strings.Join(indented, "\n  "))
+	}
+	return found, nil
+}
+
+// relTo is path relative to root, or path when it isn't below it.
+func relTo(root, path string) string {
+	r, err := filepath.Rel(root, path)
+	if err != nil {
+		return path
+	}
+	return r
 }
 
 // requireRuntime adds the modules oapi-codegen's bindings import (chi and,

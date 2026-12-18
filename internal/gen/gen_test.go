@@ -96,3 +96,27 @@ func TestNoticesADirectGoogleUUID(t *testing.T) {
 		}
 	}
 }
+
+func TestHasQueriesRefusesIndentedAnnotations(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, layout.QueriesDir, "a.sql"), "  -- name: GetTodo :one\nSELECT 1;\n")
+	write(t, filepath.Join(root, layout.QueriesDir, "b.sql"), "-- name: ListTodos :many\nSELECT 1;\n\n\t-- name: CountTodos :one\nSELECT 1;\n")
+	_, err := hasQueries(root)
+	if err == nil {
+		t.Fatal("indented annotations: want an error")
+	}
+	for _, want := range []string{"column 1", filepath.Join(layout.QueriesDir, "a.sql") + ":1", filepath.Join(layout.QueriesDir, "b.sql") + ":4"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q lacks %q", err, want)
+		}
+	}
+}
+
+func TestHasQueriesAtColumnOne(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, layout.QueriesDir, "a.sql"), "-- comment\n-- name: GetTodo :one\nSELECT 1;\n")
+	found, err := hasQueries(root)
+	if err != nil || !found {
+		t.Fatalf("hasQueries = %v, %v; want true, nil", found, err)
+	}
+}
