@@ -4,8 +4,8 @@ Go Backends made with `ts`: each one is a folder in `api/`, starting with `api/[
 
 ## What you need
 
-- Go and [just](https://just.systems).
-- With the db part: [sqlc](https://sqlc.dev) for `just gen`, and a Postgres to run against.
+- Go, [just](https://just.systems) and Docker (with compose): `just run` starts each backend, and its Postgres, from `compose.yml`.
+- With the db part: [sqlc](https://sqlc.dev) for `just gen`.
 - With the cloudflare part: pnpm, for the Worker in `api/<name>/cloudflare`.
 [[- if .TSSrc]]
 - A ts checkout at `[[.TSSrc]]` (more below).
@@ -14,18 +14,21 @@ Go Backends made with `ts`: each one is a folder in `api/`, starting with `api/[
 ## First run
 
 ```sh
-cp api/[[.Backend]]/.example.env api/[[.Backend]]/.env   # then fill it in
+cp api/[[.Backend]]/.example.env api/[[.Backend]]/.env   # then fill it in (with the db part, at least the Postgres password)
 just run [[.Backend]]
 ```
 
-The Backend answers `GET /health` and serves its OpenAPI spec at `GET /docs/openapi.yml` (on `PORT`, 8080 by default).
+`just run` builds the backend's image, starts its Postgres and applies `db/migrations/` first when it has the db part, then serves it on `127.0.0.1:8080`: `GET /health`, and its OpenAPI spec at `GET /docs/openapi.yml`. `just up` starts every backend.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
 | `just gen` | Generates every Backend (sqlc, the bundled spec, the problems package, the bindings and their glue). Run it after changing a spec, a problems file or a query. |
-| `just run <name>` | Runs a Backend with its `.env`. |
+| `just run <name>` | Runs a backend in compose, its database started and migrated first. |
+| `just up` / `just down` | Starts / stops every backend in compose. |
+| `just db <name>` | Starts a backend's Postgres (`<name>-db`) and migrates it. |
+| `just migrate <name> [up\|status]` | Applies (or lists) a backend's migrations with goose, pinned in `tools.versions`. |
 | `just test` | Runs every Backend's Go tests. |
 | `just tidy` | Runs `go mod tidy` in every Backend. |
 | `just new-backend <name> [--db ...]` | Makes another Backend in `api/` (or at a custom path like `services/orders`). |
@@ -35,6 +38,8 @@ The Backend answers `GET /health` and serves its OpenAPI spec at `GET /docs/open
 
 - `api/<name>/`: a Backend. `api-spec.yml` is its root spec, each feature lives in `internal/features/<feature>/` with its own `spec.yml`, and `internal/app/build.go` wires them.
 - `api/problems.yml`: the problems every Backend shares (with the problems part).
+- `compose.yml`: the local dev stack, each backend and its Postgres. `ts new backend` and `ts add db` add to it.
+- `tools.versions`: every pinned tool version (Go, sqlc, goose, golangci-lint); the justfile and the Dockerfiles read it.
 [[- if .Kit]]
 - `go.work`: the workspace. It lists every Backend and the kit.
 

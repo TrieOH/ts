@@ -1,6 +1,6 @@
 // Package postgres is the kit module for a Backend's own Postgres database:
 // the pool, the tx runner, and the named errors repos surface on a
-// constraint violation. It never migrates: `just <svc>-goose` owns the schema.
+// constraint violation. It never migrates: `just migrate <svc>` owns the schema.
 package postgres
 
 import (

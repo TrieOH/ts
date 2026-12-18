@@ -139,6 +139,7 @@ func NewApp(dir, kit, backend string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	files[ComposeFile] = []byte(composeHeader)
 	return writeFiles(dir, files)
 }
 

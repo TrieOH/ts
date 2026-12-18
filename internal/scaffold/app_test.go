@@ -59,7 +59,7 @@ func TestNewAppWritesAWorkspaceUsingTheKit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{".gitignore", "README.md", "go.work", "justfile", "tools.versions"}
+	want := []string{".gitignore", "README.md", "compose.yml", "go.work", "justfile", "tools.versions"}
 	if !slices.Equal(files, want) {
 		t.Errorf("wrote %v, want %v", files, want)
 	}
@@ -134,7 +134,7 @@ func TestNewAppPublishedKitByDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{".gitignore", "README.md", "go.work", "justfile", "tools.versions"}
+	want := []string{".gitignore", "README.md", "compose.yml", "go.work", "justfile", "tools.versions"}
 	if !slices.Equal(files, want) {
 		t.Errorf("wrote %v, want %v", files, want)
 	}

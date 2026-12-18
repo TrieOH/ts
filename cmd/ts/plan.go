@@ -173,7 +173,7 @@ func (p *place) newBackendOp(dir, name, module, kit string, parts []string) op {
 	}
 	keep := []string{dir}
 	if p.ws != nil {
-		keep = append(keep, filepath.Join(p.ws.Root, "go.work"), filepath.Join(p.ws.Root, "go.work.sum"))
+		keep = append(keep, filepath.Join(p.ws.Root, "go.work"), filepath.Join(p.ws.Root, "go.work.sum"), filepath.Join(p.ws.Root, scaffold.ComposeFile))
 		dockerfiles, _ := filepath.Glob(filepath.Join(p.ws.Root, "*", "*", "Dockerfile"))
 		keep = append(keep, dockerfiles...)
 	}
@@ -186,7 +186,13 @@ func (p *place) newBackendOp(dir, name, module, kit string, parts []string) op {
 	}
 	changes := []change{{"+", dir + "/", backendNote(parts)}}
 	if p.ws != nil {
-		changes = append(changes, change{"~", filepath.Join(p.ws.Root, "go.work"), "use ./" + filepath.ToSlash(p.relTo(p.ws.Root, dir))})
+		compose := "+ " + name
+		if slices.Contains(parts, "db") {
+			compose += " and " + name + "-db"
+		}
+		changes = append(changes,
+			change{"~", filepath.Join(p.ws.Root, "go.work"), "use ./" + filepath.ToSlash(p.relTo(p.ws.Root, dir))},
+			change{"~", filepath.Join(p.ws.Root, scaffold.ComposeFile), compose})
 	}
 	return op{title: "new backend " + name, changes: changes, keep: keep, run: p.backendRun(dir, name, module, kit, parts), next: next}
 }
@@ -228,14 +234,16 @@ func (p *place) backendRun(dir, name, module, kit string, names []string) func(c
 		if err != nil {
 			return err
 		}
-		if w != nil {
-			err = prompt.Spin(ctx, "Joining go.work", func() error {
-				_, err := joinWorkspace(ctx, w, dir)
-				return err
-			})
+		err = prompt.Spin(ctx, "Joining go.work and compose.yml", func() error {
+			_, err := joinWorkspace(ctx, w, dir)
 			if err != nil {
 				return err
 			}
+			_, err = scaffold.AddToCompose(w.Root, dir, name, parts.DB)
+			return err
+		})
+		if err != nil {
+			return err
 		}
 		err = pinTool(ctx, dir)
 		if err != nil {
@@ -692,8 +700,13 @@ func partsOp(root string, parts []string) op {
 		changes = append(changes, change{"+", filepath.Join(root, files[n]), partHints[n]})
 	}
 	changes = append(changes, change{"~", filepath.Join(root, "cmd", "…", "main.go"), "internal/config, Build, api-spec.yml, .example.env"})
+	keep := []string{root}
+	if app, ok := scaffold.FindApp(root); ok && slices.Contains(parts, "db") {
+		changes = append(changes, change{"~", filepath.Join(app, scaffold.ComposeFile), "+ " + layout.Name(root) + "-db"})
+		keep = append(keep, filepath.Join(app, scaffold.ComposeFile))
+	}
 	var notes []string
-	o := op{title: "parts " + strings.Join(parts, ", "), changes: changes, keep: []string{root}, notes: func() []string { return notes }}
+	o := op{title: "parts " + strings.Join(parts, ", "), changes: changes, keep: keep, notes: func() []string { return notes }}
 	o.run = func(ctx context.Context) error {
 		for _, n := range parts {
 			err := prompt.Spin(ctx, "Turning on "+n, func() error {

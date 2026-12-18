@@ -273,6 +273,15 @@ func (a *adder) db() error {
 		return err
 	}
 	a.dockerfileSQLC()
+	if app, ok := FindApp(a.root); ok {
+		changed, err := AddDBToCompose(app, a.root, a.d.Name)
+		if err != nil {
+			return err
+		}
+		if changed != "" {
+			a.edited(filepath.Join("..", "..", ComposeFile))
+		}
+	}
 	a.workerNote("the Postgres secrets ("+a.d.EnvPrefix+"POSTGRES_HOST, _PORT, _DB, _USER, _PASSWORD)", "")
 	return nil
 }
