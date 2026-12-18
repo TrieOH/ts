@@ -348,7 +348,7 @@ func readSchema(dir string) (map[string]constraintDecl, error) {
 	slices.Sort(names)
 	out := map[string]constraintDecl{}
 	for _, name := range names {
-		raw, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // the Backend's own migrations
+		raw, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // the backend's own migrations
 		if err != nil {
 			return nil, err
 		}

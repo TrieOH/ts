@@ -2,9 +2,12 @@ package database
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // fakeTx satisfies pgx.Tx by embedding the interface (methods never called —
@@ -67,5 +70,20 @@ func TestWithoutTx_PreservesValuesAndCancellation(t *testing.T) {
 	err := clean.Err()
 	if err != context.Canceled {
 		t.Fatalf("WithoutTx must preserve cancellation: got %v, want context.Canceled", err)
+	}
+}
+
+func TestSchemaErrorHint(t *testing.T) {
+	dbe := NewErrorHandler(ErrNotFound)
+	for _, code := range []string{"42P01", "42703"} {
+		pg := &pgconn.PgError{Code: code, Message: "relation \"todos\" does not exist"}
+		err := dbe(pg)
+		var se *SchemaError
+		if !errors.As(err, &se) || !strings.Contains(err.Error(), "pending migrations? run just migrate") {
+			t.Errorf("%s: %v, want a SchemaError with the hint", code, err)
+		}
+		if !errors.Is(err, pg) {
+			t.Errorf("%s: the PgError should stay in the chain", code)
+		}
 	}
 }

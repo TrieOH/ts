@@ -2,6 +2,7 @@ package validator
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -18,5 +19,40 @@ func TestValidateBuildsTheValidatorOnFirstUse(t *testing.T) {
 	}
 	if Validate(input{Name: "ada"}) != nil {
 		t.Fatal("a valid input failed")
+	}
+}
+
+type priority string
+
+func (p priority) Valid() bool      { return p == "low" || p == "high" }
+func (p priority) Values() []string { return []string{"low", "high"} }
+
+func TestValidateRefusesInvalidEnums(t *testing.T) {
+	type item struct {
+		P priority `json:"p"`
+	}
+	type body struct {
+		Priority *priority `json:"priority"`
+		Default  priority  `json:"default"`
+		Items    []item    `json:"items"`
+	}
+	bad := priority("urgent")
+	err := Validate(&body{Priority: &bad, Items: []item{{P: "low"}, {P: "nope"}}})
+	var ve *Error
+	if !errors.As(err, &ve) {
+		t.Fatalf("Validate = %v, want a validation error", err)
+	}
+	got := make([]string, 0, len(ve.Fields))
+	for _, f := range ve.Fields {
+		got = append(got, f.Field+": "+f.Message)
+	}
+	want := []string{"priority: must be one of: low, high", "items[1].p: must be one of: low, high"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("fields = %q, want %q", got, want)
+	}
+	good := priority("high")
+	err = Validate(&body{Priority: &good})
+	if err != nil {
+		t.Errorf("valid and unset enums: %v", err)
 	}
 }

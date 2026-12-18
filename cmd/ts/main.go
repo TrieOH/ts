@@ -13,13 +13,19 @@
 //	                                   a shared one
 //	ts add migration [name]            the next goose migration
 //	ts add [part...]                   turn parts on in an existing Backend
-//	ts gen [--spec-only] [dir...]      generate each Backend: the one you're
+//	ts gen [--spec-only] [--fix] [dir...]
+//	                                   generate each Backend: the one you're
 //	                                   in, or every Backend below the current
-//	                                   folder; or the ones named
+//	                                   folder; or the ones named. --fix
+//	                                   proposes the x-problems fixes
+//	ts clean [dir...]                  strip the stub markers from written
+//	                                   operations, after showing the diff
 //	ts version                         show ts's version
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -29,10 +35,15 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TrieOH/ts/internal/edits"
 	"github.com/TrieOH/ts/internal/gen"
+	"github.com/TrieOH/ts/internal/gluegen"
 	"github.com/TrieOH/ts/internal/layout"
+	"github.com/TrieOH/ts/internal/problemgen"
 	"github.com/TrieOH/ts/internal/prompt"
+	"github.com/TrieOH/ts/internal/runlog"
 	"github.com/TrieOH/ts/internal/scaffold"
+	"github.com/TrieOH/ts/internal/status"
 )
 
 const usage = `usage: ts [command] [args] [flags]
@@ -41,31 +52,26 @@ Every command asks for what's missing. Its arguments and flags become the
 answers' defaults; -y takes them without asking.
 
   ts                                   pick what to do from a menu
-  ts new app [dir]                     a repo with its first backend
-      --backend B  --module M  --kit K  --problems --db --auth --jobs --email --cloudflare
-  ts new backend [dir]                 a backend, api/<name> by default ('.' for here; works without go.work)
-      --name N  --module M  --kit K  --problems --db --auth --jobs --email --cloudflare
+  ts new app [dir]                     a repo (the app) with its first backend
+  ts new backend [dir]                 another backend in this app
   ts add feature [name]                a feature with no routes yet
   ts add route [feature] [METHOD] [path]
-      path: /widgets/{widget_id}, and ?name&other for query params
-      --op name  --description D  --body Schema|none  --response Schema|none
-      --one  --list (answers {items: [...]})  --optional (204 when there's nothing)
-      --status 200|201|202|204  --tag T
-      --param name=type[@import]       a path param's type
-      --query name=type[,required]     a query param (repeatable)
-      --security default|public|scheme[,scheme]  --scope S  --cache
-      types: string int int64 int32 float64 bool uuid.UUID time.Time []T,
-             schema:Name, param:SharedParam, or any Go type (with @import)
-  ts add problem [slug]
-      --status N  --title T  --detail TEXT  --error ErrX  --feature F
-      --shared (answer --error with the shared problem <slug>)  --constraint C
-  ts add migration [name]
-  ts add [part...]                     problems db auth jobs email cloudflare
-  ts gen [--spec-only] [dir...]        the backend you're in, or all below
+                                       an operation, its stub and its handler
+  ts add problem [slug]                a problem, or an error a shared one answers
+  ts add migration [name]              the next goose migration
+  ts add query [feature] [Name]        a query skeleton, its port and repo methods
+  ts add [part...]                     turn parts on: problems db auth jobs email cloudflare
+  ts gen [--fix] [dir...]              generate the backend you're in, or all below
+  ts clean [dir...]                    strip stub markers from written operations
+  ts status [--json] [dir...]          what's left or wrong in this app (read-only)
+  ts log [-n N] [--path]               ts's log of the latest run here (answers, tools' output, errors)
   ts version                           show ts's version
-  ts help [topic]                      this help, or a guide for a topic
+  ts help [topic|command]              this help, a guide, or a command's page
 
-  Topics: models, migrations, queries, ports, repo, operations, spec, problems, parts
+  ts help <command> (or ts <command> --help) shows its flags, what ts
+  writes and what's left for you, e.g. ts help add route.
+
+  Topics: workflow, env, routes, features, models, migrations, queries, ports, repo, operations, spec, problems, parts
 
   -y, --yes      never ask: take the arguments, flags and defaults; fail
                  when something required is missing. Without a terminal
@@ -80,21 +86,74 @@ func tsVersion() string {
 	if version != "" {
 		return version
 	}
-	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+	info, ok := debug.ReadBuildInfo()
+	if ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
 		return info.Main.Version
 	}
 	return "dev"
 }
 
 func main() {
+	scaffold.TSVersion = tsVersion()
+	startLog(os.Args[1:])
 	err := runCLI(os.Args[1:])
+	logPath := runlog.Finish(err)
 	switch {
 	case errors.Is(err, prompt.ErrCancelled):
 		os.Exit(130)
 	case err != nil:
 		fmt.Fprintln(os.Stderr, prompt.Red("✖")+" ts: "+err.Error())
+		if logPath != "" {
+			fmt.Fprintln(os.Stderr, prompt.Dim("full log: "+tildeHome(latestLog(logPath))))
+		}
 		os.Exit(1)
 	}
+}
+
+// startLog opens this run's log in the user's state folder, keyed by the
+// app (or the backend, or the folder) ts runs in. ts log, help and version
+// leave no log.
+func startLog(args []string) {
+	c, err := parse(args)
+	if err != nil || len(c.pos) > 0 && slices.Contains([]string{"log", "help", "version"}, c.pos[0]) || c.bools["help"] || c.bools["version"] {
+		return
+	}
+	runlog.Start(projectRoot(), tsVersion(), strings.Join(c.pos, " "), args)
+	prompt.OnStep = runlog.Step
+}
+
+// projectRoot is what ts's state is kept by: the app around the current
+// folder, else the backend around it, else the folder itself.
+func projectRoot() string {
+	cwd, _ := os.Getwd()
+	app, ok := scaffold.FindApp(cwd)
+	if ok {
+		return app
+	}
+	root, err := layout.FindRoot(cwd)
+	if err == nil {
+		return root
+	}
+	return cwd
+}
+
+// latestLog is the project's latest.log next to the runs folder of path,
+// which points at it.
+func latestLog(path string) string {
+	latest := filepath.Join(filepath.Dir(filepath.Dir(path)), "latest.log")
+	_, err := os.Lstat(latest) //nolint:gosec // ts's own state folder
+	if err == nil {
+		return latest
+	}
+	return path
+}
+
+func tildeHome(path string) string {
+	home, err := os.UserHomeDir()
+	if err == nil && strings.HasPrefix(path, home+string(filepath.Separator)) {
+		return "~" + path[len(home):]
+	}
+	return path
 }
 
 // cli is the parsed command line.
@@ -105,18 +164,22 @@ type cli struct {
 	bools   map[string]bool
 	yes     bool
 	verbose bool
+	given   []string // the --flags given, by name
 }
 
 var (
-	valued   = []string{"module", "kit", "backend", "name", "op", "body", "response", "status", "title", "description", "error", "detail", "feature", "scope", "security", "tag"}
+	valued   = []string{"module", "kit", "backend", "name", "op", "body", "response", "status", "title", "description", "error", "detail", "feature", "scope", "security", "tag", "n", "kind"}
 	repeated = []string{"param", "query", "constraint"}
-	switches = append([]string{"spec-only", "shared", "one", "list", "optional", "cache"}, scaffold.PartNames...)
+	switches = append([]string{"spec-only", "fix", "shared", "one", "list", "optional", "cache", "path", "json", "route", "add-query"}, scaffold.PartNames...)
 )
 
 func parse(args []string) (*cli, error) {
 	c := &cli{flags: map[string]string{}, multi: map[string][]string{}, bools: map[string]bool{}}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
+		if a == "-n" {
+			a = "--n"
+		}
 		switch {
 		case a == "-y" || a == "--yes":
 			c.yes = true
@@ -127,26 +190,11 @@ func parse(args []string) (*cli, error) {
 		case a == "-v" || a == "--version":
 			c.bools["version"] = true
 		case strings.HasPrefix(a, "--"):
-			name, v, hasValue := strings.Cut(a[2:], "=")
-			switch {
-			case slices.Contains(switches, name):
-				c.bools[name] = true
-			case slices.Contains(valued, name) || slices.Contains(repeated, name):
-				if !hasValue {
-					if i+1 >= len(args) {
-						return nil, fmt.Errorf("--%s needs a value", name)
-					}
-					i++
-					v = args[i] //nolint:gosec // checked above
-				}
-				if slices.Contains(repeated, name) {
-					c.multi[name] = append(c.multi[name], v)
-				} else {
-					c.flags[name] = v
-				}
-			default:
-				return nil, fmt.Errorf("unknown flag --%s; see ts help", name)
+			next, err := c.long(a, args, i)
+			if err != nil {
+				return nil, err
 			}
+			i = next
 		case strings.HasPrefix(a, "-") && a != "-":
 			return nil, fmt.Errorf("unknown flag %s; see ts help", a)
 		default:
@@ -154,6 +202,66 @@ func parse(args []string) (*cli, error) {
 		}
 	}
 	return c, nil
+}
+
+// long reads the --flag a at args[i] (and its value, when it takes one),
+// and returns where the next argument is.
+func (c *cli) long(a string, args []string, i int) (int, error) {
+	if a == "--" {
+		if i+1 < len(args) && knownFlag(args[i+1]) {
+			return i, fmt.Errorf("unknown flag \"--\" — did you mean --%s? (no space after --)", args[i+1])
+		}
+		return i, errors.New("unknown flag --; see ts help")
+	}
+	name, v, hasValue := strings.Cut(a[2:], "=")
+	c.given = append(c.given, name)
+	switch {
+	case slices.Contains(switches, name):
+		c.bools[name] = true
+	case slices.Contains(valued, name) || slices.Contains(repeated, name):
+		if !hasValue {
+			if i+1 >= len(args) {
+				return i, fmt.Errorf("--%s needs a value", name)
+			}
+			i++
+			v = args[i]
+		}
+		if slices.Contains(repeated, name) {
+			c.multi[name] = append(c.multi[name], v)
+		} else {
+			c.flags[name] = v
+		}
+	default:
+		s, ok := closest(name, allFlags())
+		if ok {
+			return i, fmt.Errorf("unknown flag --%s — did you mean --%s?", name, s)
+		}
+		return i, fmt.Errorf("unknown flag --%s; see ts help", name)
+	}
+	return i, nil
+}
+
+// knownFlag reports whether name is one of ts's flags, without its dashes.
+func knownFlag(name string) bool { return slices.Contains(allFlags(), name) }
+
+func allFlags() []string {
+	return slices.Concat(valued, repeated, switches, []string{"yes", "verbose", "help", "version"})
+}
+
+// checkFlags refuses a flag the command doesn't take, naming its page.
+func (c *cli) checkFlags() error {
+	cmd, ok := lookupCommand(c.pos)
+	if !ok {
+		return nil
+	}
+	takes := cmd.flagNames()
+	for _, f := range c.given {
+		if slices.Contains([]string{"yes", "verbose", "help", "version"}, f) || slices.Contains(takes, f) {
+			continue
+		}
+		return fmt.Errorf("--%s isn't a flag of ts %s; see ts help %s", f, cmd.path, cmd.path)
+	}
+	return nil
 }
 
 func (c *cli) arg(i int) any {
@@ -164,7 +272,8 @@ func (c *cli) arg(i int) any {
 }
 
 func (c *cli) flag(name string) any {
-	if v, ok := c.flags[name]; ok {
+	v, ok := c.flags[name]
+	if ok {
 		return v
 	}
 	return nil
@@ -184,27 +293,69 @@ func (c *cli) parts() any {
 	return on
 }
 
+// backendCmd runs the commands that act on backends as they are (gen,
+// status, clean): where gen may run, or on the backends named.
+func backendCmd(c *cli, p *place) (bool, error) {
+	cmd, _ := c.arg(0).(string)
+	if !slices.Contains([]string{"gen", "status", "clean"}, cmd) {
+		return false, nil
+	}
+	if len(c.pos) == 1 {
+		err := p.allowed(flowGen)
+		if err != nil {
+			return true, err
+		}
+	}
+	dirs := c.pos[1:]
+	switch {
+	case cmd == "status":
+		return true, statusCmd(dirs, c.bools["json"], p.app)
+	case cmd == "clean":
+		return true, cleanCmd(dirs, c.yes)
+	case c.bools["fix"]:
+		return true, genFixCmd(dirs, c.yes)
+	}
+	return true, genCmd(dirs, c.bools["spec-only"])
+}
+
 func runCLI(args []string) error {
 	c, err := parse(args)
 	if err != nil {
 		return err
 	}
 	prompt.Verbose = c.verbose
-	if topic, isHelp := helpTopicArg(args, c); isHelp {
+	topic, isHelp := helpTopicArg(args, c)
+	if isHelp {
 		return runHelp(topic)
+	}
+	err = c.checkFlags()
+	if err != nil {
+		return err
 	}
 	if c.bools["version"] || c.arg(0) == "version" {
 		fmt.Println("ts " + tsVersion())
 		return nil
 	}
-	if c.arg(0) == "gen" {
-		return genCmd(c.pos[1:], c.bools["spec-only"])
+	if c.arg(0) == "log" {
+		return logCmd(c.flags["n"], c.bools["path"])
+	}
+	p, err := here()
+	if err != nil {
+		return err
+	}
+	n := p.legacyNote()
+	if n != "" {
+		fmt.Fprintln(os.Stderr, prompt.Dim("note: "+n))
+	}
+	handled, err := backendCmd(c, p)
+	if handled {
+		return err
 	}
 	flow, init, err := c.request()
 	if err != nil {
 		return err
 	}
-	p, err := here()
+	err = p.allowed(flow)
 	if err != nil {
 		return err
 	}
@@ -218,10 +369,16 @@ func runCLI(args []string) error {
 	default:
 		err = prompt.Run(steps, a)
 	}
+	runlog.Answers(a.All())
 	if err != nil {
 		return err
 	}
-	switch f := resolve(flow, a); f {
+	f := resolve(flow, a)
+	err = p.allowed(f)
+	if err != nil {
+		return err
+	}
+	switch f {
 	case flowHelp:
 		fmt.Println(usage)
 		return nil
@@ -244,62 +401,80 @@ func (c *cli) request() (flowName, map[string]any, error) {
 			return flowNew, init, nil
 		case "app":
 			init["appModule"], init["appBackend"], init["appParts"] = c.flag("module"), c.flag("backend"), c.parts()
-			if k := c.flag("kit"); k != nil {
+			k := c.flag("kit")
+			if k != nil {
 				init["appKit"] = abs(k.(string))
 			}
-			if d := c.arg(2); d != nil {
+			d := c.arg(2)
+			if d != nil {
 				init["appDir"], init["appName"] = abs(d.(string)), filepath.Base(d.(string))
 			}
 			return flowNewApp, init, nil
 		case "backend":
 			init["nbModule"], init["nbParts"] = c.flag("module"), c.parts()
-			if k := c.flag("kit"); k != nil {
+			k := c.flag("kit")
+			if k != nil {
 				init["nbKit"] = abs(k.(string))
 			}
-			if n := c.flag("name"); n != nil {
+			n := c.flag("name")
+			if n != nil {
 				init["nbName"] = n
 			}
-			if d := c.arg(2); d != nil {
+			d := c.arg(2)
+			if d != nil {
 				init["nbArg"] = d.(string)
 			}
 			return flowNewBE, init, nil
 		}
 		return "", nil, fmt.Errorf("ts new %s: app or backend", c.pos[1])
 	case "add":
-		switch kind := c.arg(1); kind {
-		case nil:
-			return flowAdd, init, nil
-		case "feature":
-			init["fName"] = c.arg(2)
-			return flowFeature, init, nil
-		case "migration":
-			init["mName"] = c.arg(2)
-			return flowMigration, init, nil
-		case "route":
-			return flowRoute, c.routeAnswers(init), nil
-		case "problem":
-			return flowProblem, c.problemAnswers(init), nil
-		default:
-			for _, p := range c.pos[1:] {
-				if !slices.Contains(scaffold.PartNames, p) {
-					return "", nil, fmt.Errorf("ts add %s: feature, route, problem, migration, or a part (%s)", p, strings.Join(scaffold.PartNames, ", "))
-				}
-			}
-			init["parts"] = c.pos[1:]
-			return flowParts, init, nil
-		}
+		return c.addRequest(init)
 	}
 	return "", nil, fmt.Errorf("unknown command %q; see ts help", c.pos[0])
 }
 
+// addRequest maps ts add <what> to its flow and the answers it gives.
+func (c *cli) addRequest(init map[string]any) (flowName, map[string]any, error) {
+	switch kind := c.arg(1); kind {
+	case nil:
+		return flowAdd, init, nil
+	case "feature":
+		init["fName"] = c.arg(2)
+		return flowFeature, init, nil
+	case "migration":
+		init["mName"] = c.arg(2)
+		return flowMigration, init, nil
+	case "query":
+		init["qFeature"], init["qName"], init["qKind"] = c.arg(2), c.arg(3), c.flag("kind")
+		if c.bools["route"] {
+			init["qRoute"] = "yes"
+		}
+		return flowQuery, init, nil
+	case "route":
+		return flowRoute, c.routeAnswers(init), nil
+	case "problem":
+		return flowProblem, c.problemAnswers(init), nil
+	default:
+		for _, p := range c.pos[1:] {
+			if !slices.Contains(scaffold.PartNames, p) {
+				return "", nil, fmt.Errorf("ts add %s: feature, route, problem, migration, query, or a part (%s)", p, strings.Join(scaffold.PartNames, ", "))
+			}
+		}
+		init["parts"] = c.pos[1:]
+		return flowParts, init, nil
+	}
+}
+
 func (c *cli) routeAnswers(init map[string]any) map[string]any {
 	init["rFeature"], init["rPath"] = c.arg(2), c.arg(4)
-	if m := c.arg(3); m != nil {
+	m := c.arg(3)
+	if m != nil {
 		init["rMethod"] = strings.ToUpper(m.(string))
 	}
 	init["rOp"], init["rDesc"], init["rScope"], init["rStatus"], init["rTag"] = c.flag("op"), c.flag("description"), c.flag("scope"), c.flag("status"), c.flag("tag")
 	for _, f := range []struct{ flag, id string }{{"body", "rBody"}, {"response", "rResp"}} {
-		if v, ok := c.flags[f.flag]; ok {
+		v, ok := c.flags[f.flag]
+		if ok {
 			if v == "none" {
 				v = ""
 			}
@@ -313,6 +488,9 @@ func (c *cli) routeAnswers(init map[string]any) map[string]any {
 	}
 	if c.bools["cache"] {
 		init["rCache"] = true
+	}
+	if c.bools["add-query"] {
+		init["rQuery"] = "yes"
 	}
 	switch s, ok := c.flags["security"]; {
 	case !ok:
@@ -343,10 +521,12 @@ func mergeRouteQueries(init map[string]any, flags []string, yes bool) {
 	}
 	var merged []querySpec
 	idxByName := map[string]int{}
-	if p, ok := init["rPath"].(string); ok {
+	p, ok := init["rPath"].(string)
+	if ok {
 		_, fromPath := splitPath(p)
 		for _, name := range fromPath {
-			if _, exists := idxByName[name]; !exists {
+			_, exists := idxByName[name]
+			if !exists {
 				idxByName[name] = len(merged)
 				merged = append(merged, querySpec{name: name})
 			}
@@ -355,7 +535,8 @@ func mergeRouteQueries(init map[string]any, flags []string, yes bool) {
 	for _, q := range flags {
 		spec, required := strings.CutSuffix(q, ",required")
 		name, t, _ := strings.Cut(spec, "=")
-		if idx, exists := idxByName[name]; exists {
+		idx, exists := idxByName[name]
+		if exists {
 			if t != "" {
 				merged[idx].typ = t
 			}
@@ -401,7 +582,8 @@ func setType(init map[string]any, id, t string) {
 
 func (c *cli) problemAnswers(init map[string]any) map[string]any {
 	init["pSlug"], init["pTitle"], init["pDetail"], init["pError"] = c.arg(2), c.flag("title"), c.flag("detail"), c.flag("error")
-	if s := c.flag("status"); s != nil {
+	s := c.flag("status")
+	if s != nil {
 		init["pStatus"] = s
 	}
 	switch {
@@ -410,7 +592,8 @@ func (c *cli) problemAnswers(init map[string]any) map[string]any {
 	case c.flag("feature") != nil:
 		init["pWhere"], init["pFeature"] = "feature", c.flag("feature")
 	}
-	if cs := c.multi["constraint"]; len(cs) > 0 {
+	cs := c.multi["constraint"]
+	if len(cs) > 0 {
 		init["pConstraint"] = strings.Join(cs, ", ")
 	}
 	return init
@@ -425,7 +608,7 @@ func genCmd(args []string, specOnly bool) error {
 	}
 	ctx, stop := interruptible()
 	defer stop()
-	gen.Step = func(name string, fn func() error) error { return prompt.Spin(ctx, name, fn) }
+	setGenHooks(ctx)
 	cwd, _ := os.Getwd()
 	for _, root := range roots {
 		name := layout.Name(root)
@@ -440,6 +623,209 @@ func genCmd(args []string, specOnly bool) error {
 		}
 	}
 	return nil
+}
+
+// setGenHooks shows gen's phases behind spinners and its notices as
+// warnings.
+func setGenHooks(ctx context.Context) {
+	gen.Step = func(name string, fn func() error) error { return prompt.Spin(ctx, name, fn) }
+	gen.Notice = func(s string) { fmt.Fprintln(os.Stderr, prompt.Yellow("⚠ "+s)) }
+	gen.UnboundEnums = func(root string) ([]string, error) {
+		enums, err := scaffold.UnboundEnums(root)
+		names := make([]string, 0, len(enums))
+		for _, e := range enums {
+			names = append(names, e.Feature+"."+e.Name)
+		}
+		return names, err
+	}
+}
+
+// genFixCmd is ts gen --fix: it generates each Backend, proposes the
+// mechanical fixes for where x-problems and the code disagree, shows the
+// diff and, once confirmed, writes them and generates again.
+func genFixCmd(args []string, yes bool) error {
+	roots, err := backends(args)
+	if err != nil {
+		return err
+	}
+	ctx, stop := interruptible()
+	defer stop()
+	setGenHooks(ctx)
+	var files []edits.File
+	var fixed []string
+	rewired := false
+	for _, root := range roots {
+		name := layout.Name(root)
+		err := gen.Prepare(ctx, root)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		var ms []problemgen.Mismatch
+		err = gen.Step("problemgen check", func() error {
+			var err error
+			ms, err = problemgen.Mismatches(filepath.Join(root, layout.SpecFile))
+			return err
+		})
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		fixes := make([]scaffold.XProblemsFix, 0, len(ms))
+		for _, m := range ms {
+			fixes = append(fixes, scaffold.XProblemsFix{OpID: m.OpID, Add: m.Missing, Remove: m.Extra})
+		}
+		f, err := scaffold.FixXProblems(root, fixes)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		enums, err := scaffold.UnboundEnums(root)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		if len(enums) > 0 {
+			f, err = scaffold.BindEnums(root, enums, f)
+			if err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+		}
+		wired, err := scaffold.WireQueries(root)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		if len(wired) > 0 {
+			rewired = true
+		}
+		f = append(f, wired...)
+		files = append(files, f...)
+		if len(f) > 0 {
+			fixed = append(fixed, root)
+		}
+	}
+	if len(files) == 0 {
+		fmt.Fprintln(os.Stderr, prompt.Green("✔")+" nothing to fix")
+		return genCmd(args, false)
+	}
+	wrote, err := confirmEdits(files, yes)
+	if err != nil || !wrote {
+		return err
+	}
+	if rewired {
+		// An operation that calls its port now returns what the port does:
+		// its x-problems changes with it, which another round proposes.
+		return genFixCmd(fixed, yes)
+	}
+	return genCmd(fixed, false)
+}
+
+// statusCmd reports what's left or wrong in each backend gen would run on:
+// read-only, grouped per backend, with the command that fixes each finding.
+func statusCmd(args []string, asJSON bool, app string) error {
+	roots, err := backends(args)
+	if err != nil {
+		return err
+	}
+	ctx, stop := interruptible()
+	defer stop()
+	r := status.Check(ctx, roots, status.Options{App: app, TSVersion: tsVersion(), Database: true})
+	if asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(r)
+	}
+	cwd, _ := os.Getwd()
+	if len(r.Tools) > 0 {
+		fmt.Println(prompt.Bold("tools"))
+		printFindings(r.Tools)
+	}
+	for _, b := range r.Backends {
+		fmt.Println(prompt.Bold(b.Name) + "  " + prompt.Dim(rel(cwd, b.Dir)))
+		if len(b.Findings) == 0 {
+			fmt.Println("  " + prompt.Green("✔") + " nothing left to do")
+		}
+		printFindings(b.Findings)
+		for _, s := range b.Skipped {
+			fmt.Println("  " + prompt.Dim("– skipped "+s))
+		}
+	}
+	return nil
+}
+
+func printFindings(fs []status.Finding) {
+	for _, f := range fs {
+		l := "  " + prompt.Yellow("⚠") + " " + f.What
+		if f.Fix != "" {
+			l += prompt.Dim(" → " + f.Fix)
+		}
+		fmt.Println(l)
+	}
+}
+
+// logCmd prints the latest run's log in this project (or the last n), or
+// only the log folder.
+func logCmd(n string, pathOnly bool) error {
+	root := projectRoot()
+	if pathOnly {
+		dir, err := runlog.ProjectDir(root)
+		if err != nil {
+			return err
+		}
+		fmt.Println(dir)
+		return nil
+	}
+	count := 1
+	if n != "" {
+		var err error
+		count, err = strconv.Atoi(n)
+		if err != nil || count < 1 {
+			return fmt.Errorf("-n %s: a number of runs, 1 or more", n)
+		}
+	}
+	runs, err := runlog.Runs(root)
+	if err != nil {
+		return err
+	}
+	if len(runs) == 0 {
+		return errors.New("no runs logged for " + root + " yet")
+	}
+	runs = runs[:min(count, len(runs))]
+	slices.Reverse(runs) // oldest first, the latest last
+	for i, r := range runs {
+		raw, err := os.ReadFile(r) //nolint:gosec // ts's own log
+		if err != nil {
+			return err
+		}
+		if i > 0 {
+			fmt.Println()
+		}
+		fmt.Println(prompt.Dim("# " + tildeHome(r)))
+		fmt.Print(string(raw))
+	}
+	return nil
+}
+
+// cleanCmd strips the stub markers from the operations that are written
+// now, in each Backend gen would run on, after showing the diff.
+func cleanCmd(args []string, yes bool) error {
+	roots, err := backends(args)
+	if err != nil {
+		return err
+	}
+	var files []edits.File
+	for _, root := range roots {
+		f, err := gluegen.Clean(root)
+		if err != nil {
+			return fmt.Errorf("%s: %w", layout.Name(root), err)
+		}
+		files = append(files, f...)
+	}
+	if len(files) == 0 {
+		fmt.Fprintln(os.Stderr, prompt.Green("✔")+" no written operation carries a stub marker")
+		return nil
+	}
+	wrote, err := confirmEdits(files, yes)
+	if err == nil && wrote {
+		fmt.Fprintln(os.Stderr, prompt.Green("Done.")+" stripped the stub markers")
+	}
+	return err
 }
 
 // backends resolves gen's arguments to Backend roots: each named folder's
@@ -466,7 +852,7 @@ func backends(dirs []string) ([]string, error) {
 		return nil, walkErr
 	}
 	if len(roots) == 0 {
-		return nil, errors.New("no Backend here: no " + layout.SpecFile + " in this folder, above it or below it")
+		return nil, errors.New("no backend here: no " + layout.SpecFile + " in this folder, above it or below it")
 	}
 	return roots, nil
 }

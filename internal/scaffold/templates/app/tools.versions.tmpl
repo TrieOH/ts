@@ -1,0 +1,14 @@
+# Every pinned toolchain and tool version, in one place. The justfile loads
+# it (dotenv), compose passes GO_VERSION to the Dockerfiles, and the
+# Dockerfiles source it. Bare versions, no leading v; keep go.work's and the
+# go.mods' go directive on GO_VERSION. ts itself is pinned as a tool in each
+# backend's go.mod (go tool ts).
+# The `# renovate:` lines tell Renovate where each pin comes from.
+# renovate: datasource=golang-version depName=go
+GO_VERSION=[[.Go]]
+# renovate: datasource=github-releases depName=sqlc-dev/sqlc
+SQLC_VERSION=1.31.1
+# renovate: datasource=go depName=github.com/pressly/goose/v3
+GOOSE_VERSION=3.30.2
+# renovate: datasource=go depName=github.com/golangci/golangci-lint/v2
+GOLANGCI_LINT_VERSION=2.15.0

@@ -1,12 +1,31 @@
 package scaffold
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/mod/modfile"
 )
+
+// testApp makes an app with ts new app's files in a temp folder and
+// returns its workspace: every backend goes inside one.
+func testApp(t *testing.T) *Workspace {
+	t.Helper()
+	app := filepath.Join(t.TempDir(), "app")
+	_, err := NewApp(app, "", "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := FindWorkspace(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
 
 // fakeCheckout makes a ts checkout at root/ts: the kit's go.mod and
 // cmd/ts, all NewApp looks at; and a lone kit at root/lone/kit.
@@ -40,7 +59,7 @@ func TestNewAppWritesAWorkspaceUsingTheKit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{".gitignore", "README.md", "go.work", "justfile"}
+	want := []string{".gitignore", "README.md", "compose.yml", "go.work", "justfile", "tools.versions"}
 	if !slices.Equal(files, want) {
 		t.Errorf("wrote %v, want %v", files, want)
 	}
@@ -53,7 +72,7 @@ func TestNewAppWritesAWorkspaceUsingTheKit(t *testing.T) {
 	}
 	for file, wants := range map[string][]string{
 		"go.work":    {"go 1.27.5\n", "use ../../ts/kit\n"},
-		"justfile":   {`ts_src := "../../ts"`, "`just run shopd`", `-o "{{justfile_directory()}}/.bin/ts" ./cmd/ts`},
+		"justfile":   {"`just run shopd`", "go tool ts gen"},
 		"README.md":  {"# Shop\n", "`api/shopd`", "`../../ts/kit`"},
 		".gitignore": {"api/*/internal/openapi/", "/.bin/"},
 	} {
@@ -115,7 +134,7 @@ func TestNewAppPublishedKitByDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{".gitignore", "README.md", "go.work", "justfile"}
+	want := []string{".gitignore", "README.md", "compose.yml", "go.work", "justfile", "tools.versions"}
 	if !slices.Equal(files, want) {
 		t.Errorf("wrote %v, want %v", files, want)
 	}
@@ -133,12 +152,13 @@ func TestNewAppPublishedKitByDefault(t *testing.T) {
 	}
 
 	justfile := read(t, filepath.Join(app, "justfile"))
-	for _, want := range []string{"command -v ts", "github.com/TrieOH/ts/cmd/ts@latest", "api-spec.yml", `new-backend NAME *PARTS:`} {
+	for _, want := range []string{"api-spec.yml", "gen *SVCS:", "check *SVCS:", "lint *SVCS:", "go tool ts gen", "GOLANGCI_LINT_VERSION", "migrate SVC"} {
 		if !strings.Contains(justfile, want) {
 			t.Errorf("justfile lacks %q:\n%s", want, justfile)
 		}
 	}
-	for _, forbidden := range []string{"ts_src", "api/*/go.mod", `cd "api/{{SVC}}"`} {
+	// ts is the tool: the justfile has project verbs, never ts wrappers.
+	for _, forbidden := range []string{"ts_src", "api/*/go.mod", `cd "api/{{SVC}}"`, "\nts *ARGS:", "new-backend", "@latest", "just ts"} {
 		if strings.Contains(justfile, forbidden) {
 			t.Errorf("justfile should not contain %q:\n%s", forbidden, justfile)
 		}
@@ -177,72 +197,6 @@ func TestNewBackendPublishedKit(t *testing.T) {
 	}
 }
 
-func TestNewBackendStandaloneInExistingDir(t *testing.T) {
-	root := t.TempDir()
-	beDir := filepath.Join(root, "my-orders")
-	err := os.MkdirAll(beDir, 0o750)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Existing non-backend file (e.g. README.md in a freshly cloned polyrepo) is allowed.
-	err = os.WriteFile(filepath.Join(beDir, "README.md"), []byte("# Orders\n"), 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = NewBackend(nil, beDir, BackendOptions{
-		Name:   "orders",
-		Module: "github.com/acme/orders",
-		Parts:  Parts{Problems: true},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	gomod := read(t, filepath.Join(beDir, "go.mod"))
-	if !strings.Contains(gomod, "module github.com/acme/orders") || !strings.Contains(gomod, "require "+KitModule+" "+KitVersion()) {
-		t.Errorf("unexpected standalone go.mod:\n%s", gomod)
-	}
-	if strings.Contains(gomod, "replace ") {
-		t.Errorf("standalone go.mod should not have replace:\n%s", gomod)
-	}
-	if !exists(filepath.Join(beDir, "cmd", "orders", "main.go")) {
-		t.Error("expected cmd/orders/main.go")
-	}
-	dockerfile := read(t, filepath.Join(beDir, "Dockerfile"))
-	if strings.Contains(dockerfile, "COPY go.work") {
-		t.Errorf("standalone Dockerfile should not copy go.work:\n%s", dockerfile)
-	}
-	if !strings.Contains(dockerfile, "COPY go.mod go.sum ./") {
-		t.Errorf("standalone Dockerfile lacks COPY go.mod go.sum ./:\n%s", dockerfile)
-	}
-	// Standalone --problems writes self-contained problems.yml and does not write ../problems.yml.
-	if exists(filepath.Join(root, "problems.yml")) {
-		t.Error("standalone backend should not write ../problems.yml outside its directory")
-	}
-	probs := read(t, filepath.Join(beDir, "problems.yml"))
-	if !strings.Contains(probs, "slug: not-found") {
-		t.Errorf("standalone problems.yml lacks shared problems:\n%s", probs)
-	}
-	// Refuses scaffolding a second time into the same dir.
-	_, err = NewBackend(nil, beDir, BackendOptions{Name: "orders"})
-	if err == nil || !strings.Contains(err.Error(), "already exists") {
-		t.Errorf("second NewBackend in same dir: got %v, want already exists", err)
-	}
-}
-
-func TestNewBackendStandaloneWithLocalKit(t *testing.T) {
-	root := t.TempDir()
-	kit := fakeCheckout(t, root)
-	beDir := filepath.Join(root, "orders")
-	_, err := NewBackend(nil, beDir, BackendOptions{Kit: kit})
-	if err != nil {
-		t.Fatal(err)
-	}
-	gomod := read(t, filepath.Join(beDir, "go.mod"))
-	if !strings.Contains(gomod, "replace "+KitModule+" => ../ts/kit") {
-		t.Errorf("standalone --kit go.mod lacks replace:\n%s", gomod)
-	}
-}
-
 func TestBackendNameRejectsGoKeywords(t *testing.T) {
 	for _, kw := range []string{"type", "func", "map", "chan", "select", "package"} {
 		err := CheckBackendName(kw)
@@ -276,42 +230,36 @@ func TestNewBackendExistingGoModError(t *testing.T) {
 	}
 }
 
-func TestNewBackendStandaloneGitignore(t *testing.T) {
-	// Standalone backend gets a .gitignore ignoring .env and generated files.
-	dir := filepath.Join(t.TempDir(), "invoices")
-	_, err := NewBackend(nil, dir, BackendOptions{Name: "invoices", Parts: Parts{Problems: true}})
+func TestNewBackendNeedsAnApp(t *testing.T) {
+	_, err := NewBackend(nil, filepath.Join(t.TempDir(), "orders"), BackendOptions{Name: "orders"})
+	if !errors.Is(err, ErrNotInApp) {
+		t.Errorf("NewBackend outside an app: got %v, want ErrNotInApp", err)
+	}
+	app := filepath.Join(t.TempDir(), "shop")
+	_, err = NewApp(app, "", "shopd")
 	if err != nil {
 		t.Fatal(err)
 	}
-	gi := read(t, filepath.Join(dir, ".gitignore"))
-	for _, want := range []string{".env", "!*.example.env", "/.bin/", "api-spec.gen.yml", "internal/openapi/", "internal/problems/", "internal/sqlc/"} {
-		if !strings.Contains(gi, want) {
-			t.Errorf("standalone .gitignore lacks %q:\n%s", want, gi)
-		}
+	w, err := FindWorkspace(app)
+	if err != nil {
+		t.Fatal(err)
 	}
+	_, err = NewBackend(w, app, BackendOptions{Name: "shop"})
+	if err == nil || !strings.Contains(err.Error(), "not at its root") {
+		t.Errorf("NewBackend at the app root: got %v, want a refusal", err)
+	}
+	if got, ok := FindApp(filepath.Join(app, "api", "shopd")); !ok || got != app {
+		t.Errorf("FindApp below the app = %q, %v; want %q", got, ok, app)
+	}
+	if _, ok := FindApp(t.TempDir()); ok {
+		t.Error("FindApp in an empty folder found an app")
+	}
+}
 
-	// Existing .gitignore in dir is preserved.
-	dir2 := filepath.Join(t.TempDir(), "custom")
-	err = os.MkdirAll(dir2, 0o750)
-	if err != nil {
-		t.Fatal(err)
-	}
-	custom := "# custom ignore\nsecret.txt\n"
-	err = os.WriteFile(filepath.Join(dir2, ".gitignore"), []byte(custom), 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = NewBackend(nil, dir2, BackendOptions{Name: "custom"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := read(t, filepath.Join(dir2, ".gitignore")); got != custom {
-		t.Errorf("existing .gitignore was overwritten: got %q, want %q", got, custom)
-	}
-
+func TestNewBackendInAppHasNoGitignore(t *testing.T) {
 	// Monorepo backend does not write its own .gitignore (the app root has one).
 	appDir := filepath.Join(t.TempDir(), "mono")
-	_, err = NewApp(appDir, "", "billing")
+	_, err := NewApp(appDir, "", "billing")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,11 +324,8 @@ func TestTemplatesPolish(t *testing.T) {
 		t.Fatal(err)
 	}
 	just := read(t, filepath.Join(appDir, "justfile"))
-	if strings.Contains(just, "# Backend. Arguments pass through") {
-		t.Errorf("justfile still has wrapped multi-line comment above ts recipe:\n%s", just)
-	}
-	if !strings.Contains(just, "# Run ts in the current folder, e.g. `just ts add feature widgets`.\n[no-cd]") {
-		t.Errorf("justfile ts recipe should have a single-line comment:\n%s", just)
+	if !strings.Contains(just, "# Generate every backend, or the ones named, e.g. `just gen shopd`.\ngen *SVCS:") {
+		t.Errorf("justfile gen recipe should have a single-line comment:\n%s", just)
 	}
 
 	ws, err := FindWorkspace(appDir)
@@ -402,6 +347,55 @@ func TestTemplatesPolish(t *testing.T) {
 		content := read(t, filepath.Join(beDir, rel))
 		if strings.Contains(content, "ADR-") {
 			t.Errorf("%s leaks internal ADR reference:\n%s", rel, content)
+		}
+	}
+}
+
+func TestNewAppPinsToolVersions(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "shop")
+	_, err := NewApp(dir, "", "shopd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "tools.versions")) //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"GO_VERSION=" + defaultGoVersion(), "SQLC_VERSION=", "GOOSE_VERSION=", "GOLANGCI_LINT_VERSION=", "# renovate: datasource=github-releases depName=sqlc-dev/sqlc"} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("tools.versions lacks %q:\n%s", want, raw)
+		}
+	}
+	just, err := os.ReadFile(filepath.Join(dir, "justfile")) //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(just), `set dotenv-filename := "tools.versions"`) {
+		t.Errorf("the justfile doesn't load tools.versions:\n%s", just)
+	}
+}
+
+func TestGoModPinsTS(t *testing.T) {
+	TSVersion = "v0.5.0"
+	defer func() { TSVersion = "" }()
+	w := &Workspace{Root: t.TempDir(), file: &modfile.WorkFile{}}
+	raw, err := goMod(w, t.TempDir(), "shopd", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"require " + TSModule + " v0.5.0", "tool " + TSTool} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("go.mod lacks %q:\n%s", want, raw)
+		}
+	}
+	for _, dev := range []string{"dev", "v0.0.0-20261218010033-7149cb5338af+dirty", "v0.4.1-0.20261218010033-7149cb5338af"} {
+		TSVersion = dev
+		raw, err = goMod(w, t.TempDir(), "shopd", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), TSTool) {
+			t.Errorf("%s: a dev build can't require itself; ts new backend pins the latest with go get -tool:\n%s", dev, raw)
 		}
 	}
 }

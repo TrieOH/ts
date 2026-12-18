@@ -7,14 +7,14 @@
 - **Spec-first, zero hand-written router glue**: `ts gen` bundles OpenAPI specs, runs `sqlc`, generates typed handlers/problems, and verifies that every error you return is declared.
 - **Interactive or scripted**: Run bare `ts` for a context-aware menu and guided prompts (`↑↓`, `Space`, `Enter`, `Esc` to go back, `Ctrl+C` cancels cleanly), or pass flags + `-y` for CI and scripts.
 - **Transactional by default**: If a scaffold or spec change fails validation, `ts` rolls everything back and leaves your working tree untouched.
-- **Monorepos or standalone microservices**: Start a multi-backend workspace (`api/<name>`, `services/<name>`) or scaffold a single standalone service right in `.`.
+- **One layout for one API or many**: `ts new app` makes the repo (`go.work`, `justfile`, `tools.versions`) with its first backend in `api/<name>`; add more with `ts new backend`.
 - **Fast**: Full `ts gen` + static error-flow verification runs in sub-second time.
 
 ---
 
 ## Install
 
-Requires **Go 1.27+**. Optional tools: [`just`](https://just.systems) (for the generated `justfile`), [`sqlc`](https://sqlc.dev) (when using the `db` part), and `pnpm` (when using the `cloudflare` part).
+Requires **Go 1.27+**, [`just`](https://just.systems) (the app's recipes) and Docker with compose (the dev stack). With the `db` part, [`sqlc`](https://sqlc.dev); with the `cloudflare` part, `pnpm`. Each app pins its tool versions in `tools.versions`, and each backend pins `ts` itself as a Go tool (`go tool ts`).
 
 ```sh
 go install github.com/TrieOH/ts/cmd/ts@latest
@@ -33,25 +33,24 @@ go run github.com/TrieOH/ts/cmd/ts@v0.4.0 help
 Run `ts` in any directory and it adapts to where you are — or jump straight into a subcommand and follow the prompts:
 
 ```sh
-# 1. Create a new app (pick your backend name & parts interactively)
+# 1. Create an app with its first backend (pick its name and parts as you go)
 ts new app breakfast
 cd breakfast
 
-# 2. Add a feature and a route
-ts add feature
-ts add route
-
-# 3. Boot it
+# 2. Configure it: with the db part, fill in at least the Postgres password
 cp api/<backend>/.example.env api/<backend>/.env
+
+# 3. Run it in compose (its Postgres is started and migrated first)
 just run <backend>
 ```
 
-Your backend is now listening on `:8080` with:
+Your backend is now listening on `127.0.0.1:8080` with:
 - `GET /health` — health check
 - `GET /docs/openapi.yml` — live bundled OpenAPI spec
-- Your new route wired to a typed stub in `internal/features/<feature>/operations.go` (returning a valid RFC 9457 `501 Not Implemented` response until you implement it).
 
-> **Tip:** Running bare `ts` anywhere opens a context-aware menu — creating an app in an empty folder, adding backends or running `ts gen` at a repo root, and adding features, routes, problems, migrations, or parts inside a backend.
+Then add to it from inside the backend: `ts add feature`, `ts add route`. A new route answers an RFC 9457 `501 Not Implemented` until you write its operation; `ts help workflow` walks a feature end to end, and `ts status` says what's left.
+
+> **Tip:** Running bare `ts` opens a menu that fits where you are: outside an app, it only offers a new app; at the app root, a new backend, `ts gen` and adding to a backend; inside a backend, adding features, routes, problems, migrations or parts.
 
 ---
 
@@ -66,16 +65,6 @@ ts new backend                 # interactive prompt: name (api/<name> or custom 
 ts gen                         # generates every backend in the repo
 just test                      # runs tests across all backends
 ```
-
-### Standalone / Polyrepo Microservice
-
-You don't need a `go.work` workspace to use `ts`. Inside any empty (or freshly `git init`'d) repo:
-
-```sh
-ts new backend .
-```
-
-Follow the prompts to pick the backend name and parts. This creates a self-contained Go module, `problems.yml`, `Dockerfile`, and `.gitignore` directly at the repo root.
 
 ---
 
@@ -102,23 +91,31 @@ ts add                 # interactively toggle additional parts inside any backen
 
 | Command | Description |
 | --- | --- |
-| `ts` | Context-aware interactive menu (adapts to empty dir, repo root, or inside a backend) |
+| `ts` | Interactive menu: outside an app it offers only `new app`; at the app root, `new backend`, gen and adding to a backend; inside a backend, the `add` commands and gen |
 | `ts new app` | Create a workspace repo with its first backend |
-| `ts new backend` | Add a backend to a monorepo, or run `ts new backend .` for a standalone service |
+| `ts new backend` | Add a backend to the app (run it inside an app) |
 | `ts add feature` | Scaffold a vertical feature slice (`models`, `ports`, `repo`, `operations`, `spec.yml`, migrations/queries) |
 | `ts add route` | Add an OpenAPI operation, stub its Go handler, and regenerate |
 | `ts add problem` | Declare a feature or shared RFC 9457 problem |
 | `ts add migration` | Add a numbered goose SQL migration in `db/migrations/` |
+| `ts add query` | Add a query skeleton (at column 1, `@name` params), its port method and a repo method; `ts gen --fix` wires them once the SQL is written |
 | `ts add` | Enable additional parts (`problems`, `db`, `auth`, `jobs`, `email`, `cloudflare`) |
-| `ts gen` | Run `sqlc`, `problemgen`, `oapi-codegen`, `gluegen`, `strictmount`, and `problemgen check` |
-| `ts help [topic]` | Show command usage or a built-in topic guide |
+| `ts gen` | Run `sqlc`, `problemgen`, `oapi-codegen`, `gluegen`, `strictmount`, and `problemgen check`; `--fix` proposes the x-problems fixes as a diff |
+| `ts clean` | Strip the stub markers from operations you've written (shows a diff first) |
+| `ts status` | What's left or wrong in the app: stubs, unused queries, unmapped constraints, pending migrations, `.env`, tools (read-only; `--json` for CI) |
+| `ts log` | `ts`'s own log of the latest run here: answers, the tools' full output, the error (kept in `~/.local/state/ts`) |
+| `ts help [topic]` | Show command usage, a command's page (`ts help add route`) or a built-in topic guide |
 | `ts version` | Print the installed `ts` version |
 
 ### Built-in Topic Guides
 
-Need an example of how a layer works? Run `ts help <topic>`:
+Every command has a page with its flags, what `ts` writes and what's left for you: `ts help add route`, or `ts add route --help`. Need an example of how a layer works? Run `ts help <topic>`:
 
 ```sh
+ts help workflow     # a feature end to end: migration, query, route, port, repo, run
+ts help env          # .env, compose, just run / migrate
+ts help routes       # spec shape, the list envelope, status codes, the 501 stub
+ts help features     # the vertical slice layout
 ts help models       # domain structs, JSON tags, and x-go-type binding
 ts help migrations   # goose Up/Down SQL migrations
 ts help queries      # sqlc query annotations & type overrides

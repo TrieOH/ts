@@ -258,8 +258,8 @@ func (a *adder) db() error {
 		constraints = "problems.Constraints()"
 	}
 	err = a.editMain(func(e *goEdit) error {
-		e.imports = append(e.imports, KitModule+"/backend/postgres")
-		return e.module("postgres", "postgres.Module(cfg.Postgres, "+constraints+")")
+		e.imports = append(e.imports, KitModule+"/backend/postgres", a.d.Module+"/db")
+		return e.module("postgres", "postgres.Module(cfg.Postgres, "+constraints+", postgres.Migrations(\""+a.d.Name+"\", db.Migrations))")
 	})
 	if err != nil {
 		return err
@@ -273,6 +273,15 @@ func (a *adder) db() error {
 		return err
 	}
 	a.dockerfileSQLC()
+	if app, ok := FindApp(a.root); ok {
+		changed, err := AddDBToCompose(app, a.root, a.d.Name)
+		if err != nil {
+			return err
+		}
+		if changed != "" {
+			a.edited(filepath.Join("..", "..", ComposeFile))
+		}
+	}
 	a.workerNote("the Postgres secrets ("+a.d.EnvPrefix+"POSTGRES_HOST, _PORT, _DB, _USER, _PASSWORD)", "")
 	return nil
 }
@@ -582,7 +591,7 @@ func (a *adder) appendEnv(part string) error {
 		return err
 	}
 	out := append(bytes.TrimRight(raw, "\n"), '\n', '\n')
-	err = os.WriteFile(p, append(out, block...), 0o644) //nolint:gosec // source, readable like the rest of the tree
+	err = os.WriteFile(p, []byte(alignEnv(string(append(out, block...)))), 0o644) //nolint:gosec // source, readable like the rest of the tree
 	if err != nil {
 		return err
 	}
@@ -612,7 +621,7 @@ func (a *adder) editEnvHeaders() error {
 		}
 		lines[i] = "CORS_ALLOWED_HEADERS=" + value[:end] + ",Authorization,X-API-KEY" + value[end:]
 	}
-	out := strings.Join(lines, "\n")
+	out := alignEnv(strings.Join(lines, "\n"))
 	if out == string(raw) {
 		return nil
 	}

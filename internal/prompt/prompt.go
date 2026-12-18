@@ -3,6 +3,7 @@ package prompt
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -81,7 +82,10 @@ func NewAnswers(init map[string]any) *Answers {
 }
 
 func (a *Answers) Get(id string) (any, bool) { v, ok := a.v[id]; return v, ok }
-func (a *Answers) Set(id string, v any)      { a.v[id] = v }
+
+// All is every answer, by step ID (a copy).
+func (a *Answers) All() map[string]any  { return maps.Clone(a.v) }
+func (a *Answers) Set(id string, v any) { a.v[id] = v }
 
 func (a *Answers) Str(id string) string {
 	s, _ := a.v[id].(string)

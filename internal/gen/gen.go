@@ -13,12 +13,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
 
 	"golang.org/x/mod/modfile"
 
 	"github.com/TrieOH/ts/internal/gluegen"
 	"github.com/TrieOH/ts/internal/layout"
 	"github.com/TrieOH/ts/internal/problemgen"
+	"github.com/TrieOH/ts/internal/runlog"
 	"github.com/TrieOH/ts/internal/strictmount"
 )
 
@@ -32,6 +36,14 @@ const (
 	oapiRuntimeVersion = "1.10.0"
 	chiModule          = "github.com/go-chi/chi/v5"
 )
+
+// UnboundEnums lists a Backend's string enums with no Go type bound, as
+// feature.Schema; the CLI sets it (it lives with the scaffolders).
+var UnboundEnums func(root string) ([]string, error)
+
+// Notice reports something worth fixing that doesn't fail gen. The CLI
+// replaces it to print a warning.
+var Notice = func(string) {}
 
 // Step runs each phase of generating, named as the tool that does it. The
 // CLI replaces it to show the phases behind spinners.
@@ -58,7 +70,130 @@ func Backend(ctx context.Context, root string) error {
 	if err != nil {
 		return fmt.Errorf("problemgen check: %w", err)
 	}
+	return notices(root)
+}
+
+// notices reports what gen leaves alone but should be fixed.
+func notices(root string) error {
+	stubs, marked, err := gluegen.FindStubs(root)
+	if err != nil {
+		return err
+	}
+	if len(stubs) > 0 {
+		names := make([]string, 0, len(stubs))
+		for _, s := range stubs {
+			names = append(names, s.Name())
+		}
+		noun := "operations still answer"
+		if len(stubs) == 1 {
+			noun = "operation still answers"
+		}
+		Notice(fmt.Sprintf("%d %s 501: %s (see ts help operations)", len(stubs), noun, strings.Join(names, ", ")))
+	}
+	if len(marked) > 0 {
+		noun := "written operations still carry"
+		if len(marked) == 1 {
+			noun = "written operation still carries"
+		}
+		Notice(fmt.Sprintf("%d %s stub markers — run ts clean", len(marked), noun))
+	}
+	newMigrationsHint(root)
+	if n := waitingRepoMethods(root); n > 0 {
+		noun := "repo methods wait"
+		if n == 1 {
+			noun = "repo method waits"
+		}
+		Notice(fmt.Sprintf("%d %s for their query — write its SQL, then ts gen --fix wires them", n, noun))
+	}
+	if UnboundEnums != nil {
+		enums, err := UnboundEnums(root)
+		if err != nil {
+			return err
+		}
+		for _, e := range enums {
+			Notice(e + " is a string enum with no Go type, so its values are checked by hand: ts gen --fix binds it")
+		}
+	}
+	direct, err := requiresDirectly(root, googleUUID)
+	if err != nil {
+		return err
+	}
+	if direct {
+		Notice("go.mod requires " + googleUUID + " directly: use the standard library uuid package")
+	}
 	return nil
+}
+
+const googleUUID = "github.com/google/uuid"
+
+// waitingRepoMethods counts the repo methods ts add query wrote that still
+// wait for their query.
+func waitingRepoMethods(root string) int {
+	files, _ := filepath.Glob(filepath.Join(root, layout.FeaturesDir, "*", "repo.go"))
+	n := 0
+	for _, f := range files {
+		src, err := os.ReadFile(f) //nolint:gosec // the backend's own repo
+		if err == nil {
+			n += bytes.Count(src, []byte(layout.WireMarker))
+		}
+	}
+	return n
+}
+
+// newMigrationsHint says which migrations showed up since the last ts gen,
+// which the database may not have yet. It remembers the ones it has seen
+// in the user state folder, never in the repo; the first gen only records.
+func newMigrationsHint(root string) {
+	files, err := filepath.Glob(filepath.Join(root, layout.MigrationsDir, "*.sql"))
+	if err != nil || len(files) == 0 {
+		return
+	}
+	project := root
+	if app, ok := layout.FindApp(root); ok {
+		project = app
+	}
+	dir, err := runlog.ProjectDir(project)
+	if err != nil {
+		return
+	}
+	name := layout.Name(root)
+	seenFile := filepath.Join(dir, "migrations", name+".txt")
+	raw, readErr := os.ReadFile(seenFile) //nolint:gosec // ts's own state
+	seen := strings.Fields(string(raw))
+	var current, fresh []string
+	for _, f := range files {
+		base := filepath.Base(f)
+		current = append(current, base)
+		if readErr == nil && !slices.Contains(seen, base) {
+			fresh = append(fresh, base)
+		}
+	}
+	if len(fresh) > 0 {
+		Notice("new migration " + strings.Join(fresh, ", ") + " — run: just migrate " + name)
+	}
+	if os.MkdirAll(filepath.Dir(seenFile), 0o700) == nil {
+		_ = os.WriteFile(seenFile, []byte(strings.Join(current, "\n")+"\n"), 0o600)
+	}
+}
+
+// requiresDirectly reports whether the Backend's go.mod requires module m
+// itself (not // indirect, through a dependency).
+func requiresDirectly(root, m string) (bool, error) {
+	path := filepath.Join(root, "go.mod")
+	data, err := os.ReadFile(path) //nolint:gosec // the Backend's own go.mod
+	if err != nil {
+		return false, err
+	}
+	mod, err := modfile.ParseLax(path, data, nil)
+	if err != nil {
+		return false, err
+	}
+	for _, r := range mod.Require {
+		if r.Mod.Path == m && !r.Indirect {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Prepare is Backend without its last step, problemgen check, which needs
@@ -122,18 +257,69 @@ func queries(ctx context.Context, root string) error {
 	if err != nil {
 		return err
 	}
-	if !found {
-		return writeEmptySQLC(root)
-	}
 	_, err = exec.LookPath("sqlc")
 	if err != nil {
+		if !found {
+			return writeEmptySQLC(root)
+		}
 		return errors.New("sqlc: not found on PATH; install it (https://docs.sqlc.dev/en/latest/overview/install.html)")
+	}
+	if !found {
+		err = checkSchema(ctx, root)
+		if err != nil {
+			return err
+		}
+		return writeEmptySQLC(root)
 	}
 	err = command(ctx, root, "sqlc", "generate", "-f", layout.SQLCFile)
 	if err != nil {
 		return fmt.Errorf("sqlc: %w", err)
 	}
 	return nil
+}
+
+// checkSchema has sqlc parse the migrations while there is no query to
+// generate (sqlc refuses to run without one): a throwaway config with one
+// query of its own, compiled without writing Go. A broken migration fails
+// now, naming its file, instead of once the first query shows up.
+func checkSchema(ctx context.Context, root string) error {
+	migrations := filepath.Join(root, layout.MigrationsDir)
+	files, err := filepath.Glob(filepath.Join(migrations, "*.sql"))
+	if err != nil || len(files) == 0 {
+		return err
+	}
+	tmp, err := os.MkdirTemp("", "ts-schema-check-")
+	if err != nil {
+		return fmt.Errorf("sqlc: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	err = os.WriteFile(filepath.Join(tmp, "check.sql"), []byte("-- name: TsSchemaCheck :exec\nSELECT 1;\n"), 0o600)
+	if err != nil {
+		return fmt.Errorf("sqlc: %w", err)
+	}
+	// sqlc joins schema to the config's folder even when it's absolute.
+	schema, err := filepath.Rel(tmp, migrations)
+	if err != nil {
+		return fmt.Errorf("sqlc: %w", err)
+	}
+	cfg := fmt.Sprintf("version: \"2\"\nsql:\n  - engine: \"postgresql\"\n    schema: %q\n    queries: \"check.sql\"\n    gen:\n      go:\n        package: \"sqlc\"\n        sql_package: \"pgx/v5\"\n        out: \"out\"\n", filepath.ToSlash(schema))
+	err = os.WriteFile(filepath.Join(tmp, "sqlc.yaml"), []byte(cfg), 0o600)
+	if err != nil {
+		return fmt.Errorf("sqlc: %w", err)
+	}
+	cmd := exec.CommandContext(ctx, "sqlc", "compile", "-f", filepath.Join(tmp, "sqlc.yaml")) //nolint:gosec // fixed tool, our own temp config
+	cmd.Dir = tmp
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	msg := strings.TrimSpace(strings.TrimPrefix(string(out), "# package sqlc\n"))
+	msg = strings.ReplaceAll(msg, filepath.ToSlash(schema)+"/", layout.MigrationsDir+"/")
+	msg = strings.ReplaceAll(msg, migrations+string(filepath.Separator), layout.MigrationsDir+string(filepath.Separator))
+	if msg == "" {
+		msg = err.Error()
+	}
+	return fmt.Errorf("sqlc: the migrations don't parse:\n%s", msg)
 }
 
 const emptySQLCDB = `// Code generated by ts. DO NOT EDIT.
@@ -181,23 +367,47 @@ func writeEmptySQLC(root string) error {
 	return nil
 }
 
+// nameLine matches a sqlc annotation, indented or not: sqlc only sees one
+// that starts at column 1.
+var nameLine = regexp.MustCompile(`(?m)^([ \t]*)-- name:`)
+
 // hasQueries reports whether any file in the queries folder declares a
-// query.
+// query. An indented annotation is an error naming its file and line:
+// sqlc skips it and fails with "no queries contained in paths".
 func hasQueries(root string) (bool, error) {
 	files, err := filepath.Glob(filepath.Join(root, layout.QueriesDir, "*.sql"))
 	if err != nil {
 		return false, err
 	}
+	found := false
+	var indented []string
 	for _, f := range files {
 		src, err := os.ReadFile(f) //nolint:gosec // the Backend's own queries
 		if err != nil {
 			return false, err
 		}
-		if bytes.Contains(src, []byte("-- name:")) {
-			return true, nil
+		for _, m := range nameLine.FindAllSubmatchIndex(src, -1) {
+			if m[3] > m[2] {
+				line := bytes.Count(src[:m[0]], []byte("\n")) + 1
+				indented = append(indented, fmt.Sprintf("%s:%d", relTo(root, f), line))
+				continue
+			}
+			found = true
 		}
 	}
-	return false, nil
+	if len(indented) > 0 {
+		return false, fmt.Errorf("sqlc: `-- name:` must start at column 1 for sqlc to see it:\n  %s", strings.Join(indented, "\n  "))
+	}
+	return found, nil
+}
+
+// relTo is path relative to root, or path when it isn't below it.
+func relTo(root, path string) string {
+	r, err := filepath.Rel(root, path)
+	if err != nil {
+		return path
+	}
+	return r
 }
 
 // requireRuntime adds the modules oapi-codegen's bindings import (chi and,
@@ -271,6 +481,7 @@ func command(ctx context.Context, dir, name string, args ...string) error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	err := cmd.Run()
+	runlog.Command(dir, name, args, err)
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 		return fmt.Errorf("%s exited with %d", name, exit.ExitCode())
 	}

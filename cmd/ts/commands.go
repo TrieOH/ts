@@ -1,0 +1,273 @@
+package main
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/TrieOH/ts/internal/scaffold"
+)
+
+// command is one ts command's help page: what it takes, what ts writes and
+// what's left for you. Its flags are also the ones parse accepts for it.
+type command struct {
+	path     string // "add route"
+	args     string // "[feature] [METHOD] [path]"
+	summary  string
+	flags    []string // the flags it takes, as --name lines with their help
+	writes   []string // what ts writes or edits
+	you      []string // what's left to write by hand
+	examples []string
+}
+
+var partFlags = "--problems --db --auth --jobs --email --cloudflare   parts to turn on (ts help parts)"
+
+var commands = []command{
+	{
+		path: "new app", args: "[dir]", summary: "a repo (the app) with its first backend",
+		flags: []string{
+			"--backend B   the first backend's name (api/<B>)",
+			"--module M    its Go module (default: B)",
+			"--kit K       use a local kit checkout instead of the published kit",
+			partFlags,
+		},
+		writes: []string{
+			"<dir>/go.work, justfile, compose.yml, tools.versions, README.md, .gitignore",
+			"<dir>/api/<backend>/: the backend (see ts help new backend)",
+		},
+		you: []string{
+			"cp api/<backend>/.example.env api/<backend>/.env, and fill it in",
+			"just run <backend>",
+		},
+		examples: []string{"ts new app shop --backend shopd --problems --db"},
+	},
+	{
+		path: "new backend", args: "[dir]", summary: "another backend in this app (api/<name> by default)",
+		flags: []string{
+			"--name N      the backend's name (default: the folder's)",
+			"--module M    its Go module (default: N)",
+			"--kit K       use a local kit checkout",
+			partFlags,
+		},
+		writes: []string{
+			"api/<name>/: api-spec.yml, cmd/<name>/main.go, internal/app, internal/config, Dockerfile, .example.env, go.mod (pinning ts as a tool)",
+			"go.work: a use line; compose.yml: the backend's service, and <name>-db with the db part",
+		},
+		you: []string{
+			"cp .example.env .env, and fill it in",
+			"ts add feature",
+		},
+		examples: []string{"ts new backend billing --db", "ts new backend services/orders --problems"},
+	},
+	{
+		path: "add feature", args: "[name]", summary: "a feature (a vertical slice) with no routes yet",
+		writes: []string{
+			"internal/features/<name>/spec.yml, operations.go",
+			"models/<name>.go: the feature's model, empty",
+			"with db: db/migrations/NNN_create_<name>.sql, db/queries/<name>.sql, ports/<name>.go, internal/features/<name>/repo.go, operations_test.go (testing against a fake port)",
+			"with problems: x-shared-errors gets Err<Model>NotFound → not-found",
+		},
+		you: []string{
+			"the model's fields (ts help models)",
+			"with db: the table in the migration, then queries, port and repo methods (ts help workflow)",
+			"ts add route <name>",
+		},
+		examples: []string{"ts add feature todos"},
+	},
+	{
+		path: "add route", args: "[feature] [METHOD] [path]", summary: "an operation, its Operations stub and its handler",
+		flags: []string{
+			"path: /widgets/{widget_id}, and ?name&other for query params",
+			"--op name            the operationId (default: from the method and path)",
+			"--description D      a description for /docs (none by default: the summary shows)",
+			"--body Schema|none   the request body",
+			"--response Schema|none",
+			"--one | --list | --optional   one item, {items: [...]}, or 204 when there's nothing",
+			"--status 200|201|202|204",
+			"--tag T",
+			"--param name=type[@import]    a path param's type ({x_id} defaults to uuid.UUID)",
+			"--query name=type[,required]  a query param (repeatable)",
+			"--security default|public|scheme[,scheme]   --scope S   --cache",
+			"--add-query          with db, also add its query, port and repo methods (ts help add query)",
+			"types: string int int64 int32 float64 bool uuid.UUID time.Time []T, schema:Name, param:SharedParam, or any Go type (with @import)",
+		},
+		writes: []string{
+			"the operation in internal/features/<feature>/spec.yml, with x-problems: [not-implemented] (and new schemas, with their models)",
+			"an Operations method in operations.go: a stub that answers 501 Not Implemented until you write it",
+			"the handler (handlers.gen.go), and build.go's wiring on a feature's first route",
+		},
+		you: []string{
+			"the operation's body in operations.go",
+			"with db: the query, the port method and the repo method it calls (ts help workflow)",
+			"then ts gen --fix takes not-implemented out of x-problems, and ts clean strips the stub markers",
+		},
+		examples: []string{
+			"ts add route todos GET /todos --response Todo --list",
+			"ts add route todos POST /todos --body NewTodo --response Todo --status 201",
+			"ts add route todos GET '/todos/{todo_id}' --response Todo --one",
+		},
+	},
+	{
+		path: "add problem", args: "[slug]", summary: "a problem, or a named error answered by a shared one",
+		flags: []string{
+			"--status N  --title T  --detail TEXT  --error ErrX",
+			"--feature F       declare it in that feature's spec.yml",
+			"--shared          answer --error with the shared problem <slug>",
+			"--constraint C    answer a violated Postgres constraint with it (repeatable)",
+		},
+		writes: []string{
+			"problems.yml, the feature's spec.yml, or api-spec.yml's x-shared-errors (--shared)",
+			"errs/ and the problems package, regenerated",
+		},
+		you: []string{
+			"return the error from the operation",
+			"list the slug in its x-problems (ts gen --fix adds it)",
+		},
+		examples: []string{
+			"ts add problem todo-title-taken --status 409 --constraint todos_title_unique",
+			"ts add problem not-found --shared --error ErrTodoNotFound",
+		},
+	},
+	{
+		path: "add migration", args: "[name]", summary: "the next goose migration",
+		writes: []string{"db/migrations/NNN_<name>.sql, with -- +goose Up and Down"},
+		you: []string{
+			"the SQL (ts help migrations)",
+			"ts gen (it checks the migrations), then just migrate <backend>",
+		},
+		examples: []string{"ts add migration add_todo_due_at"},
+	},
+	{
+		path: "add query", args: "[feature] [Name]", summary: "a query skeleton, its port method and a repo method waiting for it",
+		flags: []string{
+			"--kind one|many|exec   what it returns (default: from the name)",
+			"--route                also add the route that calls it (Get, List, Create, Update, Delete)",
+		},
+		writes: []string{
+			"the query's skeleton at the end of db/queries/<feature>.sql: at column 1, with @name params, SQL sqlc accepts as is",
+			"the port method in ports/<feature>.go, with model types only",
+			"a repo method in repo.go that answers 501 until it's wired",
+		},
+		you: []string{
+			"the query's SQL (the feature's table has to exist first)",
+			"ts gen --fix then wires the repo method to the query (and writes mapX), and the operation of the same name to the port",
+		},
+		examples: []string{"ts add query todos ListTodos --route", "ts add query todos GetTodo"},
+	},
+	{
+		path: "add", args: "[part...]", summary: "turn parts on in an existing backend",
+		writes: []string{"the part's files, internal/config, cmd/<name>/main.go, api-spec.yml and .example.env; with db, compose.yml's <name>-db"},
+		you:    []string{"what it prints under By hand:", "copy the new variables from .example.env into .env"},
+		examples: []string{
+			"ts add db jobs",
+			"ts add cloudflare",
+		},
+	},
+	{
+		path: "gen", args: "[dir...]", summary: "generate each backend: the one you're in, every one below, or the ones named",
+		flags: []string{
+			"--spec-only   only bundle the spec and the problems package",
+			"--fix         propose the mechanical fixes (x-problems drift, a string enum with no Go type, wiring a query's repo method and operation); shows a diff and asks first (-y applies)",
+		},
+		writes: []string{"internal/sqlc, api-spec.gen.yml, internal/problems, errs/*.gen.go, internal/openapi, handlers.gen.go, internal/app/server.gen.go"},
+		you:    []string{"nothing: run it after changing a spec, a problems file, a migration or a query"},
+		examples: []string{
+			"ts gen",
+			"ts gen --fix",
+		},
+	},
+	{
+		path: "clean", args: "[dir...]", summary: "strip the stub markers from operations you've written",
+		writes:   []string{"operations.go: the stub's doc line and nolint directive, on methods that no longer answer 501; it shows a diff and asks first (-y applies)"},
+		examples: []string{"ts clean"},
+	},
+	{
+		path: "status", args: "[dir...]", summary: "what's left or wrong in this app: read-only, fast, per backend",
+		flags:    []string{"--json   the report as JSON, for CI"},
+		writes:   []string{"nothing. It reports operations that still answer 501, stub markers left, queries nothing calls, constraints no problem maps (a violation answers 500), migrations the database hasn't applied (when it's reachable), empty models, migrations and query files, a .env missing variables, missing tools or ones off their tools.versions pin, and a running ts other than the one the backend pins; with the command that fixes each"},
+		examples: []string{"ts status", "ts status --json"},
+	},
+	{
+		path: "log", summary: "ts's own log of the latest run in this app (or the last N)",
+		flags: []string{
+			"-n N, --n N   the last N runs",
+			"--path        only print the log folder",
+		},
+		writes:   []string{"nothing: every run is logged in $XDG_STATE_HOME/ts (~/.local/state/ts), never in the repo, with its answers, the plan, the tools' full output and the error; the last 50 runs per project are kept"},
+		examples: []string{"ts log", "ts log -n 3", "ts log --path"},
+	},
+	{path: "version", summary: "show ts's version"},
+	{path: "help", args: "[topic|command]", summary: "this help, a guide, or a command's page"},
+}
+
+var flagName = regexp.MustCompile(`--([a-z][a-z-]*)`)
+
+// flagNames are the flags c takes, read from its page.
+func (c command) flagNames() []string {
+	var out []string
+	for _, l := range c.flags {
+		for _, m := range flagName.FindAllStringSubmatch(l, -1) {
+			out = append(out, m[1])
+		}
+	}
+	return out
+}
+
+// lookupCommand is the command whose path the words start with, longest
+// first: ts add route todos GET /x --help is add route's page.
+func lookupCommand(words []string) (command, bool) {
+	best, found := command{}, false
+	for _, c := range commands {
+		p := strings.Fields(c.path)
+		if len(p) <= len(words) && slices.Equal(p, words[:len(p)]) && len(p) > len(strings.Fields(best.path)) {
+			best, found = c, true
+		}
+	}
+	if found && best.path == "add" && len(words) > 1 && !slices.Contains(scaffold.PartNames, words[1]) {
+		return command{}, false
+	}
+	return best, found
+}
+
+// page is c's help page.
+func (c command) page() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "ts %s", c.path)
+	if c.args != "" {
+		b.WriteString(" " + c.args)
+	}
+	b.WriteString(" — " + c.summary + "\n")
+	section := func(title string, lines []string) {
+		if len(lines) == 0 {
+			return
+		}
+		b.WriteString("\n" + title + "\n")
+		for _, l := range lines {
+			b.WriteString("  " + l + "\n")
+		}
+	}
+	section("Flags:", append(slices.Clone(c.flags), "-y            take the arguments, flags and defaults without asking"))
+	section("ts writes:", c.writes)
+	section("You write:", c.you)
+	section("Examples:", c.examples)
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// groupPage lists the commands under a word, for ts help add or ts help new.
+func groupPage(word string) (string, bool) {
+	var lines []string
+	for _, c := range commands {
+		if strings.HasPrefix(c.path, word+" ") || (c.path == word && word == "add") {
+			l := "  ts " + c.path
+			if c.args != "" {
+				l += " " + c.args
+			}
+			lines = append(lines, fmt.Sprintf("%-44s %s", l, c.summary))
+		}
+	}
+	if len(lines) == 0 {
+		return "", false
+	}
+	return "ts " + word + ":\n\n" + strings.Join(lines, "\n") + "\n\nts help " + word + " <what> shows a command's page.", true
+}

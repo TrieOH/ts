@@ -88,7 +88,20 @@ func Spin(ctx context.Context, label string, fn func() error) error {
 	return finish(ctx, out, label, start, err, &held, tty)
 }
 
+// OnStep is told about every step Spin ran, with everything it printed
+// (even what the spinner held back): ts keeps it in its run log.
+var OnStep = func(_ string, _ []byte, _ time.Duration, _ error) {}
+
 func finish(ctx context.Context, out *os.File, label string, start time.Time, err error, held *bytes.Buffer, tty bool) error {
+	var output []byte
+	if held != nil {
+		output = held.Bytes()
+	}
+	if ctx.Err() != nil && err == nil {
+		OnStep(label, output, time.Since(start), ErrCancelled)
+	} else {
+		OnStep(label, output, time.Since(start), err)
+	}
 	took := Dim(fmt.Sprintf("%.1fs", time.Since(start).Seconds()))
 	wipe := ""
 	if tty {

@@ -1,65 +1,123 @@
 set shell := ["bash", "-cu"]
+# Every pinned tool version (and GO_VERSION, which compose passes to the
+# Dockerfiles) comes from tools.versions: bump versions there only.
+set dotenv-load
+set dotenv-filename := "tools.versions"
 
-# Every recipe is `just <command> [args]`, e.g. `just run [[.Backend]]`.
-[[- if .TSSrc]]
-
-# The ts checkout go.work takes the kit from; `just ts` builds ts from it.
-ts_src := "[[.TSSrc]]"
-[[- end]]
+# Every recipe is `just <verb> [backend...]`, e.g. `just run [[.Backend]]`. ts
+# itself is `go tool ts`, pinned in each backend's go.mod: run `ts new
+# backend`, `ts add route` and the rest directly (or as go tool ts).
 
 default:
     @just --list
 
-# Run ts in the current folder, e.g. `just ts add feature widgets`.
-[no-cd]
-[positional-arguments]
-ts *ARGS:
-[[- if .TSSrc]]
-    @go build -C "{{join(justfile_directory(), ts_src)}}" -o "{{justfile_directory()}}/.bin/ts" ./cmd/ts
-    @"{{justfile_directory()}}/.bin/ts" "$@"
-[[- else]]
-    @if command -v ts >/dev/null 2>&1; then ts "$@"; else go run github.com/TrieOH/ts/cmd/ts@latest "$@"; fi
-[[- end]]
+# ── Code ──────────────────────────────────────────────────────────────────
 
-# Make another Backend (in api/<name> by default), e.g. `just new-backend billing --db`.
-new-backend NAME *PARTS:
-    @just ts new backend "{{NAME}}" {{PARTS}}
-
-# Generate every Backend, or the ones named.
-gen *DIRS:
-    @just ts gen {{DIRS}}
-
-# Run a Backend with its .env, e.g. `just run [[.Backend]]`.
-run SVC:
+# Generate every backend, or the ones named, e.g. `just gen [[.Backend]]`.
+gen *SVCS:
     #!/usr/bin/env bash
     set -euo pipefail
-    dir=""
-    if [ -f "{{SVC}}/api-spec.yml" ]; then
-        dir="{{SVC}}"
-    else
-        while IFS= read -r spec; do
-            d="${spec%/api-spec.yml}"
-            if [ "$(basename "$d")" = "{{SVC}}" ]; then
-                dir="$d"
-                break
-            fi
-        done < <(find . -mindepth 1 \( -name '.*' -o -name node_modules \) -prune -o -name api-spec.yml -print | sort)
-    fi
-    if [ -z "$dir" ]; then
-        echo "no backend named '{{SVC}}' found (looked for api-spec.yml)" >&2
-        exit 1
-    fi
-    cd "$dir"
-    if [ -f .env ]; then set -a; source .env; set +a; fi
-    cmd_name="$(basename "$PWD")"
-    if [ -d "./cmd/$cmd_name" ]; then
-        go run "./cmd/$cmd_name"
-    else
-        cmd_dir=$(find ./cmd -mindepth 1 -maxdepth 1 -type d | head -n 1)
-        go run "$cmd_dir"
-    fi
+    dirs=()
+    for svc in {{SVCS}}; do dirs+=("$(just _dir "$svc")"); done
+    go tool ts gen "${dirs[@]}"
 
-# Go tests of every Backend; arguments go to go test, e.g. `just test -short`.
+# What CI runs: ts gen (with its x-problems check), go vet and go test.
+check *SVCS:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    svcs="{{SVCS}}"; [ -n "$svcs" ] || svcs=$(just _services)
+    for svc in $svcs; do
+        dir=$(just _dir "$svc")
+        go tool ts gen "$dir"
+        (cd "$dir" && go vet ./... && go test ./...)
+    done
+
+# golangci-lint, the version pinned in tools.versions.
+lint *SVCS:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    svcs="{{SVCS}}"; [ -n "$svcs" ] || svcs=$(just _services)
+    for svc in $svcs; do
+        (cd "$(just _dir "$svc")" && go run "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v$GOLANGCI_LINT_VERSION" run ./...)
+    done
+
+# ── Dev stack (compose.yml) ───────────────────────────────────────────────
+
+# Start every backend in compose, each database started and migrated first.
+up:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for svc in $(just _services); do just db "$svc"; done
+    docker compose up --build --remove-orphans
+
+# Stop the stack.
+down:
+    docker compose down
+
+# Run one backend in compose, its database started and migrated first, e.g. `just run [[.Backend]]`.
+run SVC:
+    just db "{{SVC}}"
+    docker compose up --build --remove-orphans "{{SVC}}"
+
+# A backend without the db part has nothing to start.
+
+# Start one backend's database (compose's <svc>-db) and migrate it.
+db SVC:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir=$(just _dir "{{SVC}}")
+    [ -d "$dir/db" ] || exit 0
+    grep -q "^  {{SVC}}-db:" compose.yml || { echo "compose.yml has no {{SVC}}-db service" >&2; exit 2; }
+    [ -f "$dir/.env" ] || { echo "$dir/.env is missing: cp $dir/.example.env $dir/.env and fill it in" >&2; exit 2; }
+    docker compose up --detach --wait "{{SVC}}-db"
+    just migrate "{{SVC}}" up
+
+# Credentials come from <svc>/.env (<PREFIX>_POSTGRES_*); it connects to
+# the port compose.yml maps for <svc>-db, or <PREFIX>_DB_HOST/PORT when set
+# (another database, e.g. a test one).
+
+# Migrate one backend's database with goose, outside the API: up | status.
+migrate SVC ACTION="up":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{ACTION}}" in
+      up|status) ;;
+      *) echo "unsupported goose action: {{ACTION}} (use up or status)" >&2; exit 2 ;;
+    esac
+    dir=$(just _dir "{{SVC}}")
+    [ -f "$dir/.env" ] || { echo "$dir/.env is missing: cp $dir/.example.env $dir/.env and fill it in" >&2; exit 2; }
+    prefix=$(grep -oE '^[A-Z0-9]+_POSTGRES_USER=' "$dir/.example.env" | head -1 | sed 's/_POSTGRES_USER=$//')
+    [ -n "$prefix" ] || { echo "$dir/.example.env has no <PREFIX>_POSTGRES_USER: is the db part on?" >&2; exit 2; }
+    local_port=$(awk -v svc="  {{SVC}}-db:" '$0 == svc { f = 1; next } f && /^  [^ ]/ { exit } f && match($0, /:[0-9]+:5432"/) { print substr($0, RSTART + 1, RLENGTH - 7); exit }' compose.yml)
+    set -a
+    source "$dir/.env"
+    set +a
+    var() { local name="${prefix}_$1"; printf '%s' "${!name:-}"; }
+    db_host="$(var DB_HOST)"; db_host="${db_host:-127.0.0.1}"
+    db_port="$(var DB_PORT)"; db_port="${db_port:-$local_port}"
+    [ -n "$db_port" ] || { echo "no port for {{SVC}}'s database: map one for {{SVC}}-db in compose.yml, or set ${prefix}_DB_PORT" >&2; exit 2; }
+    export PGPASSWORD="$(var POSTGRES_PASSWORD)"
+    dsn="host=$db_host port=$db_port user=$(var POSTGRES_USER) dbname=$(var POSTGRES_DB) sslmode=$(var POSTGRES_SSLMODE)"
+    go run "github.com/pressly/goose/v3/cmd/goose@v$GOOSE_VERSION" -dir "$dir/db/migrations" postgres "$dsn" "{{ACTION}}"
+
+# The backends: every folder with an api-spec.yml, by name.
+[private]
+_services:
+    @find . -mindepth 1 \( -name '.*' -o -name node_modules \) -prune -o -name api-spec.yml -print | sort | while read -r spec; do basename "$(dirname "$spec")"; done | xargs
+
+# The folder of the backend named SVC.
+[private]
+_dir SVC:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    while IFS= read -r spec; do
+        d="${spec%/api-spec.yml}"
+        if [ "$(basename "$d")" = "{{SVC}}" ]; then echo "${d#./}"; exit 0; fi
+    done < <(find . -mindepth 1 \( -name '.*' -o -name node_modules \) -prune -o -name api-spec.yml -print | sort)
+    echo "no backend named '{{SVC}}' (looked for api-spec.yml); backends: $(just _services)" >&2
+    exit 2
+
+# Go tests of every backend; arguments go to go test, e.g. `just test -short`.
 test *ARGS:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -76,7 +134,7 @@ test *ARGS:
     fi
     go test {{ARGS}} "${pkgs[@]}"
 
-# go mod tidy in every Backend.
+# go mod tidy in every backend.
 tidy:
     #!/usr/bin/env bash
     set -euo pipefail

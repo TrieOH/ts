@@ -118,12 +118,13 @@ func AddFeature(root, name string) ([]string, error) {
 	single := d.Type
 	dir := filepath.Join(layout.FeaturesDir, name)
 	files := map[string]string{
-		filepath.Join(dir, layout.FeatureSpec):   "spec.yml.tmpl",
-		filepath.Join(dir, "operations.go"):      "operations.go.tmpl",
-		filepath.Join(dir, "operations_test.go"): "operations_test.go.tmpl",
-		filepath.Join("models", name+".go"):      "models.go.tmpl",
+		filepath.Join(dir, layout.FeatureSpec): "spec.yml.tmpl",
+		filepath.Join(dir, "operations.go"):    "operations.go.tmpl",
+		filepath.Join("models", name+".go"):    "models.go.tmpl",
 	}
 	if db {
+		// An example of testing operations against a fake port, no Postgres.
+		files[filepath.Join(dir, "operations_test.go")] = "operations_test.go.tmpl"
 		files[filepath.Join(dir, "repo.go")] = "repo.go.tmpl"
 		files[filepath.Join("ports", name+".go")] = "ports.go.tmpl"
 		files[filepath.Join(layout.QueriesDir, name+".sql")] = "queries.sql.tmpl"

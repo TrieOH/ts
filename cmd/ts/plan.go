@@ -18,6 +18,7 @@ import (
 	"github.com/TrieOH/ts/internal/layout"
 	"github.com/TrieOH/ts/internal/problemgen"
 	"github.com/TrieOH/ts/internal/prompt"
+	"github.com/TrieOH/ts/internal/runlog"
 	"github.com/TrieOH/ts/internal/scaffold"
 )
 
@@ -28,8 +29,10 @@ type op struct {
 	changes []change
 	keep    []string // what to snapshot first, to put back on Ctrl+C or failure
 	run     func(ctx context.Context) error
-	next    []string
+	next    []string        // the next step first, then at most two follow-ups
 	later   func() []string // next, when it depends on what happened
+	done    func() string   // what to say after "Done.", instead of "Next:"; next is then listed under it
+	more    string          // the help topic for the rest (shown after ts status)
 	notes   func() []string // printed after, like a part's lines to paste by hand
 }
 
@@ -63,11 +66,8 @@ func (p *place) plan(f flowName, a *prompt.Answers) []op {
 		return []op{p.newBackendOp(p.newBackendDir(a), a.Str("nbName"), a.Str("nbModule"), a.Str("nbKit"), a.List("nbParts"))}
 	}
 	var ops []op
-	switch a.Str("be") {
-	case optNew:
+	if a.Str("be") == optNew {
 		ops = append(ops, p.newBackendOp(p.newBackendDir(a), a.Str("nbName"), a.Str("nbModule"), a.Str("nbKit"), a.List("nbParts")))
-	case optNewApp:
-		ops = append(ops, p.newAppOp(a))
 	}
 	root, info := p.target(a)
 	switch f {
@@ -77,7 +77,23 @@ func (p *place) plan(f flowName, a *prompt.Answers) []op {
 		if a.Str("rFeature") == optNew {
 			ops = append(ops, featureOp(root, a.Str("rFeatName"), info))
 		}
+		if a.Str("rQuery") == "yes" {
+			kind := scaffold.QueryOne
+			switch {
+			case a.Str("rShape") == shapeList:
+				kind = scaffold.QueryMany
+			case a.Str("rMethod") == "DELETE" || a.Str("rResp") == "":
+				kind = scaffold.QueryExec
+			}
+			ops = append(ops, queryOp(root, scaffold.Query{Feature: featureOf(a), Name: exported(a.Str("rOp")), Kind: kind}))
+		}
 		ops = append(ops, routeOp(root, a, info))
+	case flowQuery:
+		q := scaffold.Query{Feature: a.Str("qFeature"), Name: a.Str("qName"), Kind: a.Str("qKind")}
+		ops = append(ops, queryOp(root, q))
+		if a.Str("qRoute") == "yes" {
+			ops = append(ops, routeOp(root, queryRouteAnswers(q, info), info))
+		}
 	case flowProblem:
 		if a.Bool("pOn") {
 			ops = append(ops, partsOp(root, []string{"problems"}))
@@ -108,8 +124,9 @@ func (p *place) plan(f flowName, a *prompt.Answers) []op {
 				})
 			},
 			later: func() []string {
-				return []string{"fill in -- +goose Up and Down in " + relOr(root, migPath)}
+				return []string{"write -- +goose Up and Down in " + relOr(root, migPath), "ts gen", "just migrate " + layout.Name(root)}
 			},
+			more: "migrations",
 		})
 	case flowParts:
 		ops = append(ops, partsOp(root, a.List("parts")))
@@ -124,13 +141,12 @@ func (p *place) newAppOp(a *prompt.Answers) op {
 	be := filepath.Join(dir, "api", backend)
 	inner := p.backendRun(be, backend, a.Str("appModule"), "", parts)
 	next := []string{
-		"cd " + p.rel(dir),
-		"cp api/" + backend + "/.example.env api/" + backend + "/.env",
+		"cd " + p.rel(dir) + " and cp api/" + backend + "/.example.env api/" + backend + "/.env (fill it in)",
 		"just run " + backend,
 		"ts add feature",
 	}
 	if slices.Contains(parts, "cloudflare") {
-		next = append(next, "pnpm install, for the Worker in api/"+backend+"/cloudflare/")
+		next[2] = "pnpm install, for the Worker in api/" + backend + "/cloudflare/"
 	}
 	return op{
 		title: "new app " + a.Str("appName"),
@@ -158,6 +174,7 @@ func (p *place) newAppOp(a *prompt.Answers) op {
 			return prompt.Spin(ctx, "git init", func() error { return gitInit(ctx, dir) })
 		},
 		next: next,
+		more: "env",
 	}
 }
 
@@ -175,22 +192,26 @@ func (p *place) newBackendOp(dir, name, module, kit string, parts []string) op {
 	}
 	keep := []string{dir}
 	if p.ws != nil {
-		keep = append(keep, filepath.Join(p.ws.Root, "go.work"), filepath.Join(p.ws.Root, "go.work.sum"))
+		keep = append(keep, filepath.Join(p.ws.Root, "go.work"), filepath.Join(p.ws.Root, "go.work.sum"), filepath.Join(p.ws.Root, scaffold.ComposeFile))
 		dockerfiles, _ := filepath.Glob(filepath.Join(p.ws.Root, "*", "*", "Dockerfile"))
 		keep = append(keep, dockerfiles...)
 	}
-	next := []string{"cp .example.env .env", "ts add feature"}
-	if dir != p.cwd {
-		next = append([]string{"cd " + p.rel(dir)}, next...)
-	}
+	envFile := p.rel(filepath.Join(dir, ".env"))
+	next := []string{"cp " + p.rel(filepath.Join(dir, ".example.env")) + " " + envFile + " (fill it in)", "just run " + name, "ts add feature"}
 	if slices.Contains(parts, "cloudflare") {
-		next = append(next, "pnpm install, for the Worker in cloudflare/")
+		next[2] = "pnpm install, for the Worker in " + p.rel(filepath.Join(dir, layout.CloudflareDir)) + "/"
 	}
 	changes := []change{{"+", dir + "/", backendNote(parts)}}
 	if p.ws != nil {
-		changes = append(changes, change{"~", filepath.Join(p.ws.Root, "go.work"), "use ./" + filepath.ToSlash(p.relTo(p.ws.Root, dir))})
+		compose := "+ " + name
+		if slices.Contains(parts, "db") {
+			compose += " and " + name + "-db"
+		}
+		changes = append(changes,
+			change{"~", filepath.Join(p.ws.Root, "go.work"), "use ./" + filepath.ToSlash(p.relTo(p.ws.Root, dir))},
+			change{"~", filepath.Join(p.ws.Root, scaffold.ComposeFile), compose})
 	}
-	return op{title: "new backend " + name, changes: changes, keep: keep, run: p.backendRun(dir, name, module, kit, parts), next: next}
+	return op{title: "new backend " + name, changes: changes, keep: keep, run: p.backendRun(dir, name, module, kit, parts), next: next, more: "env"}
 }
 
 func (p *place) relTo(base, path string) string {
@@ -201,8 +222,8 @@ func (p *place) relTo(base, path string) string {
 	return r
 }
 
-// backendRun writes the Backend at dir (joining go.work above it if one
-// exists, or standalone otherwise), then generates and tidies it.
+// backendRun writes the Backend at dir, joins it to the app's go.work, pins
+// ts as its tool, then generates and tidies it.
 func (p *place) backendRun(dir, name, module, kit string, names []string) func(context.Context) error {
 	return func(ctx context.Context) error {
 		var parts scaffold.Parts
@@ -230,17 +251,35 @@ func (p *place) backendRun(dir, name, module, kit string, names []string) func(c
 		if err != nil {
 			return err
 		}
-		if w != nil {
-			err = prompt.Spin(ctx, "Joining go.work", func() error {
-				_, err := joinWorkspace(ctx, w, dir)
-				return err
-			})
+		err = prompt.Spin(ctx, "Joining go.work and compose.yml", func() error {
+			_, err := joinWorkspace(ctx, w, dir)
 			if err != nil {
 				return err
 			}
+			_, err = scaffold.AddToCompose(w.Root, dir, name, parts.DB)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		err = pinTool(ctx, dir)
+		if err != nil {
+			return err
 		}
 		return generate(ctx, dir)
 	}
+}
+
+// pinTool makes ts a tool of the Backend (go tool ts) when its go.mod
+// doesn't pin it yet: a development build of ts pins the latest release.
+func pinTool(ctx context.Context, dir string) error {
+	pinned, err := scaffold.PinsTool(dir)
+	if err != nil || pinned {
+		return err
+	}
+	return prompt.Spin(ctx, "go get -tool ts", func() error {
+		return run(ctx, dir, "go", "get", "-tool", scaffold.TSTool+"@latest")
+	})
 }
 
 // generate is gen, tidy, and gen checked, each behind a spinner.
@@ -269,11 +308,11 @@ func featureOp(root, name string, info *scaffold.Info) op {
 	changes := []change{
 		{"+", specPath, "schema " + modelType},
 		{"+", filepath.Join(dir, "operations.go"), ""},
-		{"+", filepath.Join(dir, "operations_test.go"), ""},
 		{"+", modelsPath, ""},
 	}
 	if info.Parts.DB {
 		changes = append(changes,
+			change{"+", filepath.Join(dir, "operations_test.go"), "testing against a fake port"},
 			change{"+", migPath, ""},
 			change{"+", repoPath, ""},
 			change{"+", portsPath, ""},
@@ -307,25 +346,70 @@ func featureOp(root, name string, info *scaffold.Info) op {
 			return generate(ctx, root)
 		},
 		later: func() []string {
-			next := []string{
-				fmt.Sprintf("define %s fields in %s", modelType, relOr(root, modelsPath)),
-			}
 			if info.Parts.DB {
-				next = append(next,
-					fmt.Sprintf("write the table migration in %s and SQL queries in %s", relOr(root, actualMigPath), relOr(root, queriesPath)),
-					fmt.Sprintf("add storage methods in %s and %s", relOr(root, portsPath), relOr(root, repoPath)),
-					"run ts gen (after editing queries/spec), then ts add route "+name,
-					"see ts help models|migrations|queries|ports|repo for examples",
-				)
-			} else {
-				next = append(next,
-					"ts add route "+name,
-					"see ts help models for examples",
-				)
+				return []string{
+					"write the table in " + relOr(root, actualMigPath),
+					"a query in " + relOr(root, queriesPath) + ", ts gen",
+					"ts add route " + name,
+				}
 			}
-			return next
+			return []string{
+				fmt.Sprintf("add %s's fields in %s", modelType, relOr(root, modelsPath)),
+				"ts add route " + name,
+			}
 		},
+		more: "workflow",
 	}
+}
+
+// queryOp writes a query's skeleton, its port method and the repo method
+// waiting for it.
+func queryOp(root string, q scaffold.Query) op {
+	queries := filepath.Join(root, layout.QueriesDir, q.Feature+".sql")
+	return op{
+		title: "query " + q.Name,
+		changes: []change{
+			{"~", queries, "+ -- name: " + q.Name},
+			{"~", filepath.Join(root, "ports", q.Feature+".go"), "+ " + q.Name},
+			{"~", filepath.Join(root, layout.FeaturesDir, q.Feature, "repo.go"), "+ " + q.Name + ", waiting for the query"},
+		},
+		keep: []string{root},
+		run: func(ctx context.Context) error {
+			if !scaffold.FeatureTable(root, q.Feature) {
+				return fmt.Errorf("db/migrations creates no %s table, which the query's skeleton reads: write it first (ts help workflow)", q.Feature)
+			}
+			err := prompt.Spin(ctx, "Writing the query", func() error {
+				_, err := scaffold.AddQuery(root, q)
+				return err
+			})
+			if err != nil {
+				return err
+			}
+			return generate(ctx, root)
+		},
+		next: []string{"write the SQL of " + q.Name + " in " + relOr(root, queries), "ts gen --fix (it wires the repo and the operation to it)"},
+		more: "queries",
+	}
+}
+
+// queryRouteAnswers are the answers of the route a query's name suggests.
+func queryRouteAnswers(q scaffold.Query, info *scaffold.Info) *prompt.Answers {
+	method, path, shape := queryRoute(q.Feature, q.Name)
+	model := scaffold.ModelType(q.Feature)
+	v := map[string]any{"rFeature": q.Feature, "rMethod": method, "rPath": path, "rOp": strings.ToLower(q.Name[:1]) + q.Name[1:], "rShape": shape}
+	switch method {
+	case "POST", "PATCH":
+		v["rBody"], v["rResp"] = model, model
+	case "GET":
+		v["rResp"] = model
+	}
+	for _, n := range scaffold.PathParams(path) {
+		v["rParam_"+n] = "uuid.UUID"
+		if slices.Contains(info.Schemas, "UUID") {
+			v["rParam_"+n] = "schema:UUID"
+		}
+	}
+	return prompt.NewAnswers(v)
 }
 
 // route is the scaffold.Route the answers describe, and the schemas to
@@ -581,24 +665,42 @@ func routeOp(root string, a *prompt.Answers, info *scaffold.Info) op {
 			if errors.Is(checkErr, prompt.ErrCancelled) {
 				return checkErr
 			}
-			for l := range strings.SplitSeq(fmt.Sprint(checkErr), "\n") {
-				if checkErr != nil && strings.Contains(l, "("+r.Op+")") {
-					notes = append(notes, "x-problems in "+relOr(root, spec)+": "+strings.TrimSpace(l))
-				}
-			}
+			notes = append(notes, checkNotes(checkErr, r.Op, relOr(root, spec))...)
 			return nil
 		},
 		notes: func() []string {
 			return append(slices.Clone(notes), emptyModelNotes(root, r.Feature, r, autoStubbed)...)
 		},
 	}
+	o.more = "operations"
+	o.done = func() string {
+		if stubbed {
+			return r.Method + " " + r.Path + " answers 501 Not Implemented until you write it:"
+		}
+		return ""
+	}
 	o.later = func() []string {
 		if stubbed {
-			return []string{"write " + exported(r.Op) + " in " + relOr(root, ops)}
+			return []string{relOr(root, ops) + "  " + exported(r.Op)}
 		}
 		return []string{"list what " + exported(r.Op) + " answers in its x-problems"}
 	}
 	return o
+}
+
+// checkNotes are the lines of a problemgen check error about operation op,
+// as notes on its spec.
+func checkNotes(err error, op, spec string) []string {
+	if err == nil {
+		return nil
+	}
+	var out []string
+	for l := range strings.SplitSeq(err.Error(), "\n") {
+		if strings.Contains(l, "("+op+")") {
+			out = append(out, "x-problems in "+spec+": "+strings.TrimSpace(l))
+		}
+	}
+	return out
 }
 
 // imports are the packages of the route's other Go types (x-go-type-import).
@@ -667,7 +769,8 @@ func problemOp(root string, a *prompt.Answers) op {
 				return err
 			})
 		},
-		next: []string{"return " + p.Error + " from the service, and list " + p.Slug + " in the operation's x-problems"},
+		next: []string{"return " + p.Error + " from the operation", "ts gen --fix lists " + p.Slug + " in its x-problems"},
+		more: "problems",
 	}
 }
 
@@ -678,8 +781,13 @@ func partsOp(root string, parts []string) op {
 		changes = append(changes, change{"+", filepath.Join(root, files[n]), partHints[n]})
 	}
 	changes = append(changes, change{"~", filepath.Join(root, "cmd", "…", "main.go"), "internal/config, Build, api-spec.yml, .example.env"})
+	keep := []string{root}
+	if app, ok := scaffold.FindApp(root); ok && slices.Contains(parts, "db") {
+		changes = append(changes, change{"~", filepath.Join(app, scaffold.ComposeFile), "+ " + layout.Name(root) + "-db"})
+		keep = append(keep, filepath.Join(app, scaffold.ComposeFile))
+	}
 	var notes []string
-	o := op{title: "parts " + strings.Join(parts, ", "), changes: changes, keep: []string{root}, notes: func() []string { return notes }}
+	o := op{title: "parts " + strings.Join(parts, ", "), changes: changes, keep: keep, notes: func() []string { return notes }}
 	o.run = func(ctx context.Context) error {
 		for _, n := range parts {
 			err := prompt.Spin(ctx, "Turning on "+n, func() error {
@@ -697,12 +805,13 @@ func partsOp(root string, parts []string) op {
 		}
 		return generate(ctx, root)
 	}
+	o.more = "parts"
 	o.later = func() []string {
 		var next []string
 		if slices.Contains(parts, "db") {
 			next = append(next,
-				fmt.Sprintf("copy the new Postgres vars from %s into %s", relOr(root, filepath.Join(root, ".example.env")), relOr(root, filepath.Join(root, ".env"))),
-				"ts add migration (or ts add feature)",
+				fmt.Sprintf("copy the new Postgres variables from %s into %s", relOr(root, filepath.Join(root, ".example.env")), relOr(root, filepath.Join(root, ".env"))),
+				"ts add feature (or ts add migration)",
 			)
 		}
 		if slices.Contains(parts, "cloudflare") {
@@ -714,6 +823,46 @@ func partsOp(root string, parts []string) op {
 		return next
 	}
 	return o
+}
+
+// nextLines is what's printed after an op: one highlighted next step, at
+// most two dim follow-ups, and where to find the rest (ts status, a help
+// topic). An op that says something of its own (done) lists next under it.
+func nextLines(o op, next []string) []string {
+	var out []string
+	head := ""
+	if o.done != nil {
+		head = o.done()
+	}
+	switch {
+	case head != "":
+		out = append(out, prompt.Green("Done.")+" "+head)
+		for _, n := range next {
+			out = append(out, "  "+prompt.Orange(n))
+		}
+	case len(next) > 0:
+		out = append(out, prompt.Green("Done.")+" Next: "+prompt.Orange(next[0]))
+		if then := next[1:min(3, len(next))]; len(then) > 0 {
+			out = append(out, "  "+prompt.Dim("then:  "+strings.Join(then, ", ")))
+		}
+	default:
+		out = append(out, prompt.Green("Done."))
+	}
+	more := "ts status"
+	if o.more != "" {
+		more += " · ts help " + o.more
+	}
+	return append(out, "  "+prompt.Dim("more:  "+more))
+}
+
+// logPlan records the confirmed plan in the run log.
+func logPlan(ops []op) {
+	runlog.Section("plan (confirmed)")
+	for _, o := range ops {
+		for _, c := range o.changes {
+			runlog.Printf("%s %s  %s", c.sym, c.path, c.note)
+		}
+	}
 }
 
 // execute runs the ops behind spinners. On Ctrl+C or a failure it puts
@@ -733,6 +882,7 @@ func execute(ops []op) error {
 		return err
 	}
 	defer snap.discard()
+	logPlan(ops)
 	fmt.Fprintln(os.Stderr)
 	for i := range ops {
 		if len(ops) > 1 {
@@ -766,13 +916,13 @@ func execute(ops []op) error {
 	if last.later != nil {
 		next = last.later()
 	}
-	if len(ops) > 1 && len(ops[0].next) > 0 && strings.HasPrefix(ops[0].next[0], "cd ") {
-		next = append([]string{ops[0].next[0]}, next...)
+	if len(ops) > 1 && len(ops[0].next) > 0 && strings.HasPrefix(ops[0].next[0], "cd ") && (len(next) == 0 || !strings.HasPrefix(next[0], "cd ")) {
+		cd, _, _ := strings.Cut(ops[0].next[0], " and ")
+		next = append([]string{cd}, next...)
 	}
 	fmt.Fprintln(os.Stderr)
-	fmt.Fprintln(os.Stderr, prompt.Green("Done.")+" Next:")
-	for _, n := range next {
-		fmt.Fprintln(os.Stderr, "  "+prompt.Orange(n))
+	for _, l := range nextLines(last, next) {
+		fmt.Fprintln(os.Stderr, l)
 	}
 	return nil
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,6 +14,103 @@ type helpEntry struct {
 }
 
 var helpTopics = []helpEntry{
+	{
+		name:    "workflow",
+		aliases: []string{"start", "loop"},
+		body: `Workflow — from a feature to a route that answers
+
+With the db part, one feature end to end (ts writes the files in brackets,
+you write the rest):
+
+  1. ts add feature todos       [spec.yml, operations.go, models/todos.go,
+                                 001_create_todos.sql, db/queries/todos.sql,
+                                 ports/todos.go, repo.go]
+  2. the table in db/migrations/001_create_todos.sql, the fields in
+     models/todos.go
+  3. ts gen                     [checks the migrations with sqlc]
+  4. ts add route todos GET /todos --response Todo --list --add-query
+                                [the operation, a stub answering 501, the
+                                 handler; the ListTodos query's skeleton,
+                                 its port method and a repo method]
+  5. the query's SQL in db/queries/todos.sql (-- name: at column 1, @name
+     params), or ts add query todos ListTodos for one without a route
+  6. ts gen --fix               [sqlc; the repo method calls the query
+                                 (with mapTodo), the operation calls the
+                                 port, and x-problems follows]
+  7. anything the fix left as a TODO, and the operation's own logic:
+     ts help ports, repo, operations
+  8. ts clean                   [strips the stub markers]
+  9. just migrate todo          [applies the migration]
+ 10. just run todo              [the backend in compose, on 127.0.0.1:8080]
+
+Without the db part, skip the migration, the query, the port and the repo.`,
+	},
+	{
+		name:    "env",
+		aliases: []string{"run", "envs", "dotenv"},
+		body: `Env and run — .env, compose and the database
+
+Each backend reads its configuration from the environment. .example.env
+lists every variable (with [required], [optional] or [local]); copy it once:
+
+  cp api/todo/.example.env api/todo/.env     # then fill it in
+
+With the db part, fill in at least <PREFIX>_POSTGRES_PASSWORD: compose's
+Postgres creates its role with it. Then, from the app root:
+
+  just run todo         the backend in compose, its Postgres (todo-db) started
+                        and migrated first; it answers on 127.0.0.1:8080
+  just up / just down   every backend
+  just db todo          start todo-db and migrate it
+  just migrate todo     apply the migrations (status lists them)
+
+A missing variable stops the backend at startup with the list of what's
+unset. ts never migrates on its own: the API doesn't either.`,
+	},
+	{
+		name:    "routes",
+		aliases: []string{"route"},
+		body: `Routes — operations in a feature's spec.yml
+
+ts add route declares an operation in internal/features/<feature>/spec.yml
+and stubs its Operations method; ts help add route lists its flags.
+
+  ts add route todos GET /todos --response Todo --list
+  ts add route todos GET '/todos/{todo_id}' --response Todo --one
+  ts add route todos POST /todos --body NewTodo --response Todo --status 201
+
+What a route answers:
+  --one        the schema itself
+  --list       {items: [...]}: the Operations method returns []models.Todo
+  --optional   the schema, or 204 when there's nothing (a nil pointer)
+  no response  204
+
+Path params ({todo_id}) default to the standard library's uuid.UUID; query
+params (?status&limit) are pointers, nil when left out. Status codes
+default from the method: 201 for a POST with a body, 200 otherwise.
+
+A new route answers 501 Not Implemented until you write its operation: see
+ts help operations.`,
+	},
+	{
+		name:    "features",
+		aliases: []string{"feature", "slice"},
+		body: `Features — vertical slices in internal/features/<feature>/
+
+A feature keeps everything for one resource together:
+
+  internal/features/todos/spec.yml        its operations, schemas, problems
+  internal/features/todos/operations.go   the business logic (you write it)
+  internal/features/todos/handlers.gen.go the handlers (ts gen writes them)
+  internal/features/todos/repo.go         Postgres, behind ports.TodoRepo
+  models/todos.go                         the model the spec binds to
+  ports/todos.go                          what operations need from storage
+  db/migrations/, db/queries/todos.sql    its tables and queries
+
+internal/app/build.go passes each feature with routes to the server. Code
+you edit never imports internal/openapi or internal/sqlc: operations take
+and return models, and repos map sqlc rows to them.`,
+	},
 	{
 		name:    "models",
 		aliases: []string{"model"},
@@ -41,8 +139,7 @@ Example (models/tasks.go):
 
   import (
       "time"
-
-      "github.com/google/uuid"
+      "uuid" // the standard library's, not github.com/google/uuid
   )
 
   type Task struct {
@@ -50,7 +147,16 @@ Example (models/tasks.go):
       Title     string    ` + "`json:\"title\"`" + `
       Done      bool      ` + "`json:\"done\"`" + `
       CreatedAt time.Time ` + "`json:\"created_at\"`" + `
-  }`,
+  }
+
+Enums: a string enum schema in spec.yml (type: string, enum: [...]) is a
+plain string in Go until it's bound to a type, and then its values would be
+checked by hand, on top of the spec and the table's CHECK. ts gen warns
+about one, and ts gen --fix binds it: it writes models.<Schema> (a string
+type with a constant per value, Valid and Values) and the schema's
+x-go-type. Use that type in your models' fields; request validation then
+answers any other value with the validation problem, before the operation
+runs, so operations never re-check it.`,
 	},
 	{
 		name:    "migrations",
@@ -87,34 +193,35 @@ the new schema.`,
 		aliases: []string{"query"},
 		body: `Queries — sqlc SQL files in db/queries/
 
-Write parameterized Postgres queries in db/queries/<feature>.sql using sqlc
-annotations (:one, :many, :exec), then run ts gen to generate typed Go code
-in internal/sqlc/.
+Write Postgres queries in db/queries/<feature>.sql with sqlc annotations
+(:one, :many, :exec), then run ts gen to generate typed Go code in
+internal/sqlc/. The -- name: line must start at column 1, or sqlc doesn't
+see it (ts gen says which line).
+
+Params are named with @name, never $1 (don't mix the two in one query); cast
+where Postgres can't tell the type, like ANY(@ids::uuid[]). A nullable
+column already comes out as a pointer; sqlc.narg(name) makes a param
+nullable, which is rarely needed.
 
 Example (db/queries/tasks.sql):
 
   -- name: GetTask :one
-  SELECT id, title, done, created_at
-  FROM tasks
-  WHERE id = $1;
+  SELECT * FROM tasks WHERE id = @id;
 
   -- name: ListTasks :many
-  SELECT id, title, done, created_at
-  FROM tasks
-  ORDER BY created_at DESC;
+  SELECT * FROM tasks ORDER BY created_at DESC;
+
+  -- name: ListTasksByIDs :many
+  SELECT * FROM tasks WHERE id = ANY(@ids::uuid[]);
 
   -- name: CreateTask :one
-  INSERT INTO tasks (title)
-  VALUES ($1)
-  RETURNING id, title, done, created_at;
+  INSERT INTO tasks (title) VALUES (@title)
+  RETURNING *;
 
-Type overrides live in sqlc.yaml (e.g. mapping Postgres uuid to uuid.UUID):
-
-  overrides:
-    - db_type: "uuid"
-      go_type:
-        import: "github.com/google/uuid"
-        type: "UUID"`,
+sqlc.yaml already maps Postgres types to plain Go ones, so rows map to
+models field by field: uuid → uuid.UUID (the standard library's), int4 →
+int, timestamptz → time.Time, jsonb → json.RawMessage, and a nullable
+column → a pointer (*time.Time). Add an override there for any other type.`,
 	},
 	{
 		name:    "ports",
@@ -132,8 +239,7 @@ Example (ports/tasks.go):
 
   import (
       "context"
-
-      "github.com/google/uuid"
+      "uuid"
 
       "<module>/models"
   )
@@ -184,7 +290,11 @@ Example (internal/features/tasks/repo.go):
 		body: `Operations — business logic in internal/features/<feature>/operations.go
 
 ts add route stubs a method on Operations that returns
-httpserver.ErrNotImplemented (HTTP 501) until you implement it.
+httpserver.ErrNotImplemented: the route answers 501 Not Implemented until
+you write it. ts add route says so, and ts gen lists every operation that
+still does. Once it's written, ts gen --fix takes not-implemented out of
+its x-problems, and ts clean strips the stub's doc line and nolint
+directive.
 
 Deps holds the feature's ports (wired in internal/app/build.go). Return
 named domain errors from errs/ — the generated handler translates them to
@@ -310,31 +420,57 @@ func lookupHelpTopic(name string) (string, bool) {
 	return "", false
 }
 
-func helpTopicArg(args []string, c *cli) (topic string, isHelp bool) {
-	if c.arg(0) == "help" {
-		if len(c.pos) > 1 {
-			return c.pos[1], true
-		}
-		return "", true
+// helpTopicArg says whether the command line asks for help, and about
+// what: ts help add route, ts add route --help, ts add route -h and ts add
+// help all ask for add route's page.
+func helpTopicArg(_ []string, c *cli) (topic string, isHelp bool) {
+	if i := slices.Index(c.pos, "help"); i >= 0 {
+		words := slices.Delete(slices.Clone(c.pos), i, i+1)
+		return strings.Join(words, " "), true
 	}
 	if !c.bools["help"] {
 		return "", false
 	}
-	if len(c.pos) > 0 && len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
-		return c.pos[0], true
-	}
-	return "", true
+	return strings.Join(c.pos, " "), true
 }
 
 func runHelp(topic string) error {
+	topic = strings.TrimSpace(topic)
 	if topic == "" {
 		fmt.Println(usage)
 		return nil
 	}
-	body, ok := lookupHelpTopic(topic)
-	if !ok {
-		return fmt.Errorf("unknown help topic %q; available topics: %s", topic, strings.Join(topicNames(), ", "))
+	if body, ok := lookupHelpTopic(topic); ok {
+		fmt.Println(body)
+		return nil
 	}
-	fmt.Println(body)
-	return nil
+	words := strings.Fields(strings.ToLower(topic))
+	if len(words) == 1 {
+		if page, ok := groupPage(words[0]); ok {
+			fmt.Println(page)
+			return nil
+		}
+	}
+	if c, ok := lookupCommand(words); ok && c.path != "help" {
+		fmt.Println(c.page())
+		return nil
+	}
+	msg := fmt.Sprintf("unknown help topic %q; available topics: %s", topic, strings.Join(topicNames(), ", "))
+	if s, ok := closest(strings.ToLower(topic), helpCandidates()); ok {
+		msg += "; did you mean: ts help " + s + "?"
+	}
+	return errors.New(msg)
+}
+
+// helpCandidates are every topic, alias and command path, for suggestions.
+func helpCandidates() []string {
+	var out []string
+	for _, t := range helpTopics {
+		out = append(out, t.name)
+		out = append(out, t.aliases...)
+	}
+	for _, c := range commands {
+		out = append(out, c.path)
+	}
+	return out
 }

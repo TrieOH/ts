@@ -1,0 +1,86 @@
+package scaffold
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+func TestAddToComposeAndDB(t *testing.T) {
+	app := t.TempDir()
+	write := func(rel, s string) {
+		t.Helper()
+		err := os.WriteFile(filepath.Join(app, rel), []byte(s), 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(ComposeFile, composeHeader)
+	for _, c := range []struct {
+		name string
+		db   bool
+	}{{"todo", true}, {"billing", false}, {"orders", true}} {
+		_, err := AddToCompose(app, filepath.Join(app, "api", c.name), c.name, c.db)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := AddDBToCompose(app, filepath.Join(app, "api", "billing"), "billing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(app, ComposeFile)) //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Services map[string]struct {
+			Ports   []string `yaml:"ports"`
+			EnvFile []struct {
+				Path string `yaml:"path"`
+			} `yaml:"env_file"`
+			DependsOn map[string]any `yaml:"depends_on"`
+		} `yaml:"services"`
+		Volumes map[string]any `yaml:"volumes"`
+	}
+	err = yaml.Unmarshal(raw, &doc)
+	if err != nil {
+		t.Fatalf("compose.yml doesn't parse: %v\n%s", err, raw)
+	}
+	want := map[string]string{
+		"todo-db": "127.0.0.1:5432:5432", "todo": "127.0.0.1:8080:8080",
+		"billing": "127.0.0.1:8081:8080", "orders-db": "127.0.0.1:5433:5432",
+		"orders": "127.0.0.1:8082:8080", "billing-db": "127.0.0.1:5434:5432",
+	}
+	for svc, port := range want {
+		s, ok := doc.Services[svc]
+		if !ok || len(s.Ports) != 1 || s.Ports[0] != port {
+			t.Errorf("%s: %+v, want port %s\n%s", svc, s, port, raw)
+		}
+	}
+	for _, svc := range []string{"todo", "orders", "billing"} {
+		_, ok := doc.Services[svc].DependsOn[svc+"-db"]
+		if !ok {
+			t.Errorf("%s doesn't depend on %s-db:\n%s", svc, svc, raw)
+		}
+		if doc.Services[svc].EnvFile[0].Path != "api/"+svc+"/.env" {
+			t.Errorf("%s env_file = %v", svc, doc.Services[svc].EnvFile)
+		}
+	}
+	for _, v := range []string{"todo_db_data", "orders_db_data", "billing_db_data"} {
+		_, ok := doc.Volumes[v]
+		if !ok {
+			t.Errorf("no volume %s:\n%s", v, raw)
+		}
+	}
+	if !strings.Contains(string(raw), `POSTGRES_PASSWORD="$$TODO_POSTGRES_PASSWORD"`) {
+		t.Errorf("todo-db doesn't map the backend's prefixed credentials:\n%s", raw)
+	}
+	again, err := AddToCompose(app, filepath.Join(app, "api", "todo"), "todo", true)
+	if err != nil || again != "" {
+		t.Errorf("adding todo again: %q, %v; want nothing to do", again, err)
+	}
+}

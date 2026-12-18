@@ -26,22 +26,59 @@ import (
 // Problems answered before the handler (auth, scope, binding, validation,
 // a 500) are the spec's own and aren't checked here.
 func check(specPath string) error {
-	b, err := load(specPath)
+	ms, err := Mismatches(specPath)
 	if err != nil {
 		return err
+	}
+	var problems []string
+	for _, m := range ms {
+		problems = append(problems, m.lines()...)
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("x-problems and the code disagree:\n  %s\nts gen --fix proposes the fix (it shows the diff first)", strings.Join(problems, "\n  "))
+	}
+	return nil
+}
+
+// Mismatch is where one operation's x-problems and its handler disagree:
+// Missing is what the handler can answer that the list leaves out, Extra
+// what the list names that nothing in the handler returns. check's error
+// and ts gen --fix both come from it.
+type Mismatch struct {
+	OpID, Where    string
+	Missing, Extra []string
+}
+
+func (m Mismatch) lines() []string {
+	var out []string
+	if len(m.Missing) > 0 {
+		out = append(out, fmt.Sprintf("%s (%s): the handler can answer %s, which x-problems doesn't list", m.Where, m.OpID, strings.Join(m.Missing, ", ")))
+	}
+	if len(m.Extra) > 0 {
+		out = append(out, fmt.Sprintf("%s (%s): x-problems lists %s, which nothing in the handler returns", m.Where, m.OpID, strings.Join(m.Extra, ", ")))
+	}
+	return out
+}
+
+// Mismatches is every operation whose x-problems and handler disagree, in
+// the Backend at specPath's folder, once it is generated.
+func Mismatches(specPath string) ([]Mismatch, error) {
+	b, err := load(specPath)
+	if err != nil {
+		return nil, err
 	}
 	dir := filepath.Dir(specPath)
 	module, err := modulePath(dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	b.module = module
 	_, err = b.bundle()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !b.problemsOn || (len(b.operations) == 0 && len(b.constraints) == 0) {
-		return nil // no x-problems lists or constraints to check
+		return nil, nil // no x-problems lists or constraints to check
 	}
 	slugOf := map[string]string{}
 	for _, p := range b.problems {
@@ -50,21 +87,21 @@ func check(specPath string) error {
 
 	pkgs, prog, workspace, err := loadBackend(dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	rules, err := mapperRules(module, pkgs, slugOf)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	db, err := newDBModel(module, dir, pkgs, prog)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	handlers, err := handlerMethods(prog, module)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var roots []*ssa.Function
 	for _, fn := range handlers {
@@ -84,19 +121,18 @@ func check(specPath string) error {
 	}
 	f := newFlow(cg, analyzed, db)
 	f.solve(roots)
-	var problems []string
+	var out []Mismatch
 	for _, op := range b.operations {
 		fn := handlers[openapispec.GeneratedID(op.ID)]
 		if fn == nil {
 			// A raw route (a websocket, a stream) writes its own answer.
 			continue
 		}
-		problems = append(problems, compare(op, f.answered(fn, rules))...)
+		if m := compare(op, f.answered(fn, rules)); len(m.Missing)+len(m.Extra) > 0 {
+			out = append(out, m)
+		}
 	}
-	if len(problems) > 0 {
-		return fmt.Errorf("x-problems and the code disagree:\n  %s", strings.Join(problems, "\n  "))
-	}
-	return nil
+	return out, nil
 }
 
 // loadBackend loads the Backend's packages and builds their SSA. workspace
@@ -118,7 +154,7 @@ func loadBackend(dir string) ([]*packages.Package, *ssa.Program, map[string]bool
 		return nil, nil, nil, err
 	}
 	if packages.PrintErrors(meta) > 0 {
-		return nil, nil, nil, errors.New("the Backend doesn't build")
+		return nil, nil, nil, errors.New("the backend doesn't build")
 	}
 	workspace := map[string]bool{}
 	var patterns []string
@@ -142,7 +178,7 @@ func loadBackend(dir string) ([]*packages.Package, *ssa.Program, map[string]bool
 		return nil, nil, nil, err
 	}
 	if packages.PrintErrors(pkgs) > 0 {
-		return nil, nil, nil, errors.New("the Backend doesn't build")
+		return nil, nil, nil, errors.New("the backend doesn't build")
 	}
 	prog, _ := ssautil.Packages(pkgs, ssa.InstantiateGenerics)
 	prog.Build()
@@ -167,26 +203,20 @@ func (f *flow) answered(fn *ssa.Function, rules []rule) map[string]bool {
 }
 
 // compare is where an operation's list and its handler disagree.
-func compare(op operation, returned map[string]bool) []string {
-	var missing, extra, out []string
+func compare(op operation, returned map[string]bool) Mismatch {
+	m := Mismatch{OpID: op.ID, Where: op.Where}
 	for slug := range returned {
 		if !slices.Contains(op.Listed, slug) && !slices.Contains(op.Before, slug) {
-			missing = append(missing, slug)
+			m.Missing = append(m.Missing, slug)
 		}
 	}
 	for _, slug := range op.Listed {
 		if !returned[slug] {
-			extra = append(extra, slug)
+			m.Extra = append(m.Extra, slug)
 		}
 	}
-	slices.Sort(missing)
-	if len(missing) > 0 {
-		out = append(out, fmt.Sprintf("%s (%s): the handler can answer %s, which x-problems doesn't list", op.Where, op.ID, strings.Join(missing, ", ")))
-	}
-	if len(extra) > 0 {
-		out = append(out, fmt.Sprintf("%s (%s): x-problems lists %s, which nothing in the handler returns", op.Where, op.ID, strings.Join(extra, ", ")))
-	}
-	return out
+	slices.Sort(m.Missing)
+	return m
 }
 
 // handlerMethods are the strict server's methods by name: the generated

@@ -15,6 +15,8 @@ import (
 	"text/template"
 
 	"golang.org/x/mod/modfile"
+
+	"github.com/TrieOH/ts/internal/layout"
 )
 
 // DefaultKitVersion is the published version of KitModule used when no local
@@ -53,8 +55,12 @@ type appData struct {
 	Backend string // the first Backend, api/<Backend>
 	Go      string // go.work's go version
 	Kit     string // the kit's folder, relative to the repo (empty when using published kit)
-	TSSrc   string // the ts module's folder (the kit's parent), relative to the repo (empty when using published kit)
 }
+
+// FindApp walks up from dir to the app around it: the first folder with
+// both the go.work and the justfile ts new app writes. An app is the outer
+// structure of every repo ts makes, even one with a single backend.
+func FindApp(dir string) (string, bool) { return layout.FindApp(dir) }
 
 // FindKit finds a local kit checkout among the go.work modules around dir.
 func FindKit(dir string) (string, error) {
@@ -71,8 +77,8 @@ func FindKit(dir string) (string, error) {
 // NewApp writes a repo at dir: a go.work, a justfile, a README and a
 // .gitignore. backend names the first Backend, which the caller then makes in
 // api/<backend> (ts new app does). When kit is empty, the repo uses the
-// published kit module; when kit is a local checkout path, go.work uses it and
-// the justfile builds ts from its parent. It returns the files it wrote,
+// published kit module; when kit is a local checkout path, go.work uses it
+// (and each Backend's go.mod takes ts from its parent). It returns the files it wrote,
 // relative to dir.
 func NewApp(dir, kit, backend string) ([]string, error) {
 	dir, err := filepath.Abs(dir)
@@ -111,16 +117,13 @@ func NewApp(dir, kit, backend string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		d.TSSrc, err = relPath(dir, filepath.Dir(kit))
-		if err != nil {
-			return nil, err
-		}
 	}
 
 	files, err := appFiles(d)
 	if err != nil {
 		return nil, err
 	}
+	files[ComposeFile] = []byte(composeHeader)
 	return writeFiles(dir, files)
 }
 

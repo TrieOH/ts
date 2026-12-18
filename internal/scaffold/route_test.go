@@ -69,7 +69,6 @@ func TestAddRouteToAnExistingPath(t *testing.T) {
       tags: [widgets]
       operationId: createWidget
       summary: Create widget
-      description: Create widget.
       requestBody:
         required: true
         content:
@@ -101,13 +100,11 @@ func TestAddRouteWithANewPath(t *testing.T) {
       tags: [widgets]
       operationId: deleteWidget
       summary: Delete widget
-      description: Delete widget.
       parameters:
         - $ref: '../../../api-spec.yml#/components/parameters/ShopID'
         - name: widget_id
           in: path
           required: true
-          description: Widget id.
           schema:
             type: string
       responses:
@@ -180,21 +177,18 @@ func TestAddRouteWithParamsSecurityAndAList(t *testing.T) {
         - name: widget_id
           in: path
           required: true
-          description: Widget id.
           schema:
             type: integer
             format: int64
         - name: page
           in: query
           required: false
-          description: Page.
           schema:
             type: integer
             x-go-type: int
         - name: ids
           in: query
           required: true
-          description: Ids.
           schema:
             type: array
             items:
@@ -203,7 +197,6 @@ func TestAddRouteWithParamsSecurityAndAList(t *testing.T) {
         - name: slug
           in: query
           required: false
-          description: Slug.
           schema:
             type: string
             x-go-type: slug.Slug
@@ -329,8 +322,9 @@ components:
 }
 
 func TestUndeclaredScopeSuggestionPassesProblemgen(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "shopd")
-	_, err := NewBackend(nil, root, BackendOptions{
+	w := testApp(t)
+	root := filepath.Join(w.Root, "api", "shopd")
+	_, err := NewBackend(w, root, BackendOptions{
 		Name:  "shopd",
 		Parts: Parts{Problems: true, Auth: true},
 	})
@@ -379,5 +373,14 @@ func TestUndeclaredScopeSuggestionPassesProblemgen(t *testing.T) {
 	err = problemgen.Run(specPath, filepath.Join(root, layout.BundleFile), filepath.Join(root, layout.ProblemsGoFile))
 	if err != nil {
 		t.Fatalf("problemgen.Run after declaring suggested scope: %v", err)
+	}
+}
+
+func TestUUIDBindsTheStandardLibrary(t *testing.T) {
+	at := func(d int, s string) string { return strings.Repeat("  ", d) + s }
+	got := strings.Join(typeSchema(at, nil, "uuid.UUID", ""), "\n")
+	want := "type: string\nformat: uuid\nx-go-type: uuid.UUID\nx-go-type-import:\n  path: uuid"
+	if got != want {
+		t.Errorf("uuid.UUID schema:\n%s\nwant:\n%s", got, want)
 	}
 }

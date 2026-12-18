@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -52,7 +53,7 @@ func TestRouteFromFlags(t *testing.T) {
 	r, fresh := route(a)
 	want := scaffold.Route{
 		Feature: "widgets", Method: "POST", Path: "/shops/{shop_id}/widgets/{widget_id}/parts", Op: "createPart",
-		Description: "Create part.", Security: []string{"bearerAuth", "apiKeyAuth"}, Scope: "platform-only", Status: 202,
+		Security: []string{"bearerAuth", "apiKeyAuth"}, Scope: "platform-only", Status: 202,
 		Params: []scaffold.Param{
 			{Name: "shop_id", In: "path", Type: "param:ShopID"},
 			{Name: "widget_id", In: "path", Type: "int64"},
@@ -70,7 +71,7 @@ func TestRouteDefaults(t *testing.T) {
 	a := answer(t, shopd(), "add", "route", "widgets", "GET", "/widgets/{widget_id}?project_id&page")
 	r, fresh := route(a)
 	want := scaffold.Route{
-		Feature: "widgets", Method: "GET", Path: "/widgets/{widget_id}", Op: "getWidget", Description: "Get widget.",
+		Feature: "widgets", Method: "GET", Path: "/widgets/{widget_id}", Op: "getWidget",
 		Response: "Widget", Status: 200,
 		Params: []scaffold.Param{
 			{Name: "widget_id", In: "path", Type: "schema:UUID"},
@@ -195,39 +196,78 @@ func TestContextAwareMenu(t *testing.T) {
 		return vals
 	}
 
-	// Inside a backend: day-2 backend commands first, create commands at bottom.
-	inBackend := &place{root: "/repo/api/shopd", ws: &scaffold.Workspace{Root: "/repo"}}
+	// Inside a backend: only what changes it, gen and help.
+	inBackend := &place{root: "/repo/api/shopd", app: "/repo", ws: &scaffold.Workspace{Root: "/repo"}}
 	got := optionValues(inBackend)
-	wantBackend := []string{flowRoute, flowFeature, flowProblem, flowMigration, flowParts, flowGen, flowNewBE, flowNewApp, flowHelp}
+	wantBackend := []string{flowRoute, flowFeature, flowProblem, flowMigration, flowQuery, flowParts, flowGen, flowHelp}
 	if !reflect.DeepEqual(got, wantBackend) {
 		t.Errorf("inside backend menu = %v, want %v", got, wantBackend)
 	}
 
-	// Inside a workspace/repo root with no backends yet: gen and new backend first, then new app and help.
-	inWorkspace := &place{ws: &scaffold.Workspace{Root: "/repo"}}
-	got = optionValues(inWorkspace)
-	wantWS := []string{flowGen, flowNewBE, flowNewApp, flowHelp}
-	if !reflect.DeepEqual(got, wantWS) {
-		t.Errorf("inside workspace (no backends) menu = %v, want %v", got, wantWS)
+	// At an app's root with no backends yet: a new backend, gen and help.
+	atApp := &place{app: "/repo", ws: &scaffold.Workspace{Root: "/repo"}}
+	got = optionValues(atApp)
+	wantApp := []string{flowNewBE, flowGen, flowHelp}
+	if !reflect.DeepEqual(got, wantApp) {
+		t.Errorf("app root (no backends) menu = %v, want %v", got, wantApp)
 	}
 
-	// Inside a workspace/repo root with backends below: gen and new backend first, new app and help at bottom.
-	inRepoWithBackends := &place{ws: &scaffold.Workspace{Root: "/repo"}, below: []string{"/repo/api/shopd"}}
-	got = optionValues(inRepoWithBackends)
-	if len(got) < 4 || got[0] != flowGen || got[1] != flowNewBE || got[len(got)-2] != flowNewApp || got[len(got)-1] != flowHelp {
-		t.Errorf("inside repo with backends menu = %v, want gen & new-backend first and new-app & help last", got)
+	// At an app's root with backends: adding to one, too; never a new app.
+	atAppWithBackends := &place{app: "/repo", ws: &scaffold.Workspace{Root: "/repo"}, below: []string{"/repo/api/shopd"}}
+	got = optionValues(atAppWithBackends)
+	wantFull := []string{flowNewBE, flowRoute, flowFeature, flowProblem, flowMigration, flowQuery, flowParts, flowGen, flowHelp}
+	if !reflect.DeepEqual(got, wantFull) {
+		t.Errorf("app root with backends menu = %v, want %v", got, wantFull)
 	}
 
-	// Elsewhere / empty dir: Create a new app first.
+	// Not in an app: only a new app and help.
 	elsewhere := &place{cwd: t.TempDir()}
 	got = optionValues(elsewhere)
-	if len(got) == 0 || got[0] != flowNewApp {
-		t.Errorf("elsewhere menu = %v, want %s first", got, flowNewApp)
+	if want := []string{flowNewApp, flowHelp}; !reflect.DeepEqual(got, want) {
+		t.Errorf("elsewhere menu = %v, want %v", got, want)
+	}
+}
+
+func TestWhereCommandsRun(t *testing.T) {
+	app := &place{app: "/repo", ws: &scaffold.Workspace{Root: "/repo"}}
+	inBackend := &place{root: "/repo/api/shopd", app: "/repo"}
+	legacy := &place{root: "/sa"}
+	outsideApp := &place{cwd: "/tmp/empty"}
+	for _, c := range []struct {
+		name string
+		p    *place
+		f    flowName
+		want string // "" when allowed
+	}{
+		{"new app outside", outsideApp, flowNewApp, ""},
+		{"new backend outside", outsideApp, flowNewBE, "run ts new app first"},
+		{"add feature outside", outsideApp, flowFeature, "run ts new app first"},
+		{"gen outside", outsideApp, flowGen, "run ts new app first"},
+		{"new backend at app", app, flowNewBE, ""},
+		{"add route at app", app, flowRoute, ""},
+		{"new app at app", app, flowNewApp, "already inside app repo (/repo)"},
+		{"add route in backend", inBackend, flowRoute, ""},
+		{"new backend in backend", inBackend, flowNewBE, "from the app root, /repo"},
+		{"new app in backend", inBackend, flowNewApp, "already inside app repo"},
+		{"new backend in a backend outside an app", legacy, flowNewBE, "run ts new app first"},
+		{"add in a backend outside an app", legacy, flowFeature, ""},
+		{"help anywhere", outsideApp, flowHelp, ""},
+	} {
+		err := c.p.allowed(c.f)
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%s: %v, want allowed", c.name, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("%s: %v, want an error with %q", c.name, err, c.want)
+		}
+	}
+	if legacy.legacyNote() == "" || inBackend.legacyNote() != "" {
+		t.Error("only a backend outside an app gets the legacy note")
 	}
 }
 
 func TestMissingBackendWithYes(t *testing.T) {
-	want := "no Backend here: run this inside a Backend folder (one with api-spec.yml)"
+	want := "which backend? run this inside a backend folder (one with api-spec.yml)"
 	for _, args := range [][]string{
 		{"add", "feature", "widgets", "-y"},
 		{"add", "route", "widgets", "GET", "/widgets", "-y"},
@@ -243,7 +283,7 @@ func TestMissingBackendWithYes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("request(%v): %v", args, err)
 		}
-		p := &place{cwd: t.TempDir(), ws: &scaffold.Workspace{Root: "/repo"}, below: []string{"/repo/api/shopd"}}
+		p := &place{cwd: t.TempDir(), app: "/repo", ws: &scaffold.Workspace{Root: "/repo"}, below: []string{"/repo/api/shopd"}}
 		err = prompt.Auto(func(a *prompt.Answers) []prompt.Step { return p.steps(f, a) }, prompt.NewAnswers(init))
 		if err == nil || err.Error() != want {
 			t.Errorf("ts %s: got %v, want %q", strings.Join(args, " "), err, want)
@@ -306,7 +346,7 @@ func TestNewAppDefaultsToPublishedKit(t *testing.T) {
 	}
 }
 
-func TestNewBackendDirAndStandaloneResolution(t *testing.T) {
+func TestNewBackendDirResolution(t *testing.T) {
 	ws := &scaffold.Workspace{Root: "/repo"}
 	for _, tc := range []struct {
 		name     string
@@ -317,79 +357,44 @@ func TestNewBackendDirAndStandaloneResolution(t *testing.T) {
 	}{
 		{
 			name:     "bare name at repo root defaults to api/<name>",
-			p:        &place{cwd: "/repo", ws: ws},
+			p:        &place{cwd: "/repo", app: "/repo", ws: ws},
 			args:     []string{"new", "backend", "billing", "-y"},
 			wantDir:  "/repo/api/billing",
 			wantName: "billing",
 		},
 		{
 			name:     "bare name inside api/ stays in api/<name>",
-			p:        &place{cwd: "/repo/api", ws: ws},
+			p:        &place{cwd: "/repo/api", app: "/repo", ws: ws},
 			args:     []string{"new", "backend", "billing", "-y"},
 			wantDir:  "/repo/api/billing",
 			wantName: "billing",
 		},
 		{
 			name:     "bare name inside sibling backend goes to ws/api/<name>",
-			p:        &place{cwd: "/repo/api/shopd", ws: ws},
+			p:        &place{cwd: "/repo/api/shopd", app: "/repo", ws: ws},
 			args:     []string{"new", "backend", "billing", "-y"},
 			wantDir:  "/repo/api/billing",
 			wantName: "billing",
 		},
 		{
 			name:     "explicit custom path honored",
-			p:        &place{cwd: "/repo", ws: ws},
+			p:        &place{cwd: "/repo", app: "/repo", ws: ws},
 			args:     []string{"new", "backend", "services/orders", "-y"},
 			wantDir:  "/repo/services/orders",
 			wantName: "orders",
 		},
 		{
 			name:     "explicit ./billing honored",
-			p:        &place{cwd: "/repo", ws: ws},
+			p:        &place{cwd: "/repo", app: "/repo", ws: ws},
 			args:     []string{"new", "backend", "./billing", "-y"},
 			wantDir:  "/repo/billing",
 			wantName: "billing",
 		},
 		{
 			name:     "explicit api/billing honored",
-			p:        &place{cwd: "/repo", ws: ws},
+			p:        &place{cwd: "/repo", app: "/repo", ws: ws},
 			args:     []string{"new", "backend", "api/billing", "-y"},
 			wantDir:  "/repo/api/billing",
-			wantName: "billing",
-		},
-		{
-			name:     "standalone dot derives name from cwd basename",
-			p:        &place{cwd: "/tmp/orders"},
-			args:     []string{"new", "backend", ".", "-y"},
-			wantDir:  "/tmp/orders",
-			wantName: "orders",
-		},
-		{
-			name:     "standalone dot sanitizes hyphenated cwd basename",
-			p:        &place{cwd: "/tmp/my-orders"},
-			args:     []string{"new", "backend", ".", "-y"},
-			wantDir:  "/tmp/my-orders",
-			wantName: "myorders",
-		},
-		{
-			name:     "standalone dot with explicit --name",
-			p:        &place{cwd: "/tmp/my-svc"},
-			args:     []string{"new", "backend", ".", "--name", "orders", "-y"},
-			wantDir:  "/tmp/my-svc",
-			wantName: "orders",
-		},
-		{
-			name:     "standalone bare name without go.work defaults to api/<name>",
-			p:        &place{cwd: "/tmp/poly"},
-			args:     []string{"new", "backend", "billing", "-y"},
-			wantDir:  "/tmp/poly/api/billing",
-			wantName: "billing",
-		},
-		{
-			name:     "standalone explicit ./billing without go.work",
-			p:        &place{cwd: "/tmp/poly"},
-			args:     []string{"new", "backend", "./billing", "-y"},
-			wantDir:  "/tmp/poly/billing",
 			wantName: "billing",
 		},
 	} {
@@ -730,8 +735,24 @@ func TestAddRouteInferredOpForOptionalAndIrregular(t *testing.T) {
 	}
 }
 
+// testApp makes an app (go.work and justfile) in a temp folder.
+func testApp(t *testing.T) (*scaffold.Workspace, string) {
+	t.Helper()
+	app := filepath.Join(t.TempDir(), "app")
+	_, err := scaffold.NewApp(app, "", "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := scaffold.FindWorkspace(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w, app
+}
+
 func TestNewBackendExistingGoModMessage(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "poly2")
+	_, app := testApp(t)
+	dir := filepath.Join(app, "api", "payments")
 	err := os.MkdirAll(dir, 0o750)
 	if err != nil {
 		t.Fatal(err)
@@ -740,20 +761,25 @@ func TestNewBackendExistingGoModMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Chdir(dir)
-	err = runCLI([]string{"new", "backend", ".", "--problems", "-y"})
-	if err == nil || !strings.Contains(err.Error(), "go.mod already exists in .") {
-		t.Fatalf("ts new backend . with existing go.mod: got %v, want 'go.mod already exists in .'", err)
+	t.Chdir(app)
+	err = runCLI([]string{"new", "backend", "payments", "--problems", "-y"})
+	if err == nil || !strings.Contains(err.Error(), "go.mod already exists in api/payments") {
+		t.Fatalf("ts new backend with an existing go.mod: got %v, want 'go.mod already exists in api/payments'", err)
+	}
+}
+
+func TestStandaloneBackendIsRefused(t *testing.T) {
+	t.Chdir(t.TempDir())
+	err := runCLI([]string{"new", "backend", ".", "--name", "sa", "-y"})
+	if err == nil || !strings.Contains(err.Error(), "run ts new app first") {
+		t.Fatalf("ts new backend outside an app: got %v, want a refusal", err)
 	}
 }
 
 func TestGenDisplaysBackendName(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "poly1")
-	err := os.MkdirAll(dir, 0o750)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = scaffold.NewBackend(nil, dir, scaffold.BackendOptions{Name: "invoices", Parts: scaffold.Parts{Problems: true}})
+	ws, app := testApp(t)
+	dir := filepath.Join(app, "api", "poly1")
+	_, err := scaffold.NewBackend(ws, dir, scaffold.BackendOptions{Name: "invoices", Parts: scaffold.Parts{Problems: true}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -803,11 +829,9 @@ func TestAddFeatureNextSteps(t *testing.T) {
 		o := featureOp(root, "tasks", info)
 		got := o.later()
 		want := []string{
-			"define Task fields in api/yogurt/models/tasks.go",
-			"write the table migration in api/yogurt/db/migrations/001_create_tasks.sql and SQL queries in api/yogurt/db/queries/tasks.sql",
-			"add storage methods in api/yogurt/ports/tasks.go and api/yogurt/internal/features/tasks/repo.go",
-			"run ts gen (after editing queries/spec), then ts add route tasks",
-			"see ts help models|migrations|queries|ports|repo for examples",
+			"write the table in api/yogurt/db/migrations/001_create_tasks.sql",
+			"a query in api/yogurt/db/queries/tasks.sql, ts gen",
+			"ts add route tasks",
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("featureOp(db=true).later():\ngot  %q\nwant %q", got, want)
@@ -820,9 +844,8 @@ func TestAddFeatureNextSteps(t *testing.T) {
 		o := featureOp(root, "tasks", info)
 		got := o.later()
 		want := []string{
-			"define Task fields in models/tasks.go",
+			"add Task's fields in models/tasks.go",
 			"ts add route tasks",
-			"see ts help models for examples",
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("featureOp(db=false).later():\ngot  %q\nwant %q", got, want)
@@ -907,8 +930,8 @@ func TestAddDBAndNewAppNextSteps(t *testing.T) {
 		"appParts":   []string{"db", "cloudflare"},
 	})
 	appNext := p.newAppOp(a).next
-	if !slices.Contains(appNext, "ts add feature") {
-		t.Errorf("newAppOp.next = %q, want 'ts add feature'", appNext)
+	if len(appNext) != 3 || !strings.HasPrefix(appNext[0], "cd my-app and cp api/yogurt/.example.env") || appNext[1] != "just run yogurt" {
+		t.Errorf("newAppOp.next = %q, want the .env first, then just run", appNext)
 	}
 	if !slices.Contains(appNext, "pnpm install, for the Worker in api/yogurt/cloudflare/") {
 		t.Errorf("newAppOp.next = %q, want cloudflare pnpm install hint", appNext)
@@ -917,7 +940,7 @@ func TestAddDBAndNewAppNextSteps(t *testing.T) {
 
 func TestHelpTopics(t *testing.T) {
 	t.Run("general help lists topics", func(t *testing.T) {
-		for _, args := range [][]string{{"help"}, {"--help"}, {"-h"}, {"add", "--help"}} {
+		for _, args := range [][]string{{"help"}, {"--help"}, {"-h"}} {
 			out, err := captureStdout(t, func() error { return runCLI(args) })
 			if err != nil {
 				t.Fatalf("runCLI(%v): %v", args, err)
@@ -944,6 +967,10 @@ func TestHelpTopics(t *testing.T) {
 			"spec":       "x-problems",
 			"problems":   "problemgen check",
 			"parts":      "cloudflare",
+			"workflow":   "ts gen --fix",
+			"env":        "just migrate",
+			"routes":     "{items: [...]}",
+			"features":   "vertical",
 		}
 		for topic, want := range wantSnippets {
 			for _, args := range [][]string{{"help", topic}, {"--help", topic}, {"-h", topic}} {
@@ -972,6 +999,9 @@ func TestHelpTopicAliasesAndErrors(t *testing.T) {
 			"problem":   "problems",
 			"part":      "parts",
 			"Models":    "models",
+			"route":     "routes",
+			"feature":   "features",
+			"run":       "env",
 		}
 		for alias, canonical := range aliases {
 			got, err := captureStdout(t, func() error { return runCLI([]string{"help", alias}) })
@@ -1004,4 +1034,102 @@ func TestHelpTopicAliasesAndErrors(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestHelpCommandPages(t *testing.T) {
+	for _, args := range [][]string{
+		{"help", "add", "route"}, {"add", "route", "--help"}, {"add", "route", "-h"},
+		{"add", "route", "help"}, {"add", "route", "todos", "GET", "/x", "--help"},
+	} {
+		out, err := captureStdout(t, func() error { return runCLI(args) })
+		if err != nil {
+			t.Fatalf("runCLI(%v): %v", args, err)
+		}
+		for _, want := range []string{"ts add route", "ts writes:", "You write:", "--response", "answers 501"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("runCLI(%v) lacks %q:\n%s", args, want, out)
+			}
+		}
+	}
+	for _, args := range [][]string{{"add", "help"}, {"help", "add"}, {"add", "--help"}} {
+		out, err := captureStdout(t, func() error { return runCLI(args) })
+		if err != nil {
+			t.Fatalf("runCLI(%v): %v", args, err)
+		}
+		if !strings.Contains(out, "ts add route") || !strings.Contains(out, "ts add feature") {
+			t.Errorf("runCLI(%v) should list the add commands:\n%s", args, out)
+		}
+	}
+	_, err := captureStdout(t, func() error { return runCLI([]string{"help", "rotues"}) })
+	if err == nil || !strings.Contains(err.Error(), "did you mean: ts help routes?") {
+		t.Errorf("help rotues: %v, want a suggestion", err)
+	}
+}
+
+// Every command in the README's command table has a help page.
+func TestEveryCommandHasAHelpPage(t *testing.T) {
+	readme, err := os.ReadFile("../../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := regexp.MustCompile("(?m)^\\| `ts ([a-z ]+?)(?: \\[[^`]*)?` \\|")
+	n := 0
+	for _, m := range row.FindAllStringSubmatch(string(readme), -1) {
+		n++
+		words := strings.Fields(m[1])
+		if _, ok := lookupCommand(words); ok {
+			continue
+		}
+		if _, ok := lookupHelpTopic(m[1]); ok {
+			continue
+		}
+		if len(words) == 1 {
+			if _, ok := groupPage(words[0]); ok {
+				continue
+			}
+		}
+		t.Errorf("README lists ts %s, which has no help page", m[1])
+	}
+	if n < 5 {
+		t.Fatalf("found %d commands in the README's table; is the pattern stale?", n)
+	}
+	for _, c := range commands {
+		if c.path != "help" && c.page() == "" {
+			t.Errorf("ts %s has an empty page", c.path)
+		}
+	}
+}
+
+func TestFlagSuggestions(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"add", "route", "x", "GET", "/x", "--", "op", "listX", "-y"}, `unknown flag "--" — did you mean --op? (no space after --)`},
+		{[]string{"add", "route", "x", "GET", "/x", "--oop", "a"}, "unknown flag --oop — did you mean --op?"},
+		{[]string{"add", "route", "x", "GET", "/x", "--respnse", "X"}, "did you mean --response?"},
+		{[]string{"add", "feature", "x", "--status", "200", "-y"}, "--status isn't a flag of ts add feature; see ts help add feature"},
+		{[]string{"new", "app", "x", "--op", "y", "-y"}, "--op isn't a flag of ts new app"},
+		{[]string{"gen", "--zzzzzz"}, "unknown flag --zzzzzz; see ts help"},
+		{[]string{"add", "x", "--"}, "unknown flag --; see ts help"},
+	} {
+		err := runCLI(c.args)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("ts %s: %v, want %q", strings.Join(c.args, " "), err, c.want)
+		}
+	}
+}
+
+func TestNextLinesShape(t *testing.T) {
+	o := op{more: "workflow"}
+	got := nextLines(o, []string{"write the table", "a query, ts gen", "ts add route todos", "a fourth"})
+	want := []string{"Done. Next: write the table", "  then:  a query, ts gen, ts add route todos", "  more:  ts status · ts help workflow"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("nextLines:\ngot  %q\nwant %q", got, want)
+	}
+	o.done = func() string { return "POST /todos answers 501 Not Implemented until you write it:" }
+	got = nextLines(o, []string{"operations.go  CreateTodo"})
+	if len(got) != 3 || got[1] != "  operations.go  CreateTodo" {
+		t.Errorf("nextLines with done: %q", got)
+	}
 }

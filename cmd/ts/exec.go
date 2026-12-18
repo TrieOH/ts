@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/TrieOH/ts/internal/runlog"
 	"github.com/TrieOH/ts/internal/scaffold"
 )
 
@@ -37,6 +38,7 @@ func run(ctx context.Context, dir, name string, args ...string) error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	err := cmd.Run()
+	runlog.Command(dir, name, args, err)
 	if err != nil {
 		return fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
 	}

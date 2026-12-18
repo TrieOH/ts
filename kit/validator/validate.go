@@ -2,6 +2,7 @@ package validator
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"unicode"
@@ -32,11 +33,94 @@ func (e *Error) FieldList() []fielderr.Field { return e.Fields }
 //	    return nil, err
 //	}
 func Validate(v any) error {
+	var fields []fielderr.Field
 	err := getValidator().Struct(v)
 	if err != nil {
-		return &Error{Fields: validationErrsToFields(err)}
+		fields = validationErrsToFields(err)
+	}
+	fields = append(fields, enumFields(reflect.ValueOf(v), "")...)
+	if len(fields) > 0 {
+		return &Error{Fields: fields}
 	}
 	return nil
+}
+
+// Enum is a type with a fixed set of values, like the Go type ts binds to
+// a string enum of the spec: Validate refuses a field of that type whose
+// value isn't one of them (the zero value counts as unset).
+type Enum interface{ Valid() bool }
+
+// enumValues lists an Enum's values, for the message.
+type enumValues interface{ Values() []string }
+
+// enumFields are the fields of v (a struct, or a pointer to one, walked
+// into nested structs and slices) holding an Enum that isn't Valid.
+func enumFields(v reflect.Value, prefix string) []fielderr.Field {
+	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			return nil
+		}
+		v = v.Elem()
+	}
+	var out []fielderr.Field
+	switch v.Kind() {
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			out = append(out, enumFields(v.Index(i), fmt.Sprintf("%s[%d]", prefix, i))...)
+		}
+		return out
+	case reflect.Struct:
+	default:
+		return nil
+	}
+	t := v.Type()
+	for i := range t.NumField() {
+		sf := t.Field(i)
+		if !sf.IsExported() {
+			continue
+		}
+		name, _, _ := strings.Cut(sf.Tag.Get("json"), ",")
+		if name == "-" {
+			continue
+		}
+		if name == "" {
+			name = sf.Name
+		}
+		if prefix != "" {
+			name = prefix + "." + name
+		}
+		f := v.Field(i)
+		if f.Kind() == reflect.Pointer && f.IsNil() {
+			continue
+		}
+		if e, ok := enumOf(f); ok {
+			if !f.IsZero() && !e.Valid() {
+				msg := "must be one of the allowed values"
+				if ev, ok := e.(enumValues); ok {
+					msg = "must be one of: " + strings.Join(ev.Values(), ", ")
+				}
+				out = append(out, fielderr.Field{Field: name, Message: msg, Value: f.Interface()})
+			}
+			continue
+		}
+		out = append(out, enumFields(f, name)...)
+	}
+	return out
+}
+
+func enumOf(f reflect.Value) (Enum, bool) {
+	if !f.CanInterface() {
+		return nil, false
+	}
+	if e, ok := reflect.TypeAssert[Enum](f); ok {
+		return e, true
+	}
+	if f.Kind() == reflect.Pointer {
+		if e, ok := reflect.TypeAssert[Enum](f.Elem()); ok {
+			return e, true
+		}
+	}
+	return nil, false
 }
 
 // validationMessage builds the top-level error message from the

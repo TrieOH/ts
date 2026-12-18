@@ -312,9 +312,10 @@ func checkFeatureDBEmptySkeleton(t *testing.T, withProblems bool, wantErr string
 	assertContains(t, "001_create_widgets.sql", read(filepath.Join(layout.MigrationsDir, "001_create_widgets.sql")),
 		[]string{"-- +goose Up", "-- +goose Down"},
 		[]string{"bigserial", "CREATE TABLE"})
+	// An example at column 1, commented out: no query is declared yet.
 	assertContains(t, "queries/widgets.sql", read(filepath.Join(layout.QueriesDir, "widgets.sql")),
-		nil,
-		[]string{"-- name:", "GetWidget"})
+		[]string{"-- -- name: GetWidget :one", "WHERE id = @id;", "column 1"},
+		[]string{"\n-- name:"})
 }
 
 func assertContains(t *testing.T, name, body string, want, forbid []string) {

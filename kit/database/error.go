@@ -86,6 +86,9 @@ func NewErrorHandler(notFound error) ErrorHandler {
 		class := constraintClass(pgErr.Code)
 		named, registered := constraintRegistry[pgErr.ConstraintName]
 		switch {
+		case pgErr.Code == "42P01" || pgErr.Code == "42703":
+			// Still an internal error (a 500); the hint is for the log.
+			return &SchemaError{Err: err}
 		case class == nil:
 			return err
 		case registered:
@@ -95,6 +98,18 @@ func NewErrorHandler(notFound error) ErrorHandler {
 		}
 	}
 }
+
+// SchemaError is a query on a table or column the database doesn't have:
+// undefined_table (42P01) or undefined_column (42703), most often a
+// migration not applied yet. It answers 500 like any internal error; its
+// message carries the hint into the log.
+type SchemaError struct{ Err error }
+
+func (e *SchemaError) Error() string {
+	return e.Err.Error() + " (pending migrations? run just migrate <backend>)"
+}
+
+func (e *SchemaError) Unwrap() error { return e.Err }
 
 func constraintClass(code string) error {
 	switch code {

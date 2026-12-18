@@ -112,8 +112,8 @@ func TestAddFeatureWithoutParts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != 4 {
-		t.Errorf("wrote %v, want spec, operations, test and model", files)
+	if len(files) != 3 {
+		t.Errorf("wrote %v, want spec, operations and model (the fake-port test comes with db)", files)
 	}
 	ops, err := os.ReadFile(filepath.Join(root, layout.FeaturesDir, "api_keys", "operations.go")) //nolint:gosec // the test's own file
 	if err != nil {
