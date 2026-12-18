@@ -2,36 +2,12 @@ package prompt
 
 import (
 	"errors"
-	"os"
+	"fmt"
 	"strings"
 	"testing"
+
+	tea "charm.land/bubbletea/v2"
 )
-
-func devNull(t *testing.T) *os.File {
-	t.Helper()
-	f, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = f.Close() })
-	return f
-}
-
-func TestParseKey(t *testing.T) {
-	for in, want := range map[string]string{
-		"\r": "enter", "\x03": "ctrlc", "\t": "tab", "\x7f": "backspace", "\x1b": "esc",
-		"\x1b[A": "up", "\x1b[B": "down", "\x1b[D": "left", "\x1bOA": "up", "\x1b[3~": "?",
-	} {
-		k, n := parseKey([]byte(in))
-		if k.name != want || n != len(in) {
-			t.Errorf("parseKey(%q) = %q, %d; want %q, %d", in, k.name, n, want, len(in))
-		}
-	}
-	k, n := parseKey([]byte("é rest"))
-	if string(k.text) != "é" || n != 2 {
-		t.Errorf("parseKey(é) = %q, %d", string(k.text), n)
-	}
-}
 
 // flow asks a name, a kind, and for a widget its parts, like ts does.
 func flow(a *Answers) []Step {
@@ -78,23 +54,61 @@ func TestAuto(t *testing.T) {
 	}
 }
 
-// keys feeds a wizard the keys, as the terminal would.
+// msg turns a key, written as the terminal sends it, into what Bubble Tea
+// delivers.
+func msg(k string) tea.Msg {
+	switch k {
+	case "\r":
+		return tea.KeyPressMsg{Code: tea.KeyEnter}
+	case "\x1b":
+		return tea.KeyPressMsg{Code: tea.KeyEscape}
+	case "\x03":
+		return tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
+	case "\t":
+		return tea.KeyPressMsg{Code: tea.KeyTab}
+	case "\x7f":
+		return tea.KeyPressMsg{Code: tea.KeyBackspace}
+	case "\x1b[A":
+		return tea.KeyPressMsg{Code: tea.KeyUp}
+	case "\x1b[B":
+		return tea.KeyPressMsg{Code: tea.KeyDown}
+	case "\x1b[D":
+		return tea.KeyPressMsg{Code: tea.KeyLeft}
+	case "\x1b[H":
+		return tea.KeyPressMsg{Code: tea.KeyHome}
+	case "\x1b[6~":
+		return tea.KeyPressMsg{Code: tea.KeyPgDown}
+	case " ":
+		return tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
+	}
+	if p, ok := strings.CutPrefix(k, "paste:"); ok {
+		return tea.PasteMsg{Content: p}
+	}
+	r := []rune(k)[0]
+	return tea.KeyPressMsg{Code: r, Text: k}
+}
+
+// drive feeds a wizard on fl the keys and returns it once it's over.
+func drive(t *testing.T, fl Flow, a *Answers, ks ...string) *wizard {
+	t.Helper()
+	w := newWizard(fl, a)
+	for _, k := range ks {
+		if w.quit {
+			break
+		}
+		m, _ := w.Update(msg(k))
+		w = m.(*wizard)
+	}
+	if !w.quit {
+		t.Fatalf("the keys ran out at %s", w.st.ID)
+	}
+	return w
+}
+
+// keys feeds the test flow the keys, as the terminal would.
 func keys(t *testing.T, a *Answers, ks ...string) error {
 	t.Helper()
-	w := &wizard{flow: flow, a: a, s: &screen{out: devNull(t)}}
-	done, err := w.enter(1)
-	if done || err != nil {
-		return err
-	}
-	for _, k := range ks {
-		key, _ := parseKey([]byte(k))
-		done, err := w.handle(key)
-		if done || err != nil {
-			return err
-		}
-	}
-	t.Fatalf("the keys ran out at %s", w.st.ID)
-	return nil
+	return drive(t, flow, a, ks...).err
 }
 
 func TestWizard(t *testing.T) {
@@ -124,5 +138,88 @@ func TestWizard(t *testing.T) {
 	err = keys(t, NewAnswers(nil), "a", "\r", "\x1b[B", "\r", "\r", "n", "\r")
 	if !errors.Is(err, ErrCancelled) {
 		t.Errorf("no: %v", err)
+	}
+}
+
+func TestWizardEditing(t *testing.T) {
+	// A pasted newline doesn't submit; ← and Home edit instead of going back.
+	a := NewAnswers(nil)
+	err := keys(t, a, "paste:sh\nop", "\x1b[D", "\x1b[D", "\x1b[H", "x", "\x7f", "\r", "\r", "\r", "\r", "\r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Str("name") != "sh op" {
+		t.Errorf("name %q", a.Str("name"))
+	}
+
+	// ← on an empty text answer goes back, as Esc does.
+	a = NewAnswers(nil)
+	err = keys(t, a, "a", "\r", "\x1b[B", "\r", "\x1b[D", "\x1b[D", "\t", "b", "\r", "\r", "\r", "\r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Str("name") != "ab" || a.Str("kind") != "gadget" {
+		t.Errorf("answers: %+v", a.v)
+	}
+}
+
+func TestWizardFinalLines(t *testing.T) {
+	w := drive(t, flow, NewAnswers(nil), "s", "\r", "\x1b[B", "\r", "\r", "\r")
+	if w.err != nil {
+		t.Fatal(err(w))
+	}
+	for _, want := range []string{"Name", "s", "Kind", "gadget", "Note", "s!", "Go?", "yes"} {
+		if !strings.Contains(w.final, want) {
+			t.Errorf("final lines miss %q:\n%s", want, w.final)
+		}
+	}
+	if w.View().Content != "" {
+		t.Error("the program should draw nothing once it's over")
+	}
+
+	w = drive(t, flow, NewAnswers(nil), "s", "\x03")
+	if !errors.Is(w.err, ErrCancelled) || !strings.Contains(w.final, "Cancelled. Nothing was written.") {
+		t.Errorf("Ctrl+C: %v\n%s", w.err, w.final)
+	}
+}
+
+func err(w *wizard) error { return w.err }
+
+func TestConfirmPreviewScrolls(t *testing.T) {
+	preview := make([]string, 100)
+	for i := range preview {
+		preview[i] = fmt.Sprintf("+line %d", i)
+	}
+	fl := func(*Answers) []Step {
+		return []Step{{ID: "apply", Label: "Apply?", Kind: Confirm, Preview: func(*Answers) []string { return preview }}}
+	}
+	w := newWizard(fl, NewAnswers(nil))
+	m, _ := w.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
+	w = m.(*wizard)
+	if w.vp.Height() != 17 || !w.scrolls() {
+		t.Fatalf("the preview should fit the terminal: height %d", w.vp.Height())
+	}
+	v := w.View().Content
+	if strings.Contains(v, "+line 50") || !strings.Contains(v, "scroll") {
+		t.Errorf("first screen:\n%s", v)
+	}
+	for _, k := range []string{"\x1b[6~", "\x1b[6~", "\x1b[6~"} {
+		m, _ = w.Update(msg(k))
+		w = m.(*wizard)
+	}
+	if !strings.Contains(w.View().Content, "+line 60") {
+		t.Error("pgdn didn't scroll")
+	}
+	// ↓ scrolls a long preview instead of flipping the answer.
+	m, _ = w.Update(msg("\x1b[B"))
+	w = m.(*wizard)
+	if !w.yes {
+		t.Error("↓ flipped the answer")
+	}
+	m, _ = w.Update(msg("n"))
+	m, _ = m.Update(msg("\r"))
+	w = m.(*wizard)
+	if !errors.Is(w.err, ErrCancelled) || strings.Contains(w.final, "+line") {
+		t.Errorf("no: %v\n%s", w.err, w.final)
 	}
 }

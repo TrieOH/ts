@@ -109,6 +109,8 @@ func TestSpinTTY(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	t.Setenv("CI", "")
 	isTTY = func(int) bool { return true }
+	spinSize = &[2]int{80, 24}
+	t.Cleanup(func() { spinSize = nil })
 
 	out, err := captureSpin(t, "working", func() error {
 		time.Sleep(120 * time.Millisecond)
@@ -117,8 +119,8 @@ func TestSpinTTY(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Spin returned error: %v", err)
 	}
-	if !strings.Contains(out, "◐") || !strings.Contains(out, "\r\x1b[K") {
-		t.Errorf("TTY Spin output missing spinner frame or wipe: %q", out)
+	if !strings.ContainsAny(out, "◐◓◑◒") {
+		t.Errorf("TTY Spin output missing spinner frame: %q", out)
 	}
 	if !strings.Contains(out, "✔") || !strings.Contains(out, "working") {
 		t.Errorf("TTY Spin output missing final result: %q", out)
