@@ -21,6 +21,7 @@ import (
 	"github.com/TrieOH/ts/internal/gluegen"
 	"github.com/TrieOH/ts/internal/layout"
 	"github.com/TrieOH/ts/internal/problemgen"
+	"github.com/TrieOH/ts/internal/runlog"
 	"github.com/TrieOH/ts/internal/strictmount"
 )
 
@@ -408,6 +409,7 @@ func command(ctx context.Context, dir, name string, args ...string) error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	err := cmd.Run()
+	runlog.Command(dir, name, args, err)
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 		return fmt.Errorf("%s exited with %d", name, exit.ExitCode())
 	}

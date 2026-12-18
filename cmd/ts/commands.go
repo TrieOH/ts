@@ -164,6 +164,15 @@ var commands = []command{
 		writes:   []string{"operations.go: the stub's doc line and nolint directive, on methods that no longer answer 501; it shows a diff and asks first (-y applies)"},
 		examples: []string{"ts clean"},
 	},
+	{
+		path: "log", summary: "ts's own log of the latest run in this app (or the last N)",
+		flags: []string{
+			"-n N, --n N   the last N runs",
+			"--path        only print the log folder",
+		},
+		writes:   []string{"nothing: every run is logged in $XDG_STATE_HOME/ts (~/.local/state/ts), never in the repo, with its answers, the plan, the tools' full output and the error; the last 50 runs per project are kept"},
+		examples: []string{"ts log", "ts log -n 3", "ts log --path"},
+	},
 	{path: "version", summary: "show ts's version"},
 	{path: "help", args: "[topic|command]", summary: "this help, a guide, or a command's page"},
 }

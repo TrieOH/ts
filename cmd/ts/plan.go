@@ -18,6 +18,7 @@ import (
 	"github.com/TrieOH/ts/internal/layout"
 	"github.com/TrieOH/ts/internal/problemgen"
 	"github.com/TrieOH/ts/internal/prompt"
+	"github.com/TrieOH/ts/internal/runlog"
 	"github.com/TrieOH/ts/internal/scaffold"
 )
 
@@ -767,6 +768,12 @@ func execute(ops []op) error {
 		return err
 	}
 	defer snap.discard()
+	runlog.Section("plan (confirmed)")
+	for _, o := range ops {
+		for _, c := range o.changes {
+			runlog.Printf("%s %s  %s", c.sym, c.path, c.note)
+		}
+	}
 	fmt.Fprintln(os.Stderr)
 	for i := range ops {
 		if len(ops) > 1 {

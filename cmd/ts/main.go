@@ -39,6 +39,7 @@ import (
 	"github.com/TrieOH/ts/internal/layout"
 	"github.com/TrieOH/ts/internal/problemgen"
 	"github.com/TrieOH/ts/internal/prompt"
+	"github.com/TrieOH/ts/internal/runlog"
 	"github.com/TrieOH/ts/internal/scaffold"
 )
 
@@ -58,6 +59,7 @@ answers' defaults; -y takes them without asking.
   ts add [part...]                     turn parts on: problems db auth jobs email cloudflare
   ts gen [--fix] [dir...]              generate the backend you're in, or all below
   ts clean [dir...]                    strip stub markers from written operations
+  ts log [-n N] [--path]               ts's log of the latest run here (answers, tools' output, errors)
   ts version                           show ts's version
   ts help [topic|command]              this help, a guide, or a command's page
 
@@ -87,14 +89,62 @@ func tsVersion() string {
 
 func main() {
 	scaffold.TSVersion = tsVersion()
+	startLog(os.Args[1:])
 	err := runCLI(os.Args[1:])
+	logPath := runlog.Finish(err)
 	switch {
 	case errors.Is(err, prompt.ErrCancelled):
 		os.Exit(130)
 	case err != nil:
 		fmt.Fprintln(os.Stderr, prompt.Red("✖")+" ts: "+err.Error())
+		if logPath != "" {
+			fmt.Fprintln(os.Stderr, prompt.Dim("full log: "+tildeHome(latestLog(logPath))))
+		}
 		os.Exit(1)
 	}
+}
+
+// startLog opens this run's log in the user's state folder, keyed by the
+// app (or the backend, or the folder) ts runs in. ts log, help and version
+// leave no log.
+func startLog(args []string) {
+	c, err := parse(args)
+	if err != nil || len(c.pos) > 0 && slices.Contains([]string{"log", "help", "version"}, c.pos[0]) || c.bools["help"] || c.bools["version"] {
+		return
+	}
+	runlog.Start(projectRoot(), tsVersion(), strings.Join(c.pos, " "), args)
+	prompt.OnStep = runlog.Step
+}
+
+// projectRoot is what ts's state is kept by: the app around the current
+// folder, else the backend around it, else the folder itself.
+func projectRoot() string {
+	cwd, _ := os.Getwd()
+	if app, ok := scaffold.FindApp(cwd); ok {
+		return app
+	}
+	if root, err := layout.FindRoot(cwd); err == nil {
+		return root
+	}
+	return cwd
+}
+
+// latestLog is the project's latest.log next to the runs folder of path,
+// which points at it.
+func latestLog(path string) string {
+	latest := filepath.Join(filepath.Dir(filepath.Dir(path)), "latest.log")
+	if _, err := os.Lstat(latest); err == nil {
+		return latest
+	}
+	return path
+}
+
+func tildeHome(path string) string {
+	home, err := os.UserHomeDir()
+	if err == nil && strings.HasPrefix(path, home+string(filepath.Separator)) {
+		return "~" + path[len(home):]
+	}
+	return path
 }
 
 // cli is the parsed command line.
@@ -109,9 +159,9 @@ type cli struct {
 }
 
 var (
-	valued   = []string{"module", "kit", "backend", "name", "op", "body", "response", "status", "title", "description", "error", "detail", "feature", "scope", "security", "tag"}
+	valued   = []string{"module", "kit", "backend", "name", "op", "body", "response", "status", "title", "description", "error", "detail", "feature", "scope", "security", "tag", "n"}
 	repeated = []string{"param", "query", "constraint"}
-	switches = append([]string{"spec-only", "fix", "shared", "one", "list", "optional", "cache"}, scaffold.PartNames...)
+	switches = append([]string{"spec-only", "fix", "shared", "one", "list", "optional", "cache", "path"}, scaffold.PartNames...)
 )
 
 func parse(args []string) (*cli, error) {
@@ -127,6 +177,13 @@ func parse(args []string) (*cli, error) {
 			c.bools["help"] = true
 		case a == "-v" || a == "--version":
 			c.bools["version"] = true
+		case a == "-n":
+			if i+1 >= len(args) {
+				return nil, errors.New("-n needs a value")
+			}
+			i++
+			c.flags["n"] = args[i] //nolint:gosec // checked above
+			c.given = append(c.given, "n")
 		case a == "--":
 			if i+1 < len(args) && knownFlag(args[i+1]) {
 				return nil, fmt.Errorf("unknown flag \"--\" — did you mean --%s? (no space after --)", args[i+1])
@@ -234,6 +291,9 @@ func runCLI(args []string) error {
 		fmt.Println("ts " + tsVersion())
 		return nil
 	}
+	if c.arg(0) == "log" {
+		return logCmd(c.flags["n"], c.bools["path"])
+	}
 	p, err := here()
 	if err != nil {
 		return err
@@ -280,6 +340,7 @@ func runCLI(args []string) error {
 	default:
 		err = prompt.Run(steps, a)
 	}
+	runlog.Answers(a.All())
 	if err != nil {
 		return err
 	}
@@ -561,6 +622,49 @@ func genFixCmd(args []string, yes bool) error {
 		return err
 	}
 	return genCmd(fixed, false)
+}
+
+// logCmd prints the latest run's log in this project (or the last n), or
+// only the log folder.
+func logCmd(n string, pathOnly bool) error {
+	root := projectRoot()
+	if pathOnly {
+		dir, err := runlog.ProjectDir(root)
+		if err != nil {
+			return err
+		}
+		fmt.Println(dir)
+		return nil
+	}
+	count := 1
+	if n != "" {
+		var err error
+		count, err = strconv.Atoi(n)
+		if err != nil || count < 1 {
+			return fmt.Errorf("-n %s: a number of runs, 1 or more", n)
+		}
+	}
+	runs, err := runlog.Runs(root)
+	if err != nil {
+		return err
+	}
+	if len(runs) == 0 {
+		return errors.New("no runs logged for " + root + " yet")
+	}
+	runs = runs[:min(count, len(runs))]
+	slices.Reverse(runs) // oldest first, the latest last
+	for i, r := range runs {
+		raw, err := os.ReadFile(r) //nolint:gosec // ts's own log
+		if err != nil {
+			return err
+		}
+		if i > 0 {
+			fmt.Println()
+		}
+		fmt.Println(prompt.Dim("# " + tildeHome(r)))
+		fmt.Print(string(raw))
+	}
+	return nil
 }
 
 // cleanCmd strips the stub markers from the operations that are written
