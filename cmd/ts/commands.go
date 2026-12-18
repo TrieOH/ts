@@ -150,7 +150,7 @@ var commands = []command{
 		path: "gen", args: "[dir...]", summary: "generate each backend: the one you're in, every one below, or the ones named",
 		flags: []string{
 			"--spec-only   only bundle the spec and the problems package",
-			"--fix         propose the fixes for where x-problems and the code disagree; shows a diff and asks first (-y applies)",
+			"--fix         propose the mechanical fixes (x-problems drift, a string enum with no Go type); shows a diff and asks first (-y applies)",
 		},
 		writes: []string{"internal/sqlc, api-spec.gen.yml, internal/problems, errs/*.gen.go, internal/openapi, handlers.gen.go, internal/app/server.gen.go"},
 		you:    []string{"nothing: run it after changing a spec, a problems file, a migration or a query"},

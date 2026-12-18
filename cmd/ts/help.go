@@ -143,7 +143,16 @@ Example (models/tasks.go):
       Title     string    ` + "`json:\"title\"`" + `
       Done      bool      ` + "`json:\"done\"`" + `
       CreatedAt time.Time ` + "`json:\"created_at\"`" + `
-  }`,
+  }
+
+Enums: a string enum schema in spec.yml (type: string, enum: [...]) is a
+plain string in Go until it's bound to a type, and then its values would be
+checked by hand, on top of the spec and the table's CHECK. ts gen warns
+about one, and ts gen --fix binds it: it writes models.<Schema> (a string
+type with a constant per value, Valid and Values) and the schema's
+x-go-type. Use that type in your models' fields; request validation then
+answers any other value with the validation problem, before the operation
+runs, so operations never re-check it.`,
 	},
 	{
 		name:    "migrations",

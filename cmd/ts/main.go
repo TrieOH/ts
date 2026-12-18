@@ -24,6 +24,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -565,8 +566,7 @@ func genCmd(args []string, specOnly bool) error {
 	}
 	ctx, stop := interruptible()
 	defer stop()
-	gen.Step = func(name string, fn func() error) error { return prompt.Spin(ctx, name, fn) }
-	gen.Notice = func(s string) { fmt.Fprintln(os.Stderr, prompt.Yellow("⚠ "+s)) }
+	setGenHooks(ctx)
 	cwd, _ := os.Getwd()
 	for _, root := range roots {
 		name := layout.Name(root)
@@ -583,6 +583,21 @@ func genCmd(args []string, specOnly bool) error {
 	return nil
 }
 
+// setGenHooks shows gen's phases behind spinners and its notices as
+// warnings.
+func setGenHooks(ctx context.Context) {
+	gen.Step = func(name string, fn func() error) error { return prompt.Spin(ctx, name, fn) }
+	gen.Notice = func(s string) { fmt.Fprintln(os.Stderr, prompt.Yellow("⚠ "+s)) }
+	gen.UnboundEnums = func(root string) ([]string, error) {
+		enums, err := scaffold.UnboundEnums(root)
+		names := make([]string, 0, len(enums))
+		for _, e := range enums {
+			names = append(names, e.Feature+"."+e.Name)
+		}
+		return names, err
+	}
+}
+
 // genFixCmd is ts gen --fix: it generates each Backend, proposes the
 // mechanical fixes for where x-problems and the code disagree, shows the
 // diff and, once confirmed, writes them and generates again.
@@ -593,8 +608,7 @@ func genFixCmd(args []string, yes bool) error {
 	}
 	ctx, stop := interruptible()
 	defer stop()
-	gen.Step = func(name string, fn func() error) error { return prompt.Spin(ctx, name, fn) }
-	gen.Notice = func(s string) { fmt.Fprintln(os.Stderr, prompt.Yellow("⚠ "+s)) }
+	setGenHooks(ctx)
 	var files []edits.File
 	var fixed []string
 	for _, root := range roots {
@@ -619,6 +633,16 @@ func genFixCmd(args []string, yes bool) error {
 		f, err := scaffold.FixXProblems(root, fixes)
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
+		}
+		enums, err := scaffold.UnboundEnums(root)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		if len(enums) > 0 {
+			f, err = scaffold.BindEnums(root, enums, f)
+			if err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
 		}
 		files = append(files, f...)
 		if len(f) > 0 {

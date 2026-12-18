@@ -37,6 +37,10 @@ const (
 	chiModule          = "github.com/go-chi/chi/v5"
 )
 
+// UnboundEnums lists a Backend's string enums with no Go type bound, as
+// feature.Schema; the CLI sets it (it lives with the scaffolders).
+var UnboundEnums func(root string) ([]string, error)
+
 // Notice reports something worth fixing that doesn't fail gen. The CLI
 // replaces it to print a warning.
 var Notice = func(string) {}
@@ -94,6 +98,15 @@ func notices(root string) error {
 		Notice(fmt.Sprintf("%d %s stub markers — run ts clean", len(marked), noun))
 	}
 	newMigrationsHint(root)
+	if UnboundEnums != nil {
+		enums, err := UnboundEnums(root)
+		if err != nil {
+			return err
+		}
+		for _, e := range enums {
+			Notice(e + " is a string enum with no Go type, so its values are checked by hand: ts gen --fix binds it")
+		}
+	}
 	direct, err := requiresDirectly(root, googleUUID)
 	if err != nil {
 		return err
