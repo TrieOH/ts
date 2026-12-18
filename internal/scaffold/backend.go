@@ -378,7 +378,7 @@ func renderParts(d backendData) (map[string][]byte, error) {
 		}
 		env = append(append(env, '\n'), block...)
 	}
-	files[".example.env"] = env
+	files[".example.env"] = []byte(alignEnv(string(env)))
 	return files, nil
 }
 

@@ -582,7 +582,7 @@ func (a *adder) appendEnv(part string) error {
 		return err
 	}
 	out := append(bytes.TrimRight(raw, "\n"), '\n', '\n')
-	err = os.WriteFile(p, append(out, block...), 0o644) //nolint:gosec // source, readable like the rest of the tree
+	err = os.WriteFile(p, []byte(alignEnv(string(append(out, block...)))), 0o644) //nolint:gosec // source, readable like the rest of the tree
 	if err != nil {
 		return err
 	}
@@ -612,7 +612,7 @@ func (a *adder) editEnvHeaders() error {
 		}
 		lines[i] = "CORS_ALLOWED_HEADERS=" + value[:end] + ",Authorization,X-API-KEY" + value[end:]
 	}
-	out := strings.Join(lines, "\n")
+	out := alignEnv(strings.Join(lines, "\n"))
 	if out == string(raw) {
 		return nil
 	}
