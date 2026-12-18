@@ -45,6 +45,10 @@ func TestSmoke(t *testing.T) {
 		t.Parallel()
 		newApp(t, tsBin)
 	})
+	t.Run("outside-test-run", func(t *testing.T) {
+		t.Parallel()
+		outsideTestRun(t, tsBin)
+	})
 
 	// Every part off, every part on, and each part alone.
 	combos := map[string][]string{"none": nil, "all": scaffold.PartNames}
@@ -296,6 +300,114 @@ func newApp(t *testing.T, tsBin string) {
 	if compose := read(t, filepath.Join(app, "compose.yml")); !strings.Contains(compose, "  shopd-db:") || !strings.Contains(compose, "  billing:") {
 		t.Errorf("compose.yml lacks a backend or its database:\n%s", compose)
 	}
+}
+
+// outsideTestRun replays the first outside test run (TRI-227), a todo API
+// built by someone new to ts: from an empty folder to routes that call
+// their queries, with ts doing the mechanical parts and saying what's left.
+func outsideTestRun(t *testing.T, tsBin string) {
+	t.Helper()
+	env := []string{"XDG_STATE_HOME=" + t.TempDir()}
+	ts := func(dir string, args ...string) string { return runEnv(t, dir, env, tsBin, args...) }
+	tsFails := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), tsBin, args...) //nolint:gosec // the test's own binary
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), env...)
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Fatalf("ts %s in %s: want a failure\n%s", strings.Join(args, " "), dir, out)
+		}
+		return string(out)
+	}
+	wants := func(what, out string, subs ...string) {
+		t.Helper()
+		for _, s := range subs {
+			if !strings.Contains(out, s) {
+				t.Errorf("%s lacks %q:\n%s", what, s, out)
+			}
+		}
+	}
+
+	// He started with a backend in an empty folder: ts points at new app.
+	work := workDir(t)
+	wants("ts new backend outside an app", tsFails(work, "new", "backend", ".", "--name", "todo", "-y"), "run ts new app first")
+	kit, err := filepath.Abs("../../kit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts(work, "new", "app", "todooooo", "--backend", "todo", "--problems", "--db", "--kit", kit, "-y")
+	app := filepath.Join(work, "todooooo")
+	backend := filepath.Join(app, "api", "todo")
+	at := func(rel string) string { return filepath.Join(backend, rel) }
+
+	// A broken migration fails ts gen while there are no queries yet.
+	ts(backend, "add", "feature", "todos", "-y")
+	write(t, at("db/migrations/001_create_todos.sql"), "-- +goose Up\nCREATE TABLE todos (id UUID PRIMARY KEY,, title TEXT);\n-- +goose Down\nDROP TABLE todos;\n")
+	wants("ts gen with a broken migration", tsFails(backend, "gen"), "db/migrations/001_create_todos.sql")
+	write(t, at("db/migrations/001_create_todos.sql"), `-- +goose Up
+CREATE TABLE todos (
+    id         UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    title      TEXT        NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT todos_title_unique UNIQUE (title)
+);
+
+-- +goose Down
+DROP TABLE todos;
+`)
+	write(t, at("models/todos.go"), `package models
+
+import (
+	"time"
+	"uuid"
+)
+
+// Todo is one todo.
+type Todo struct {
+	ID        uuid.UUID `+"`json:\"id\"`"+`
+	Title     string    `+"`json:\"title\"`"+`
+	CreatedAt time.Time `+"`json:\"created_at\"`"+`
+}
+`)
+
+	// An indented annotation is named, file and line.
+	queries := read(t, at("db/queries/todos.sql"))
+	write(t, at("db/queries/todos.sql"), queries+"\n  -- name: GetTodo :one\nSELECT * FROM todos WHERE id = @id;\n")
+	wants("ts gen with an indented annotation", tsFails(backend, "gen"), "db/queries/todos.sql:6", "column 1")
+	write(t, at("db/queries/todos.sql"), queries)
+
+	// Routes with their queries: ts says they answer 501 until written.
+	wants("ts add route", ts(backend, "add", "route", "todos", "GET", "/todos", "--response", "Todo", "--list", "--add-query", "-y"), "GET /todos answers 501 Not Implemented until you write it")
+	ts(backend, "add", "route", "todos", "POST", "/todos", "--body", "Todo", "--response", "Todo", "--status", "201", "--add-query", "-y")
+	wants("ts gen", ts(backend, "gen"), "2 operations still answer 501", "2 repo methods wait for their query")
+	write(t, at("db/queries/todos.sql"), strings.Replace(read(t, at("db/queries/todos.sql")), "INSERT INTO todos DEFAULT VALUES", "INSERT INTO todos (title) VALUES (@title)", 1))
+
+	// ts gen --fix wires the repo and the operations, and x-problems follows.
+	ts(backend, "gen", "--fix", "-y")
+	ops := read(t, at("internal/features/todos/operations.go"))
+	wants("operations.go", ops, "return o.Todos.ListTodos(ctx)", "return o.Todos.CreateTodo(ctx, body)")
+	wants("repo.go", read(t, at("internal/features/todos/repo.go")), "database.Queries(ctx, r.q).CreateTodo(ctx, in.Title)", "func mapTodo(row sqlc.Todo) models.Todo {")
+	if spec := read(t, at("internal/features/todos/spec.yml")); strings.Contains(spec, "not-implemented") {
+		t.Errorf("x-problems still lists not-implemented:\n%s", spec)
+	}
+	ts(backend, "clean", "-y")
+	if strings.Contains(read(t, at("internal/features/todos/operations.go")), "a stub") {
+		t.Error("ts clean left a stub marker")
+	}
+
+	// What's left: the unmapped constraint and the .env.
+	status := ts(backend, "status")
+	wants("ts status", status, "todos_title_unique has no problem", ".env is missing")
+	if strings.Contains(status, "answers 501") {
+		t.Errorf("ts status still lists a stub:\n%s", status)
+	}
+
+	// The help he looked for, and the log of what ts asked.
+	wants("ts help route", ts(backend, "help", "route"), "Routes")
+	wants("ts add help", ts(backend, "add", "help"), "ts add route")
+	wants("ts log", ts(backend, "log", "-n", "20"), "rOp = createTodo", "== plan (confirmed)")
+	check(t, backend)
 }
 
 // newWithParts makes a Backend with the parts named, checks it as made,
