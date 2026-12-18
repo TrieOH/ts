@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/caarlos0/env/v11"
@@ -84,5 +85,35 @@ func TestSMTPDefaults(t *testing.T) {
 	}
 	if got.Port != 587 || !got.TLS {
 		t.Errorf("defaults = port:%d tls:%v, want 587 and true", got.Port, got.TLS)
+	}
+}
+
+func TestExplainMissingListsEveryUnsetVariable(t *testing.T) {
+	var cfg struct {
+		Name    string `env:"APP_NAME,required"`
+		URL     string `env:"API_URL,required"`
+		Headers string `env:"CORS_ALLOWED_HEADERS,required,notEmpty"`
+	}
+	err := env.ParseWithOptions(&cfg, env.Options{Environment: map[string]string{"CORS_ALLOWED_HEADERS": ""}})
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	var b strings.Builder
+	explainMissing(&b, err)
+	want := "config: 3 required variables are not set\n  APP_NAME\n  API_URL\n  CORS_ALLOWED_HEADERS\nhint: copy .example.env to .env"
+	if !strings.HasPrefix(b.String(), want) {
+		t.Errorf("got:\n%s\nwant it to start with:\n%s", b.String(), want)
+	}
+}
+
+func TestExplainMissingIgnoresOtherErrors(t *testing.T) {
+	var cfg struct {
+		Port int `env:"PORT"`
+	}
+	err := env.ParseWithOptions(&cfg, env.Options{Environment: map[string]string{"PORT": "x"}})
+	var b strings.Builder
+	explainMissing(&b, err)
+	if b.Len() != 0 {
+		t.Errorf("a parse error isn't a missing variable: %q", b.String())
 	}
 }

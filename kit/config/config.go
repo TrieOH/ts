@@ -8,6 +8,11 @@
 package config
 
 import (
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
 	"github.com/TrieOH/ts/kit/database"
 	"github.com/TrieOH/ts/kit/email"
 	"github.com/TrieOH/ts/kit/errx"
@@ -118,6 +123,53 @@ func DBConnectionConfig(p Postgres) database.Config {
 func Load[T any]() T {
 	var cfg T
 	err := env.Parse(&cfg)
+	if err != nil {
+		explainMissing(os.Stderr, err)
+	}
 	errx.Exit(err, "error loading config")
 	return cfg
+}
+
+// explainMissing writes the required variables err says aren't set as a
+// plain block, for a person reading a terminal. The JSON line errx.Exit
+// logs after it stays, for log collectors.
+func explainMissing(w io.Writer, err error) {
+	names := missingVars(err)
+	if len(names) == 0 {
+		return
+	}
+	noun := "variables are"
+	if len(names) == 1 {
+		noun = "variable is"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "config: %d required %s not set\n", len(names), noun)
+	for _, n := range names {
+		b.WriteString("  " + n + "\n")
+	}
+	b.WriteString("hint: copy .example.env to .env and fill it in; run it with `just run <svc>`\n")
+	_, _ = io.WriteString(w, b.String())
+}
+
+// missingVars is the names of the required variables that err (env.Parse's)
+// says are unset or empty, in its order.
+func missingVars(err error) []string {
+	var names []string
+	var walk func(error)
+	walk = func(e error) {
+		switch v := e.(type) { //nolint:errorlint // walks the whole error tree itself, collecting every match
+		case env.VarIsNotSetError:
+			names = append(names, v.Key)
+		case env.EmptyVarError:
+			names = append(names, v.Key)
+		case interface{ Unwrap() []error }:
+			for _, inner := range v.Unwrap() {
+				walk(inner)
+			}
+		case interface{ Unwrap() error }:
+			walk(v.Unwrap())
+		}
+	}
+	walk(err)
+	return names
 }
