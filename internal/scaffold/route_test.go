@@ -69,7 +69,6 @@ func TestAddRouteToAnExistingPath(t *testing.T) {
       tags: [widgets]
       operationId: createWidget
       summary: Create widget
-      description: Create widget.
       requestBody:
         required: true
         content:
@@ -101,13 +100,11 @@ func TestAddRouteWithANewPath(t *testing.T) {
       tags: [widgets]
       operationId: deleteWidget
       summary: Delete widget
-      description: Delete widget.
       parameters:
         - $ref: '../../../api-spec.yml#/components/parameters/ShopID'
         - name: widget_id
           in: path
           required: true
-          description: Widget id.
           schema:
             type: string
       responses:
@@ -180,21 +177,18 @@ func TestAddRouteWithParamsSecurityAndAList(t *testing.T) {
         - name: widget_id
           in: path
           required: true
-          description: Widget id.
           schema:
             type: integer
             format: int64
         - name: page
           in: query
           required: false
-          description: Page.
           schema:
             type: integer
             x-go-type: int
         - name: ids
           in: query
           required: true
-          description: Ids.
           schema:
             type: array
             items:
@@ -203,7 +197,6 @@ func TestAddRouteWithParamsSecurityAndAList(t *testing.T) {
         - name: slug
           in: query
           required: false
-          description: Slug.
           schema:
             type: string
             x-go-type: slug.Slug

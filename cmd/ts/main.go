@@ -772,7 +772,7 @@ func backends(dirs []string) ([]string, error) {
 		return nil, walkErr
 	}
 	if len(roots) == 0 {
-		return nil, errors.New("no Backend here: no " + layout.SpecFile + " in this folder, above it or below it")
+		return nil, errors.New("no backend here: no " + layout.SpecFile + " in this folder, above it or below it")
 	}
 	return roots, nil
 }

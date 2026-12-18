@@ -154,7 +154,7 @@ func loadBackend(dir string) ([]*packages.Package, *ssa.Program, map[string]bool
 		return nil, nil, nil, err
 	}
 	if packages.PrintErrors(meta) > 0 {
-		return nil, nil, nil, errors.New("the Backend doesn't build")
+		return nil, nil, nil, errors.New("the backend doesn't build")
 	}
 	workspace := map[string]bool{}
 	var patterns []string
@@ -178,7 +178,7 @@ func loadBackend(dir string) ([]*packages.Package, *ssa.Program, map[string]bool
 		return nil, nil, nil, err
 	}
 	if packages.PrintErrors(pkgs) > 0 {
-		return nil, nil, nil, errors.New("the Backend doesn't build")
+		return nil, nil, nil, errors.New("the backend doesn't build")
 	}
 	prog, _ := ssautil.Packages(pkgs, ssa.InstantiateGenerics)
 	prog.Build()

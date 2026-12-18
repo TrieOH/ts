@@ -63,9 +63,9 @@ var commands = []command{
 	{
 		path: "add feature", args: "[name]", summary: "a feature (a vertical slice) with no routes yet",
 		writes: []string{
-			"internal/features/<name>/spec.yml, operations.go, operations_test.go",
+			"internal/features/<name>/spec.yml, operations.go",
 			"models/<name>.go: the feature's model, empty",
-			"with db: db/migrations/NNN_create_<name>.sql, db/queries/<name>.sql, ports/<name>.go, internal/features/<name>/repo.go",
+			"with db: db/migrations/NNN_create_<name>.sql, db/queries/<name>.sql, ports/<name>.go, internal/features/<name>/repo.go, operations_test.go (testing against a fake port)",
 			"with problems: x-shared-errors gets Err<Model>NotFound → not-found",
 		},
 		you: []string{
@@ -80,7 +80,7 @@ var commands = []command{
 		flags: []string{
 			"path: /widgets/{widget_id}, and ?name&other for query params",
 			"--op name            the operationId (default: from the method and path)",
-			"--description D      a description for /docs",
+			"--description D      a description for /docs (none by default: the summary shows)",
 			"--body Schema|none   the request body",
 			"--response Schema|none",
 			"--one | --list | --optional   one item, {items: [...]}, or 204 when there's nothing",

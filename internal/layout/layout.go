@@ -77,7 +77,7 @@ func FindRoot(dir string) (string, error) {
 			return d, nil
 		}
 		if filepath.Dir(d) == d {
-			return "", fmt.Errorf("%s: not inside a Backend (no %s here or above)", abs, SpecFile)
+			return "", fmt.Errorf("%s: not inside a backend (no %s here or above)", abs, SpecFile)
 		}
 	}
 }

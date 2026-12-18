@@ -31,7 +31,7 @@ func Migration(root, name string) (string, error) {
 		return "", err
 	}
 	if !on {
-		return "", errors.New("the db part is off: this Backend has no " + layout.DBDir + "/")
+		return "", errors.New("the db part is off: this backend has no " + layout.DBDir + "/")
 	}
 	dir := filepath.Join(root, layout.MigrationsDir)
 	entries, err := os.ReadDir(dir)

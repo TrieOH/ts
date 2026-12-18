@@ -60,7 +60,7 @@ func AddProblem(root string, p Problem) (string, error) {
 		return "", err
 	}
 	if !on {
-		return "", errors.New("the problems part is off: this Backend has no " + layout.ProblemsFile)
+		return "", errors.New("the problems part is off: this backend has no " + layout.ProblemsFile)
 	}
 	path := filepath.Join(root, layout.ProblemsFile)
 	if p.Feature != "" {

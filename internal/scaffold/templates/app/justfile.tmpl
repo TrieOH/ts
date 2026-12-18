@@ -117,7 +117,7 @@ _dir SVC:
     echo "no backend named '{{SVC}}' (looked for api-spec.yml); backends: $(just _services)" >&2
     exit 2
 
-# Go tests of every Backend; arguments go to go test, e.g. `just test -short`.
+# Go tests of every backend; arguments go to go test, e.g. `just test -short`.
 test *ARGS:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -134,7 +134,7 @@ test *ARGS:
     fi
     go test {{ARGS}} "${pkgs[@]}"
 
-# go mod tidy in every Backend.
+# go mod tidy in every backend.
 tidy:
     #!/usr/bin/env bash
     set -euo pipefail

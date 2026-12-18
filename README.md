@@ -14,7 +14,7 @@
 
 ## Install
 
-Requires **Go 1.27+**. Optional tools: [`just`](https://just.systems) (for the generated `justfile`), [`sqlc`](https://sqlc.dev) (when using the `db` part), and `pnpm` (when using the `cloudflare` part).
+Requires **Go 1.27+**, [`just`](https://just.systems) (the app's recipes) and Docker with compose (the dev stack). With the `db` part, [`sqlc`](https://sqlc.dev); with the `cloudflare` part, `pnpm`. Each app pins its tool versions in `tools.versions`, and each backend pins `ts` itself as a Go tool (`go tool ts`).
 
 ```sh
 go install github.com/TrieOH/ts/cmd/ts@latest
@@ -33,25 +33,24 @@ go run github.com/TrieOH/ts/cmd/ts@v0.4.0 help
 Run `ts` in any directory and it adapts to where you are — or jump straight into a subcommand and follow the prompts:
 
 ```sh
-# 1. Create a new app (pick your backend name & parts interactively)
+# 1. Create an app with its first backend (pick its name and parts as you go)
 ts new app breakfast
 cd breakfast
 
-# 2. Add a feature and a route
-ts add feature
-ts add route
-
-# 3. Boot it
+# 2. Configure it: with the db part, fill in at least the Postgres password
 cp api/<backend>/.example.env api/<backend>/.env
+
+# 3. Run it in compose (its Postgres is started and migrated first)
 just run <backend>
 ```
 
-Your backend is now listening on `:8080` with:
+Your backend is now listening on `127.0.0.1:8080` with:
 - `GET /health` — health check
 - `GET /docs/openapi.yml` — live bundled OpenAPI spec
-- Your new route wired to a typed stub in `internal/features/<feature>/operations.go` (returning a valid RFC 9457 `501 Not Implemented` response until you implement it).
 
-> **Tip:** Running bare `ts` anywhere opens a context-aware menu — creating an app in an empty folder, adding backends or running `ts gen` at a repo root, and adding features, routes, problems, migrations, or parts inside a backend.
+Then add to it from inside the backend: `ts add feature`, `ts add route`. A new route answers an RFC 9457 `501 Not Implemented` until you write its operation; `ts help workflow` walks a feature end to end, and `ts status` says what's left.
+
+> **Tip:** Running bare `ts` opens a menu that fits where you are: outside an app, it only offers a new app; at the app root, a new backend, `ts gen` and adding to a backend; inside a backend, adding features, routes, problems, migrations or parts.
 
 ---
 

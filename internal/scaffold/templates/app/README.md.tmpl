@@ -1,6 +1,6 @@
 # [[.Title]]
 
-Go Backends made with `ts`: each one is a folder in `api/`, starting with `api/[[.Backend]]`.
+Go backends made with `ts`: each one is a folder in `api/`, starting with `api/[[.Backend]]`.
 
 ## What you need
 
@@ -31,24 +31,24 @@ just run [[.Backend]]
 | `just up` / `just down` | Starts / stops every backend in compose. |
 | `just db <name>` | Starts a backend's Postgres (`<name>-db`) and migrates it. |
 | `just migrate <name> [up\|status]` | Applies (or lists) a backend's migrations with goose, pinned in `tools.versions`. |
-| `just test` | Runs every Backend's Go tests. |
-| `just tidy` | Runs `go mod tidy` in every Backend. |
+| `just test` | Runs every backend's Go tests. |
+| `just tidy` | Runs `go mod tidy` in every backend. |
 
 ts itself makes and changes the code: `ts new backend billing --db` for another backend, and inside one `ts add feature`, `ts add route` and the rest. Run with no arguments, it shows a menu; every command asks for what's missing, and `ts help` lists them. Each backend pins ts as a Go tool, so `go tool ts` runs the version this repo uses.
 
 
 ## Layout
 
-- `api/<name>/`: a Backend. `api-spec.yml` is its root spec, each feature lives in `internal/features/<feature>/` with its own `spec.yml`, and `internal/app/build.go` wires them.
-- `api/problems.yml`: the problems every Backend shares (with the problems part).
+- `api/<name>/`: a backend. `api-spec.yml` is its root spec, each feature lives in `internal/features/<feature>/` with its own `spec.yml`, and `internal/app/build.go` wires them.
+- `api/problems.yml`: the problems every backend shares (with the problems part).
 - `compose.yml`: the local dev stack, each backend and its Postgres. `ts new backend` and `ts add db` add to it.
 - `tools.versions`: every pinned tool version (Go, sqlc, goose, golangci-lint); the justfile and the Dockerfiles read it.
 [[- if .Kit]]
-- `go.work`: the workspace. It lists every Backend and the kit.
+- `go.work`: the workspace. It lists every backend and the kit.
 
 ## Local kit checkout
 
 The kit and ts come from a local checkout: `go.work` uses the kit at `[[.Kit]]`, and each backend's `go.mod` replaces the kit and ts with that checkout, so `go tool ts` runs the ts being worked on. If you move this repo or the checkout, update the `use` line in `go.work` and the `replace` lines in each backend's `go.mod`. Images don't build from a local checkout (it's outside the build context).
 [[- else]]
-- `go.work`: the workspace. It lists every Backend in this repo.
+- `go.work`: the workspace. It lists every backend in this repo.
 [[- end]]

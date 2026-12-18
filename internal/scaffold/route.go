@@ -381,11 +381,11 @@ func operation(in int, r Route, method, op string, problems bool, local map[stri
 		at(1, "operationId: "+op),
 		at(1, "summary: "+summary(op)),
 	}
-	desc := r.Description
-	if desc == "" {
-		desc = summary(op) + "."
+	// No description unless one is given: /docs and the clients show the
+	// summary, and a copy of it is filler.
+	if r.Description != "" {
+		lines = append(lines, at(1, "description: "+scalar(r.Description)))
 	}
-	lines = append(lines, at(1, "description: "+scalar(desc)))
 	switch {
 	case r.Public:
 		lines = append(lines, at(1, "security: []"))
@@ -514,7 +514,6 @@ func parameter(at func(int, string) string, ref func(string) string, p Param, sh
 		at(2, "- name: "+p.Name),
 		at(3, "in: "+p.In),
 		at(3, "required: "+strconv.FormatBool(required)),
-		at(3, "description: "+summary(pascal(strings.ReplaceAll(p.Name, "_", "-")))+"."),
 		at(3, "schema:"),
 	}, typeSchema(func(d int, s string) string { return at(4+d, s) }, ref, p.Type, p.Import))
 }

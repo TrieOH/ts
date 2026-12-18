@@ -1,9 +1,21 @@
 package {{.Pkg}}
 
-import "testing"
+import (
+	"testing"
+
+	"{{.Module}}/ports"
+)
+
+// fake{{.Type}}Repo is an in-memory ports.{{.Type}}Repo, so operations are
+// tested without Postgres. Embedding the port keeps it compiling as the port
+// grows; give it the methods a test calls (one it lacks panics).
+type fake{{.Type}}Repo struct {
+	ports.{{.Type}}Repo
+}
 
 func TestNew(t *testing.T) {
-	if New(Deps{}) == nil {
+	ops := New(Deps{ {{- .Plural}}: &fake{{.Type}}Repo{}})
+	if ops == nil {
 		t.Fatal("New returned nil")
 	}
 }

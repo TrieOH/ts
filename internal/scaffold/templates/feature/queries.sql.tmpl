@@ -1,1 +1,4 @@
 -- The {{.Name}} feature's queries; ts gen runs sqlc on them into internal/sqlc.
+-- Annotations must start at column 1, and params are @name. Example:
+-- -- name: Get{{.Type}} :one
+-- SELECT * FROM {{.Name}} WHERE id = @id;

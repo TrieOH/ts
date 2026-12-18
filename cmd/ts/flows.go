@@ -541,9 +541,10 @@ func operationSteps(info *scaffold.Info) []prompt.Step {
 				}
 			}
 			return ""
-		}, Hint: hint("the operationId; tab takes the suggestion")}, {ID: "rDesc", Label: "Description", Kind: prompt.Text,
-		Default: func(a *prompt.Answers) any { return scaffold.Summary(a.Str("rOp")) + "." },
-		Hint:    hint("for the docs; ⏎ takes the summary")}}
+		}, Hint: hint("the operationId; tab takes the suggestion")}, {ID: "rDesc", Label: "Description", Kind: prompt.Text, Optional: true, Default: def(""),
+		Hint: func(a *prompt.Answers) string {
+			return "for /docs, beyond the summary " + strconv.Quote(scaffold.Summary(a.Str("rOp"))) + "; ⏎ leaves it out"
+		}}}
 }
 
 // accessSteps asks who can call the route: security, x-scope and x-cache.

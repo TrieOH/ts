@@ -53,7 +53,7 @@ func TestRouteFromFlags(t *testing.T) {
 	r, fresh := route(a)
 	want := scaffold.Route{
 		Feature: "widgets", Method: "POST", Path: "/shops/{shop_id}/widgets/{widget_id}/parts", Op: "createPart",
-		Description: "Create part.", Security: []string{"bearerAuth", "apiKeyAuth"}, Scope: "platform-only", Status: 202,
+		Security: []string{"bearerAuth", "apiKeyAuth"}, Scope: "platform-only", Status: 202,
 		Params: []scaffold.Param{
 			{Name: "shop_id", In: "path", Type: "param:ShopID"},
 			{Name: "widget_id", In: "path", Type: "int64"},
@@ -71,7 +71,7 @@ func TestRouteDefaults(t *testing.T) {
 	a := answer(t, shopd(), "add", "route", "widgets", "GET", "/widgets/{widget_id}?project_id&page")
 	r, fresh := route(a)
 	want := scaffold.Route{
-		Feature: "widgets", Method: "GET", Path: "/widgets/{widget_id}", Op: "getWidget", Description: "Get widget.",
+		Feature: "widgets", Method: "GET", Path: "/widgets/{widget_id}", Op: "getWidget",
 		Response: "Widget", Status: 200,
 		Params: []scaffold.Param{
 			{Name: "widget_id", In: "path", Type: "schema:UUID"},

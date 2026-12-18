@@ -180,26 +180,30 @@ the new schema.`,
 		aliases: []string{"query"},
 		body: `Queries — sqlc SQL files in db/queries/
 
-Write parameterized Postgres queries in db/queries/<feature>.sql using sqlc
-annotations (:one, :many, :exec), then run ts gen to generate typed Go code
-in internal/sqlc/.
+Write Postgres queries in db/queries/<feature>.sql with sqlc annotations
+(:one, :many, :exec), then run ts gen to generate typed Go code in
+internal/sqlc/. The -- name: line must start at column 1, or sqlc doesn't
+see it (ts gen says which line).
+
+Params are named with @name, never $1 (don't mix the two in one query); cast
+where Postgres can't tell the type, like ANY(@ids::uuid[]). A nullable
+column already comes out as a pointer; sqlc.narg(name) makes a param
+nullable, which is rarely needed.
 
 Example (db/queries/tasks.sql):
 
   -- name: GetTask :one
-  SELECT id, title, done, created_at
-  FROM tasks
-  WHERE id = $1;
+  SELECT * FROM tasks WHERE id = @id;
 
   -- name: ListTasks :many
-  SELECT id, title, done, created_at
-  FROM tasks
-  ORDER BY created_at DESC;
+  SELECT * FROM tasks ORDER BY created_at DESC;
+
+  -- name: ListTasksByIDs :many
+  SELECT * FROM tasks WHERE id = ANY(@ids::uuid[]);
 
   -- name: CreateTask :one
-  INSERT INTO tasks (title)
-  VALUES ($1)
-  RETURNING id, title, done, created_at;
+  INSERT INTO tasks (title) VALUES (@title)
+  RETURNING *;
 
 sqlc.yaml already maps Postgres types to plain Go ones, so rows map to
 models field by field: uuid → uuid.UUID (the standard library's), int4 →

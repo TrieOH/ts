@@ -293,11 +293,11 @@ func featureOp(root, name string, info *scaffold.Info) op {
 	changes := []change{
 		{"+", specPath, "schema " + modelType},
 		{"+", filepath.Join(dir, "operations.go"), ""},
-		{"+", filepath.Join(dir, "operations_test.go"), ""},
 		{"+", modelsPath, ""},
 	}
 	if info.Parts.DB {
 		changes = append(changes,
+			change{"+", filepath.Join(dir, "operations_test.go"), "testing against a fake port"},
 			change{"+", migPath, ""},
 			change{"+", repoPath, ""},
 			change{"+", portsPath, ""},

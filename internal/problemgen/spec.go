@@ -344,7 +344,7 @@ func (b *bundler) resolveSharedErrors(shared string, hasShared bool) error {
 	}
 	for _, e := range b.sharedErrors {
 		if e.file == shared {
-			return fmt.Errorf("%s: x-shared-errors belongs to a Backend's problems, not the shared ones", e.file)
+			return fmt.Errorf("%s: x-shared-errors belongs to a backend's problems, not the shared ones", e.file)
 		}
 		for _, p := range b.problems {
 			if p.Slug == e.slug && (p.file == shared || (!hasShared && p.Error == "")) {
@@ -847,7 +847,7 @@ func (b *bundler) operationResponses() error {
 		return err
 	}
 	if !b.problemsOn && get(b.root, "x-before-handler") != nil {
-		return fmt.Errorf("x-before-handler names problems, but the Backend has no %s (the problems part is off)", layout.ProblemsFile)
+		return fmt.Errorf("x-before-handler names problems, but the backend has no %s (the problems part is off)", layout.ProblemsFile)
 	}
 	paths := get(b.root, "paths")
 	if paths == nil {
@@ -861,7 +861,7 @@ func (b *bundler) operationResponses() error {
 				continue
 			}
 			if !b.problemsOn {
-				return fmt.Errorf("%s %s: x-problems names problems, but the Backend has no %s (the problems part is off)", strings.ToUpper(method), path, layout.ProblemsFile)
+				return fmt.Errorf("%s %s: x-problems names problems, but the backend has no %s (the problems part is off)", strings.ToUpper(method), path, layout.ProblemsFile)
 			}
 			err := b.operationProblems(bh, bySlug, strings.ToUpper(method)+" "+path, item, op)
 			if err != nil {
