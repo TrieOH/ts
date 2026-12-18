@@ -23,7 +23,7 @@ go install github.com/TrieOH/ts/cmd/ts@latest
 Or run a pinned version without installing:
 
 ```sh
-go run github.com/TrieOH/ts/cmd/ts@v0.5.0 help
+go run github.com/TrieOH/ts/cmd/ts@v0.5.1 help
 ```
 
 ---
