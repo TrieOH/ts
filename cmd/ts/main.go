@@ -13,9 +13,11 @@
 //	                                   a shared one
 //	ts add migration [name]            the next goose migration
 //	ts add [part...]                   turn parts on in an existing Backend
-//	ts gen [--spec-only] [dir...]      generate each Backend: the one you're
+//	ts gen [--spec-only] [--fix] [dir...]
+//	                                   generate each Backend: the one you're
 //	                                   in, or every Backend below the current
-//	                                   folder; or the ones named
+//	                                   folder; or the ones named. --fix
+//	                                   proposes the x-problems fixes
 //	ts clean [dir...]                  strip the stub markers from written
 //	                                   operations, after showing the diff
 //	ts version                         show ts's version
@@ -35,6 +37,7 @@ import (
 	"github.com/TrieOH/ts/internal/gen"
 	"github.com/TrieOH/ts/internal/gluegen"
 	"github.com/TrieOH/ts/internal/layout"
+	"github.com/TrieOH/ts/internal/problemgen"
 	"github.com/TrieOH/ts/internal/prompt"
 	"github.com/TrieOH/ts/internal/scaffold"
 )
@@ -66,6 +69,7 @@ answers' defaults; -y takes them without asking.
   ts add migration [name]
   ts add [part...]                     problems db auth jobs email cloudflare
   ts gen [--spec-only] [dir...]        the backend you're in, or all below
+      --fix  propose the fixes for x-problems drift, show a diff, apply on yes
   ts clean [dir...]                    strip stub markers from written operations (shows a diff first)
   ts version                           show ts's version
   ts help [topic]                      this help, or a guide for a topic
@@ -116,7 +120,7 @@ type cli struct {
 var (
 	valued   = []string{"module", "kit", "backend", "name", "op", "body", "response", "status", "title", "description", "error", "detail", "feature", "scope", "security", "tag"}
 	repeated = []string{"param", "query", "constraint"}
-	switches = append([]string{"spec-only", "shared", "one", "list", "optional", "cache"}, scaffold.PartNames...)
+	switches = append([]string{"spec-only", "fix", "shared", "one", "list", "optional", "cache"}, scaffold.PartNames...)
 )
 
 func parse(args []string) (*cli, error) {
@@ -216,6 +220,9 @@ func runCLI(args []string) error {
 			if err != nil {
 				return err
 			}
+		}
+		if c.bools["fix"] {
+			return genFixCmd(c.pos[1:], c.yes)
 		}
 		return genCmd(c.pos[1:], c.bools["spec-only"])
 	}
@@ -474,6 +481,59 @@ func genCmd(args []string, specOnly bool) error {
 		}
 	}
 	return nil
+}
+
+// genFixCmd is ts gen --fix: it generates each Backend, proposes the
+// mechanical fixes for where x-problems and the code disagree, shows the
+// diff and, once confirmed, writes them and generates again.
+func genFixCmd(args []string, yes bool) error {
+	roots, err := backends(args)
+	if err != nil {
+		return err
+	}
+	ctx, stop := interruptible()
+	defer stop()
+	gen.Step = func(name string, fn func() error) error { return prompt.Spin(ctx, name, fn) }
+	gen.Notice = func(s string) { fmt.Fprintln(os.Stderr, prompt.Yellow("⚠ "+s)) }
+	var files []edits.File
+	var fixed []string
+	for _, root := range roots {
+		name := layout.Name(root)
+		err := gen.Prepare(ctx, root)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		var ms []problemgen.Mismatch
+		err = gen.Step("problemgen check", func() error {
+			var err error
+			ms, err = problemgen.Mismatches(filepath.Join(root, layout.SpecFile))
+			return err
+		})
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		fixes := make([]scaffold.XProblemsFix, 0, len(ms))
+		for _, m := range ms {
+			fixes = append(fixes, scaffold.XProblemsFix{OpID: m.OpID, Add: m.Missing, Remove: m.Extra})
+		}
+		f, err := scaffold.FixXProblems(root, fixes)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		files = append(files, f...)
+		if len(f) > 0 {
+			fixed = append(fixed, root)
+		}
+	}
+	if len(files) == 0 {
+		fmt.Fprintln(os.Stderr, prompt.Green("✔")+" nothing to fix")
+		return genCmd(args, false)
+	}
+	wrote, err := confirmEdits(files, yes)
+	if err != nil || !wrote {
+		return err
+	}
+	return genCmd(fixed, false)
 }
 
 // cleanCmd strips the stub markers from the operations that are written
