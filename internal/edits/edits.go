@@ -4,6 +4,7 @@
 package edits
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,14 +17,24 @@ type File struct {
 	Old, New []byte
 }
 
-// Apply writes every change.
+// Apply writes every change, creating files (and parent directories) that
+// don't exist yet.
 func Apply(files []File) error {
 	for _, f := range files {
+		mode := os.FileMode(0o644)
 		info, err := os.Stat(f.Path)
-		if err != nil {
+		switch {
+		case err == nil:
+			mode = info.Mode().Perm()
+		case errors.Is(err, os.ErrNotExist):
+			err = os.MkdirAll(filepath.Dir(f.Path), 0o750)
+			if err != nil {
+				return err
+			}
+		default:
 			return err
 		}
-		err = os.WriteFile(f.Path, f.New, info.Mode().Perm())
+		err = os.WriteFile(f.Path, f.New, mode)
 		if err != nil {
 			return err
 		}

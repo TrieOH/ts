@@ -2,7 +2,10 @@ package scaffold
 
 import (
 	"fmt"
+	"go/ast"
 	"go/format"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"slices"
@@ -97,26 +100,25 @@ func BindEnums(root string, enums []Enum, prior []edits.File) ([]edits.File, err
 		order = append(order, path)
 		return f, nil
 	}
+	modelsDir := filepath.Join(root, "models")
+	existingTypes, err := scanModelTypes(modelsDir, files)
+	if err != nil {
+		return nil, err
+	}
 	for _, e := range enums {
 		spec, err := get(filepath.Join(root, layout.FeaturesDir, e.Feature, layout.FeatureSpec))
 		if err != nil {
 			return nil, err
 		}
-		y, err := parseYAML(spec.Path, spec.New)
+		err = bindEnumSpec(spec, e, module)
 		if err != nil {
 			return nil, err
 		}
-		components, _ := child(y.root, "components")
-		schemas, _ := child(components, "schemas")
-		s, key := child(schemas, e.Name)
-		if s == nil || s.Kind != yaml.MappingNode || len(s.Content) == 0 {
-			return nil, fmt.Errorf("%s: no schema %s to bind", spec.Path, e.Name)
+		targetPath, addition := enumModelAddition(modelsDir, e, existingTypes[e.Name])
+		if len(addition) == 0 {
+			continue
 		}
-		in := strings.Repeat(" ", s.Content[0].Column-1)
-		y.insertAfter(key.Line, in+"x-go-type: models."+e.Name, in+"x-go-type-import:", in+"  path: "+module+"/models")
-		spec.New = y.bytes()
-
-		models, err := get(filepath.Join(root, "models", e.Feature+".go"))
+		models, err := get(targetPath)
 		if err != nil {
 			return nil, err
 		}
@@ -124,17 +126,153 @@ func BindEnums(root string, enums []Enum, prior []edits.File) ([]edits.File, err
 		if len(src) == 0 {
 			src = []byte("package models\n")
 		}
-		out, err := format.Source(append(append(slices.Clone(src), '\n'), enumGo(e)...))
+		out, err := format.Source(append(append(slices.Clone(src), '\n'), addition...))
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", models.Path, err)
 		}
 		models.New = out
+		existingTypes[e.Name] = existingModelType{file: targetPath, hasValid: true, hasValues: true}
 	}
 	result := make([]edits.File, 0, len(order))
 	for _, p := range order {
 		result = append(result, *files[p])
 	}
 	return result, nil
+}
+
+func bindEnumSpec(spec *edits.File, e Enum, module string) error {
+	y, err := parseYAML(spec.Path, spec.New)
+	if err != nil {
+		return err
+	}
+	components, _ := child(y.root, "components")
+	schemas, _ := child(components, "schemas")
+	s, key := child(schemas, e.Name)
+	if s == nil || s.Kind != yaml.MappingNode || len(s.Content) == 0 {
+		return fmt.Errorf("%s: no schema %s to bind", spec.Path, e.Name)
+	}
+	in := strings.Repeat(" ", s.Content[0].Column-1)
+	y.insertAfter(key.Line, in+"x-go-type: models."+e.Name, in+"x-go-type-import:", in+"  path: "+module+"/models")
+	spec.New = y.bytes()
+	return nil
+}
+
+func enumModelAddition(modelsDir string, e Enum, existing existingModelType) (string, []byte) {
+	if existing.file == "" {
+		return filepath.Join(modelsDir, e.Feature+".go"), enumGo(e)
+	}
+	if existing.hasValid && existing.hasValues {
+		return "", nil
+	}
+	return existing.file, enumMethodsGo(e, !existing.hasValid, !existing.hasValues)
+}
+
+type existingModelType struct {
+	file      string
+	hasValid  bool
+	hasValues bool
+}
+
+// scanModelTypes parses every non-test Go file in modelsDir to find types
+// already declared in package models and whether they already implement Valid
+// and Values.
+func scanModelTypes(modelsDir string, pending map[string]*edits.File) (map[string]existingModelType, error) {
+	paths, err := modelGoFiles(modelsDir, pending)
+	if err != nil {
+		return nil, err
+	}
+	fset := token.NewFileSet()
+	out := map[string]existingModelType{}
+	for _, path := range paths {
+		var src any
+		if f, ok := pending[path]; ok {
+			src = f.New
+		}
+		err = scanModelFile(fset, path, src, out)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func modelGoFiles(modelsDir string, pending map[string]*edits.File) ([]string, error) {
+	paths, err := filepath.Glob(filepath.Join(modelsDir, "*.go"))
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(p string) {
+		if strings.HasSuffix(p, "_test.go") || seen[p] {
+			return
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	for _, p := range paths {
+		add(p)
+	}
+	for p := range pending {
+		if filepath.Dir(p) == modelsDir && strings.HasSuffix(p, ".go") {
+			add(p)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+func scanModelFile(fset *token.FileSet, path string, src any, out map[string]existingModelType) error {
+	file, err := parser.ParseFile(fset, path, src, 0)
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	for _, decl := range file.Decls {
+		recordModelDecl(path, decl, out)
+	}
+	return nil
+}
+
+func recordModelDecl(path string, decl ast.Decl, out map[string]existingModelType) {
+	switch d := decl.(type) {
+	case *ast.GenDecl:
+		if d.Tok != token.TYPE {
+			return
+		}
+		for _, spec := range d.Specs {
+			if ts, ok := spec.(*ast.TypeSpec); ok {
+				info := out[ts.Name.Name]
+				info.file = path
+				out[ts.Name.Name] = info
+			}
+		}
+	case *ast.FuncDecl:
+		if d.Recv == nil || len(d.Recv.List) != 1 {
+			return
+		}
+		recvName := receiverTypeName(d.Recv.List[0].Type)
+		if recvName == "" {
+			return
+		}
+		info := out[recvName]
+		switch d.Name.Name {
+		case "Valid":
+			info.hasValid = true
+		case "Values":
+			info.hasValues = true
+		}
+		out[recvName] = info
+	}
+}
+
+func receiverTypeName(expr ast.Expr) string {
+	if star, ok := expr.(*ast.StarExpr); ok {
+		expr = star.X
+	}
+	if ident, ok := expr.(*ast.Ident); ok {
+		return ident.Name
+	}
+	return ""
 }
 
 // enumGo is the Go type of e: a string type, a constant per value, Valid
@@ -147,14 +285,28 @@ func enumGo(e Enum) []byte {
 		fmt.Fprintf(&b, "\t%s %s = %s\n", e.Name+pascal(enumWord(v)), e.Name, strconv.Quote(v))
 	}
 	b.WriteString(")\n\n")
+	b.Write(enumMethodsGo(e, true, true))
+	return []byte(b.String())
+}
+
+// enumMethodsGo is the Valid and/or Values methods for e.
+func enumMethodsGo(e Enum, valid, values bool) []byte {
 	quoted := make([]string, len(e.Values))
 	for i, v := range e.Values {
 		quoted[i] = strconv.Quote(v)
 	}
-	recv := strings.ToLower(e.Name[:1])
-	fmt.Fprintf(&b, "// Valid reports whether %s is one of %s's values: request validation\n// refuses any other before the operation runs.\n", recv, e.Name)
-	fmt.Fprintf(&b, "func (%s %s) Valid() bool {\n\tswitch %s {\n\tcase %s:\n\t\treturn true\n\t}\n\treturn false\n}\n\n", recv, e.Name, recv, strings.Join(quoted, ", "))
-	fmt.Fprintf(&b, "// Values are %s's values, in the spec's order.\nfunc (%s) Values() []string { return []string{%s} }\n", e.Name, e.Name, strings.Join(quoted, ", "))
+	var b strings.Builder
+	if valid {
+		recv := strings.ToLower(e.Name[:1])
+		fmt.Fprintf(&b, "// Valid reports whether %s is one of %s's values: request validation\n// refuses any other before the operation runs.\n", recv, e.Name)
+		fmt.Fprintf(&b, "func (%s %s) Valid() bool {\n\tswitch %s {\n\tcase %s:\n\t\treturn true\n\t}\n\treturn false\n}\n", recv, e.Name, recv, strings.Join(quoted, ", "))
+		if values {
+			b.WriteByte('\n')
+		}
+	}
+	if values {
+		fmt.Fprintf(&b, "// Values are %s's values, in the spec's order.\nfunc (%s) Values() []string { return []string{%s} }\n", e.Name, e.Name, strings.Join(quoted, ", "))
+	}
 	return []byte(b.String())
 }
 
