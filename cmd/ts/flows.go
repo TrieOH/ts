@@ -46,7 +46,8 @@ func here() (*place, error) {
 		p.root = root
 	}
 	p.ws, _ = scaffold.FindWorkspace(cwd)
-	if app, ok := scaffold.FindApp(cwd); ok {
+	app, ok := scaffold.FindApp(cwd)
+	if ok {
 		p.app = app
 	}
 	p.below, _ = layout.FindBackends(cwd)
@@ -58,7 +59,8 @@ func here() (*place, error) {
 }
 
 func (p *place) info(root string) *scaffold.Info {
-	if i, ok := p.infos[root]; ok {
+	i, ok := p.infos[root]
+	if ok {
 		return i
 	}
 	i, err := scaffold.Inspect(root)
@@ -114,7 +116,8 @@ func (p *place) newBackendDir(a *prompt.Answers) string {
 // newAppDir is where the new app goes: the argument to ts new app, or the
 // project's name in the current folder.
 func (p *place) newAppDir(a *prompt.Answers) string {
-	if d := a.Str("appDir"); d != "" && filepath.Base(d) == a.Str("appName") {
+	d := a.Str("appDir")
+	if d != "" && filepath.Base(d) == a.Str("appName") {
 		return d
 	}
 	return filepath.Join(p.cwd, a.Str("appName"))
@@ -185,6 +188,7 @@ const (
 	flowRoute     flowName = "add-route"
 	flowProblem   flowName = "add-problem"
 	flowMigration flowName = "add-migration"
+	flowQuery     flowName = "add-query"
 	flowParts     flowName = "add-parts"
 	flowGen       flowName = "gen"
 	flowHelp      flowName = "help"
@@ -193,7 +197,8 @@ const (
 // resolve follows the menu and the kind questions to the flow picked.
 func resolve(f flowName, a *prompt.Answers) flowName {
 	id := map[flowName]string{flowMenu: "menu", flowNew: "newKind", flowAdd: "addKind"}[f]
-	if v := a.Str(id); id != "" && v != "" {
+	v := a.Str(id)
+	if id != "" && v != "" {
 		return v
 	}
 	return f
@@ -226,6 +231,7 @@ func (p *place) menuStep(f flowName) []prompt.Step {
 			prompt.Option{Value: flowRoute, Label: "A route"},
 			prompt.Option{Value: flowProblem, Label: "A problem"},
 			prompt.Option{Value: flowMigration, Label: "A migration"},
+			prompt.Option{Value: flowQuery, Label: "A query"},
 			prompt.Option{Value: flowParts, Label: "Parts"})}
 	}
 	return nil
@@ -243,6 +249,8 @@ func (p *place) addSteps(f flowName, a *prompt.Answers) []prompt.Step {
 		return problemSteps(a, info)
 	case flowMigration:
 		return migrationSteps(info)
+	case flowQuery:
+		return querySteps(a, root, info)
 	case flowParts:
 		if slices.ContainsFunc(scaffold.PartNames, func(n string) bool { return !info.Parts.On(n) }) {
 			return []prompt.Step{partsStep("parts", "Parts to turn on", &info.Parts)}
@@ -278,7 +286,8 @@ func (p *place) steps(f flowName, a *prompt.Answers) []prompt.Step {
 		}
 		s = append(s, p.addSteps(f, a)...)
 	}
-	if n := len(s); n > 0 && s[n-1].Final {
+	n := len(s)
+	if n > 0 && s[n-1].Final {
 		return s
 	}
 	label := "Write these changes?"
@@ -317,7 +326,8 @@ func (p *place) appSteps() []prompt.Step {
 			if !regexp.MustCompile(`^[a-z][a-z0-9_-]*$`).MatchString(v) {
 				return "start with a lowercase letter, then lowercase letters, digits, - or _"
 			}
-			if dir := p.newAppDir(prompt.NewAnswers(map[string]any{"appName": v, "appDir": a.Str("appDir")})); exists(dir) {
+			dir := p.newAppDir(prompt.NewAnswers(map[string]any{"appName": v, "appDir": a.Str("appDir")}))
+			if exists(dir) {
 				return p.rel(dir) + " already exists"
 			}
 			return ""
@@ -346,19 +356,22 @@ func (p *place) backendSteps() []prompt.Step {
 				if scaffold.CheckBackendName(base) == nil {
 					return base
 				}
-				if clean := sanitizeBackendName(base); clean != "" && scaffold.CheckBackendName(clean) == nil {
+				clean := sanitizeBackendName(base)
+				if clean != "" && scaffold.CheckBackendName(clean) == nil {
 					return clean
 				}
 				return nil
 			}
 			return filepath.Base(arg)
 		}, Validate: func(v string, a *prompt.Answers) string {
-			if e := backendNameErr(v, a); e != "" {
+			e := backendNameErr(v, a)
+			if e != "" {
 				return e
 			}
 			a2 := prompt.NewAnswers(map[string]any{"nbName": v, "nbArg": a.Str("nbArg")})
 			dir := p.newBackendDir(a2)
-			if r, err := filepath.Rel(p.app, dir); p.app != "" && (err != nil || r == "." || strings.HasPrefix(r, "..")) {
+			r, err := filepath.Rel(p.app, dir)
+			if p.app != "" && (err != nil || r == "." || strings.HasPrefix(r, "..")) {
 				return "a backend goes in a folder of the app " + p.app + ", like api/" + v
 			}
 			if exists(filepath.Join(dir, layout.SpecFile)) {
@@ -476,7 +489,74 @@ func (p *place) routeSteps(a *prompt.Answers, root string, info *scaffold.Info) 
 	s = append(s, paramSteps(a, path, fromPath, info, local)...)
 	s = append(s, operationSteps(info)...)
 	s = append(s, accessSteps(a, info)...)
-	return append(s, answerSteps(a, feature, info, local)...)
+	s = append(s, answerSteps(a, feature, info, local)...)
+	if info.Parts.DB && feature != "" && a.Str("rFeature") != optNew {
+		s = append(s, prompt.Step{ID: "rQuery", Label: "Add a query for it?", Kind: prompt.Select, Default: func(a *prompt.Answers) any {
+			// The skeleton reads the feature's table: offer it once it exists.
+			if scaffold.FeatureTable(root, feature) && scaffold.QueryVerb(exported(a.Str("rOp"))) != "" {
+				return "yes"
+			}
+			return "no"
+		}, Options: func(a *prompt.Answers) []prompt.Option {
+			n := exported(a.Str("rOp"))
+			return []prompt.Option{
+				{Value: "yes", Label: "Yes", Hint: n + " in db/queries/" + feature + ".sql, its port and repo methods; ts gen --fix wires them"},
+				{Value: "no", Label: "No"},
+			}
+		}})
+	}
+	return s
+}
+
+// querySteps asks ts add query's questions: the feature, the name, the
+// kind, and whether to add the route that calls it.
+func querySteps(_ *prompt.Answers, _ string, info *scaffold.Info) []prompt.Step {
+	return []prompt.Step{
+		{ID: "qFeature", Label: "Feature", Kind: prompt.Select, Required: "the feature", Options: func(*prompt.Answers) []prompt.Option {
+			opts := make([]prompt.Option, 0, len(info.Features))
+			for _, f := range info.Features {
+				opts = append(opts, prompt.Option{Value: f, Label: f})
+			}
+			return opts
+		}},
+		{ID: "qName", Label: "Query name", Kind: prompt.Text, Validate: func(v string, _ *prompt.Answers) string {
+			err := scaffold.CheckQueryName(v)
+			if err != nil {
+				return strings.TrimPrefix(err.Error(), fmt.Sprintf("query name %q: ", v))
+			}
+			return ""
+		}, Hint: hint("Get…, List…, Create…, Update… or Delete… shape its skeleton, like ListTodos")},
+		{ID: "qKind", Label: "Returns", Kind: prompt.Select, Default: func(a *prompt.Answers) any { return scaffold.DefaultQueryKind(a.Str("qName")) },
+			Options: func(*prompt.Answers) []prompt.Option {
+				return []prompt.Option{{Value: scaffold.QueryOne, Label: ":one", Hint: "a row"}, {Value: scaffold.QueryMany, Label: ":many", Hint: "rows"}, {Value: scaffold.QueryExec, Label: ":exec", Hint: "nothing"}}
+			}},
+		{ID: "qRoute", Label: "Add a route for it?", Kind: prompt.Select, Default: def("no"), Options: func(a *prompt.Answers) []prompt.Option {
+			if scaffold.QueryVerb(a.Str("qName")) == "" {
+				return []prompt.Option{{Value: "no", Label: "No", Hint: "only Get, List, Create, Update and Delete queries get one"}}
+			}
+			m, path, _ := queryRoute(a.Str("qFeature"), a.Str("qName"))
+			return []prompt.Option{{Value: "yes", Label: "Yes", Hint: m + " " + path}, {Value: "no", Label: "No"}}
+		}},
+	}
+}
+
+// queryRoute is the route a query's name suggests: its method, path and
+// shape.
+func queryRoute(feature, name string) (method, path, shape string) {
+	id := "{" + scaffold.Singular(feature) + "_id}"
+	switch scaffold.QueryVerb(name) {
+	case "get":
+		return "GET", "/" + feature + "/" + id, shapeOne
+	case "list":
+		return "GET", "/" + feature, shapeList
+	case "create":
+		return "POST", "/" + feature, shapeOne
+	case "update":
+		return "PATCH", "/" + feature + "/" + id, shapeOne
+	case "delete":
+		return "DELETE", "/" + feature + "/" + id, ""
+	}
+	return "", "", ""
 }
 
 // paramSteps asks the path parameters' types, then the query parameters,
@@ -646,7 +726,8 @@ func answerSteps(a *prompt.Answers, feature string, info *scaffold.Info, local [
 	if a.Str("rResp") == optNew {
 		s = append(s, newSchemaStep("rRespNew", "Response schema", "response", local, info))
 	}
-	if tags := info.Tags[feature]; len(tags) > 1 || len(tags) == 1 && tags[0] != feature {
+	tags := info.Tags[feature]
+	if len(tags) > 1 || len(tags) == 1 && tags[0] != feature {
 		s = append(s, prompt.Step{ID: "rTag", Label: "Docs tag", Kind: prompt.Select, Default: def(tags[0]), Options: func(*prompt.Answers) []prompt.Option {
 			var opts []prompt.Option
 			for _, t := range tags {
@@ -766,7 +847,8 @@ func typeSteps(a *prompt.Answers, id, label, name string, query bool, info *scaf
 	}
 	shared, isShared := info.Params[key]
 	sharedHint := "shared parameter"
-	if c, ok := info.FeatureParams[featureOf(a)][key]; ok {
+	c, ok := info.FeatureParams[featureOf(a)][key]
+	if ok {
 		shared, isShared, sharedHint = c, true, "the feature's parameter"
 	}
 	s := []prompt.Step{{ID: id, Label: label, Kind: prompt.Select,
@@ -809,7 +891,8 @@ func typeSteps(a *prompt.Answers, id, label, name string, query bool, info *scaf
 			}
 			return ""
 		}, Hint: hint("any Go type the param parses into, like uint16, []string or slug.Slug")})
-		if t := strings.TrimLeft(a.Str(id+"_go"), "[]*"); strings.Contains(t, ".") && !slices.Contains(scaffold.ParamTypes, t) && !strings.Contains(t, ":") {
+		t := strings.TrimLeft(a.Str(id+"_go"), "[]*")
+		if strings.Contains(t, ".") && !slices.Contains(scaffold.ParamTypes, t) && !strings.Contains(t, ":") {
 			pkg, _, _ := strings.Cut(t, ".")
 			s = append(s, prompt.Step{ID: id + "_imp", Label: "Import path of " + pkg, Kind: prompt.Text, Validate: moduleErr, Hint: hint("like github.com/you/shopd/" + pkg)})
 		}
@@ -874,7 +957,8 @@ func suggestSchema(a *prompt.Answers, which string) string {
 }
 
 func guessBody(a *prompt.Answers, local []string) any {
-	if s := suggestSchema(a, "body"); slices.Contains(local, s) {
+	s := suggestSchema(a, "body")
+	if slices.Contains(local, s) {
 		return s
 	}
 	return optNew
@@ -884,7 +968,8 @@ func guessResponse(a *prompt.Answers, local []string) any {
 	if a.Str("rMethod") == "DELETE" {
 		return ""
 	}
-	if t := scaffold.ModelType(featureOf(a)); slices.Contains(local, t) {
+	t := scaffold.ModelType(featureOf(a))
+	if slices.Contains(local, t) {
 		return t
 	}
 	return optNew
@@ -972,7 +1057,8 @@ func problemSteps(a *prompt.Answers, info *scaffold.Info) []prompt.Step {
 			if !scaffold.SlugPattern.MatchString(v) {
 				return "lowercase words joined by -, like widget-sold-out"
 			}
-			if st, ok := info.Problems[v]; ok {
+			st, ok := info.Problems[v]
+			if ok {
 				return fmt.Sprintf("%s is declared already (%d)", v, st)
 			}
 			return ""

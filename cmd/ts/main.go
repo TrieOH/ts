@@ -59,6 +59,7 @@ answers' defaults; -y takes them without asking.
                                        an operation, its stub and its handler
   ts add problem [slug]                a problem, or an error a shared one answers
   ts add migration [name]              the next goose migration
+  ts add query [feature] [Name]        a query skeleton, its port and repo methods
   ts add [part...]                     turn parts on: problems db auth jobs email cloudflare
   ts gen [--fix] [dir...]              generate the backend you're in, or all below
   ts clean [dir...]                    strip stub markers from written operations
@@ -85,7 +86,8 @@ func tsVersion() string {
 	if version != "" {
 		return version
 	}
-	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+	info, ok := debug.ReadBuildInfo()
+	if ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
 		return info.Main.Version
 	}
 	return "dev"
@@ -124,10 +126,12 @@ func startLog(args []string) {
 // folder, else the backend around it, else the folder itself.
 func projectRoot() string {
 	cwd, _ := os.Getwd()
-	if app, ok := scaffold.FindApp(cwd); ok {
+	app, ok := scaffold.FindApp(cwd)
+	if ok {
 		return app
 	}
-	if root, err := layout.FindRoot(cwd); err == nil {
+	root, err := layout.FindRoot(cwd)
+	if err == nil {
 		return root
 	}
 	return cwd
@@ -137,7 +141,8 @@ func projectRoot() string {
 // which points at it.
 func latestLog(path string) string {
 	latest := filepath.Join(filepath.Dir(filepath.Dir(path)), "latest.log")
-	if _, err := os.Lstat(latest); err == nil {
+	_, err := os.Lstat(latest) //nolint:gosec // ts's own state folder
+	if err == nil {
 		return latest
 	}
 	return path
@@ -163,15 +168,18 @@ type cli struct {
 }
 
 var (
-	valued   = []string{"module", "kit", "backend", "name", "op", "body", "response", "status", "title", "description", "error", "detail", "feature", "scope", "security", "tag", "n"}
+	valued   = []string{"module", "kit", "backend", "name", "op", "body", "response", "status", "title", "description", "error", "detail", "feature", "scope", "security", "tag", "n", "kind"}
 	repeated = []string{"param", "query", "constraint"}
-	switches = append([]string{"spec-only", "fix", "shared", "one", "list", "optional", "cache", "path", "json"}, scaffold.PartNames...)
+	switches = append([]string{"spec-only", "fix", "shared", "one", "list", "optional", "cache", "path", "json", "route", "add-query"}, scaffold.PartNames...)
 )
 
 func parse(args []string) (*cli, error) {
 	c := &cli{flags: map[string]string{}, multi: map[string][]string{}, bools: map[string]bool{}}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
+		if a == "-n" {
+			a = "--n"
+		}
 		switch {
 		case a == "-y" || a == "--yes":
 			c.yes = true
@@ -181,43 +189,12 @@ func parse(args []string) (*cli, error) {
 			c.bools["help"] = true
 		case a == "-v" || a == "--version":
 			c.bools["version"] = true
-		case a == "-n":
-			if i+1 >= len(args) {
-				return nil, errors.New("-n needs a value")
-			}
-			i++
-			c.flags["n"] = args[i] //nolint:gosec // checked above
-			c.given = append(c.given, "n")
-		case a == "--":
-			if i+1 < len(args) && knownFlag(args[i+1]) {
-				return nil, fmt.Errorf("unknown flag \"--\" — did you mean --%s? (no space after --)", args[i+1])
-			}
-			return nil, errors.New("unknown flag --; see ts help")
 		case strings.HasPrefix(a, "--"):
-			name, v, hasValue := strings.Cut(a[2:], "=")
-			c.given = append(c.given, name)
-			switch {
-			case slices.Contains(switches, name):
-				c.bools[name] = true
-			case slices.Contains(valued, name) || slices.Contains(repeated, name):
-				if !hasValue {
-					if i+1 >= len(args) {
-						return nil, fmt.Errorf("--%s needs a value", name)
-					}
-					i++
-					v = args[i] //nolint:gosec // checked above
-				}
-				if slices.Contains(repeated, name) {
-					c.multi[name] = append(c.multi[name], v)
-				} else {
-					c.flags[name] = v
-				}
-			default:
-				if s, ok := closest(name, allFlags()); ok {
-					return nil, fmt.Errorf("unknown flag --%s — did you mean --%s?", name, s)
-				}
-				return nil, fmt.Errorf("unknown flag --%s; see ts help", name)
+			next, err := c.long(a, args, i)
+			if err != nil {
+				return nil, err
 			}
+			i = next
 		case strings.HasPrefix(a, "-") && a != "-":
 			return nil, fmt.Errorf("unknown flag %s; see ts help", a)
 		default:
@@ -225,6 +202,43 @@ func parse(args []string) (*cli, error) {
 		}
 	}
 	return c, nil
+}
+
+// long reads the --flag a at args[i] (and its value, when it takes one),
+// and returns where the next argument is.
+func (c *cli) long(a string, args []string, i int) (int, error) {
+	if a == "--" {
+		if i+1 < len(args) && knownFlag(args[i+1]) {
+			return i, fmt.Errorf("unknown flag \"--\" — did you mean --%s? (no space after --)", args[i+1])
+		}
+		return i, errors.New("unknown flag --; see ts help")
+	}
+	name, v, hasValue := strings.Cut(a[2:], "=")
+	c.given = append(c.given, name)
+	switch {
+	case slices.Contains(switches, name):
+		c.bools[name] = true
+	case slices.Contains(valued, name) || slices.Contains(repeated, name):
+		if !hasValue {
+			if i+1 >= len(args) {
+				return i, fmt.Errorf("--%s needs a value", name)
+			}
+			i++
+			v = args[i]
+		}
+		if slices.Contains(repeated, name) {
+			c.multi[name] = append(c.multi[name], v)
+		} else {
+			c.flags[name] = v
+		}
+	default:
+		s, ok := closest(name, allFlags())
+		if ok {
+			return i, fmt.Errorf("unknown flag --%s — did you mean --%s?", name, s)
+		}
+		return i, fmt.Errorf("unknown flag --%s; see ts help", name)
+	}
+	return i, nil
 }
 
 // knownFlag reports whether name is one of ts's flags, without its dashes.
@@ -258,7 +272,8 @@ func (c *cli) arg(i int) any {
 }
 
 func (c *cli) flag(name string) any {
-	if v, ok := c.flags[name]; ok {
+	v, ok := c.flags[name]
+	if ok {
 		return v
 	}
 	return nil
@@ -278,13 +293,39 @@ func (c *cli) parts() any {
 	return on
 }
 
+// backendCmd runs the commands that act on backends as they are (gen,
+// status, clean): where gen may run, or on the backends named.
+func backendCmd(c *cli, p *place) (bool, error) {
+	cmd, _ := c.arg(0).(string)
+	if !slices.Contains([]string{"gen", "status", "clean"}, cmd) {
+		return false, nil
+	}
+	if len(c.pos) == 1 {
+		err := p.allowed(flowGen)
+		if err != nil {
+			return true, err
+		}
+	}
+	dirs := c.pos[1:]
+	switch {
+	case cmd == "status":
+		return true, statusCmd(dirs, c.bools["json"], p.app)
+	case cmd == "clean":
+		return true, cleanCmd(dirs, c.yes)
+	case c.bools["fix"]:
+		return true, genFixCmd(dirs, c.yes)
+	}
+	return true, genCmd(dirs, c.bools["spec-only"])
+}
+
 func runCLI(args []string) error {
 	c, err := parse(args)
 	if err != nil {
 		return err
 	}
 	prompt.Verbose = c.verbose
-	if topic, isHelp := helpTopicArg(args, c); isHelp {
+	topic, isHelp := helpTopicArg(args, c)
+	if isHelp {
 		return runHelp(topic)
 	}
 	err = c.checkFlags()
@@ -302,38 +343,13 @@ func runCLI(args []string) error {
 	if err != nil {
 		return err
 	}
-	if n := p.legacyNote(); n != "" {
+	n := p.legacyNote()
+	if n != "" {
 		fmt.Fprintln(os.Stderr, prompt.Dim("note: "+n))
 	}
-	if c.arg(0) == "gen" {
-		if len(c.pos) == 1 {
-			err = p.allowed(flowGen)
-			if err != nil {
-				return err
-			}
-		}
-		if c.bools["fix"] {
-			return genFixCmd(c.pos[1:], c.yes)
-		}
-		return genCmd(c.pos[1:], c.bools["spec-only"])
-	}
-	if c.arg(0) == "status" {
-		if len(c.pos) == 1 {
-			err = p.allowed(flowGen)
-			if err != nil {
-				return err
-			}
-		}
-		return statusCmd(c.pos[1:], c.bools["json"], p.app)
-	}
-	if c.arg(0) == "clean" {
-		if len(c.pos) == 1 {
-			err = p.allowed(flowGen)
-			if err != nil {
-				return err
-			}
-		}
-		return cleanCmd(c.pos[1:], c.yes)
+	handled, err := backendCmd(c, p)
+	if handled {
+		return err
 	}
 	flow, init, err := c.request()
 	if err != nil {
@@ -385,62 +401,80 @@ func (c *cli) request() (flowName, map[string]any, error) {
 			return flowNew, init, nil
 		case "app":
 			init["appModule"], init["appBackend"], init["appParts"] = c.flag("module"), c.flag("backend"), c.parts()
-			if k := c.flag("kit"); k != nil {
+			k := c.flag("kit")
+			if k != nil {
 				init["appKit"] = abs(k.(string))
 			}
-			if d := c.arg(2); d != nil {
+			d := c.arg(2)
+			if d != nil {
 				init["appDir"], init["appName"] = abs(d.(string)), filepath.Base(d.(string))
 			}
 			return flowNewApp, init, nil
 		case "backend":
 			init["nbModule"], init["nbParts"] = c.flag("module"), c.parts()
-			if k := c.flag("kit"); k != nil {
+			k := c.flag("kit")
+			if k != nil {
 				init["nbKit"] = abs(k.(string))
 			}
-			if n := c.flag("name"); n != nil {
+			n := c.flag("name")
+			if n != nil {
 				init["nbName"] = n
 			}
-			if d := c.arg(2); d != nil {
+			d := c.arg(2)
+			if d != nil {
 				init["nbArg"] = d.(string)
 			}
 			return flowNewBE, init, nil
 		}
 		return "", nil, fmt.Errorf("ts new %s: app or backend", c.pos[1])
 	case "add":
-		switch kind := c.arg(1); kind {
-		case nil:
-			return flowAdd, init, nil
-		case "feature":
-			init["fName"] = c.arg(2)
-			return flowFeature, init, nil
-		case "migration":
-			init["mName"] = c.arg(2)
-			return flowMigration, init, nil
-		case "route":
-			return flowRoute, c.routeAnswers(init), nil
-		case "problem":
-			return flowProblem, c.problemAnswers(init), nil
-		default:
-			for _, p := range c.pos[1:] {
-				if !slices.Contains(scaffold.PartNames, p) {
-					return "", nil, fmt.Errorf("ts add %s: feature, route, problem, migration, or a part (%s)", p, strings.Join(scaffold.PartNames, ", "))
-				}
-			}
-			init["parts"] = c.pos[1:]
-			return flowParts, init, nil
-		}
+		return c.addRequest(init)
 	}
 	return "", nil, fmt.Errorf("unknown command %q; see ts help", c.pos[0])
 }
 
+// addRequest maps ts add <what> to its flow and the answers it gives.
+func (c *cli) addRequest(init map[string]any) (flowName, map[string]any, error) {
+	switch kind := c.arg(1); kind {
+	case nil:
+		return flowAdd, init, nil
+	case "feature":
+		init["fName"] = c.arg(2)
+		return flowFeature, init, nil
+	case "migration":
+		init["mName"] = c.arg(2)
+		return flowMigration, init, nil
+	case "query":
+		init["qFeature"], init["qName"], init["qKind"] = c.arg(2), c.arg(3), c.flag("kind")
+		if c.bools["route"] {
+			init["qRoute"] = "yes"
+		}
+		return flowQuery, init, nil
+	case "route":
+		return flowRoute, c.routeAnswers(init), nil
+	case "problem":
+		return flowProblem, c.problemAnswers(init), nil
+	default:
+		for _, p := range c.pos[1:] {
+			if !slices.Contains(scaffold.PartNames, p) {
+				return "", nil, fmt.Errorf("ts add %s: feature, route, problem, migration, query, or a part (%s)", p, strings.Join(scaffold.PartNames, ", "))
+			}
+		}
+		init["parts"] = c.pos[1:]
+		return flowParts, init, nil
+	}
+}
+
 func (c *cli) routeAnswers(init map[string]any) map[string]any {
 	init["rFeature"], init["rPath"] = c.arg(2), c.arg(4)
-	if m := c.arg(3); m != nil {
+	m := c.arg(3)
+	if m != nil {
 		init["rMethod"] = strings.ToUpper(m.(string))
 	}
 	init["rOp"], init["rDesc"], init["rScope"], init["rStatus"], init["rTag"] = c.flag("op"), c.flag("description"), c.flag("scope"), c.flag("status"), c.flag("tag")
 	for _, f := range []struct{ flag, id string }{{"body", "rBody"}, {"response", "rResp"}} {
-		if v, ok := c.flags[f.flag]; ok {
+		v, ok := c.flags[f.flag]
+		if ok {
 			if v == "none" {
 				v = ""
 			}
@@ -454,6 +488,9 @@ func (c *cli) routeAnswers(init map[string]any) map[string]any {
 	}
 	if c.bools["cache"] {
 		init["rCache"] = true
+	}
+	if c.bools["add-query"] {
+		init["rQuery"] = "yes"
 	}
 	switch s, ok := c.flags["security"]; {
 	case !ok:
@@ -484,10 +521,12 @@ func mergeRouteQueries(init map[string]any, flags []string, yes bool) {
 	}
 	var merged []querySpec
 	idxByName := map[string]int{}
-	if p, ok := init["rPath"].(string); ok {
+	p, ok := init["rPath"].(string)
+	if ok {
 		_, fromPath := splitPath(p)
 		for _, name := range fromPath {
-			if _, exists := idxByName[name]; !exists {
+			_, exists := idxByName[name]
+			if !exists {
 				idxByName[name] = len(merged)
 				merged = append(merged, querySpec{name: name})
 			}
@@ -496,7 +535,8 @@ func mergeRouteQueries(init map[string]any, flags []string, yes bool) {
 	for _, q := range flags {
 		spec, required := strings.CutSuffix(q, ",required")
 		name, t, _ := strings.Cut(spec, "=")
-		if idx, exists := idxByName[name]; exists {
+		idx, exists := idxByName[name]
+		if exists {
 			if t != "" {
 				merged[idx].typ = t
 			}
@@ -542,7 +582,8 @@ func setType(init map[string]any, id, t string) {
 
 func (c *cli) problemAnswers(init map[string]any) map[string]any {
 	init["pSlug"], init["pTitle"], init["pDetail"], init["pError"] = c.arg(2), c.flag("title"), c.flag("detail"), c.flag("error")
-	if s := c.flag("status"); s != nil {
+	s := c.flag("status")
+	if s != nil {
 		init["pStatus"] = s
 	}
 	switch {
@@ -551,7 +592,8 @@ func (c *cli) problemAnswers(init map[string]any) map[string]any {
 	case c.flag("feature") != nil:
 		init["pWhere"], init["pFeature"] = "feature", c.flag("feature")
 	}
-	if cs := c.multi["constraint"]; len(cs) > 0 {
+	cs := c.multi["constraint"]
+	if len(cs) > 0 {
 		init["pConstraint"] = strings.Join(cs, ", ")
 	}
 	return init
@@ -611,6 +653,7 @@ func genFixCmd(args []string, yes bool) error {
 	setGenHooks(ctx)
 	var files []edits.File
 	var fixed []string
+	rewired := false
 	for _, root := range roots {
 		name := layout.Name(root)
 		err := gen.Prepare(ctx, root)
@@ -644,6 +687,14 @@ func genFixCmd(args []string, yes bool) error {
 				return fmt.Errorf("%s: %w", name, err)
 			}
 		}
+		wired, err := scaffold.WireQueries(root)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		if len(wired) > 0 {
+			rewired = true
+		}
+		f = append(f, wired...)
 		files = append(files, f...)
 		if len(f) > 0 {
 			fixed = append(fixed, root)
@@ -656,6 +707,11 @@ func genFixCmd(args []string, yes bool) error {
 	wrote, err := confirmEdits(files, yes)
 	if err != nil || !wrote {
 		return err
+	}
+	if rewired {
+		// An operation that calls its port now returns what the port does:
+		// its x-problems changes with it, which another round proposes.
+		return genFixCmd(fixed, yes)
 	}
 	return genCmd(fixed, false)
 }

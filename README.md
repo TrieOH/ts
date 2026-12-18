@@ -98,6 +98,7 @@ ts add                 # interactively toggle additional parts inside any backen
 | `ts add route` | Add an OpenAPI operation, stub its Go handler, and regenerate |
 | `ts add problem` | Declare a feature or shared RFC 9457 problem |
 | `ts add migration` | Add a numbered goose SQL migration in `db/migrations/` |
+| `ts add query` | Add a query skeleton (at column 1, `@name` params), its port method and a repo method; `ts gen --fix` wires them once the SQL is written |
 | `ts add` | Enable additional parts (`problems`, `db`, `auth`, `jobs`, `email`, `cloudflare`) |
 | `ts gen` | Run `sqlc`, `problemgen`, `oapi-codegen`, `gluegen`, `strictmount`, and `problemgen check`; `--fix` proposes the x-problems fixes as a diff |
 | `ts clean` | Strip the stub markers from operations you've written (shows a diff first) |

@@ -236,3 +236,7 @@ func FindApp(dir string) (string, bool) {
 		}
 	}
 }
+
+// WireMarker marks a repo method ts add query wrote: ts gen --fix replaces
+// its body with the call to the query once sqlc has generated it.
+const WireMarker = "// ts: wire once sqlc has the query"

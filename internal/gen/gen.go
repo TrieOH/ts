@@ -98,6 +98,13 @@ func notices(root string) error {
 		Notice(fmt.Sprintf("%d %s stub markers — run ts clean", len(marked), noun))
 	}
 	newMigrationsHint(root)
+	if n := waitingRepoMethods(root); n > 0 {
+		noun := "repo methods wait"
+		if n == 1 {
+			noun = "repo method waits"
+		}
+		Notice(fmt.Sprintf("%d %s for their query — write its SQL, then ts gen --fix wires them", n, noun))
+	}
 	if UnboundEnums != nil {
 		enums, err := UnboundEnums(root)
 		if err != nil {
@@ -118,6 +125,20 @@ func notices(root string) error {
 }
 
 const googleUUID = "github.com/google/uuid"
+
+// waitingRepoMethods counts the repo methods ts add query wrote that still
+// wait for their query.
+func waitingRepoMethods(root string) int {
+	files, _ := filepath.Glob(filepath.Join(root, layout.FeaturesDir, "*", "repo.go"))
+	n := 0
+	for _, f := range files {
+		src, err := os.ReadFile(f) //nolint:gosec // the backend's own repo
+		if err == nil {
+			n += bytes.Count(src, []byte(layout.WireMarker))
+		}
+	}
+	return n
+}
 
 // newMigrationsHint says which migrations showed up since the last ts gen,
 // which the database may not have yet. It remembers the ones it has seen

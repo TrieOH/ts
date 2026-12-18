@@ -199,7 +199,7 @@ func TestContextAwareMenu(t *testing.T) {
 	// Inside a backend: only what changes it, gen and help.
 	inBackend := &place{root: "/repo/api/shopd", app: "/repo", ws: &scaffold.Workspace{Root: "/repo"}}
 	got := optionValues(inBackend)
-	wantBackend := []string{flowRoute, flowFeature, flowProblem, flowMigration, flowParts, flowGen, flowHelp}
+	wantBackend := []string{flowRoute, flowFeature, flowProblem, flowMigration, flowQuery, flowParts, flowGen, flowHelp}
 	if !reflect.DeepEqual(got, wantBackend) {
 		t.Errorf("inside backend menu = %v, want %v", got, wantBackend)
 	}
@@ -215,7 +215,7 @@ func TestContextAwareMenu(t *testing.T) {
 	// At an app's root with backends: adding to one, too; never a new app.
 	atAppWithBackends := &place{app: "/repo", ws: &scaffold.Workspace{Root: "/repo"}, below: []string{"/repo/api/shopd"}}
 	got = optionValues(atAppWithBackends)
-	wantFull := []string{flowNewBE, flowRoute, flowFeature, flowProblem, flowMigration, flowParts, flowGen, flowHelp}
+	wantFull := []string{flowNewBE, flowRoute, flowFeature, flowProblem, flowMigration, flowQuery, flowParts, flowGen, flowHelp}
 	if !reflect.DeepEqual(got, wantFull) {
 		t.Errorf("app root with backends menu = %v, want %v", got, wantFull)
 	}

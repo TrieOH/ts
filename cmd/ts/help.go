@@ -28,14 +28,18 @@ you write the rest):
   2. the table in db/migrations/001_create_todos.sql, the fields in
      models/todos.go
   3. ts gen                     [checks the migrations with sqlc]
-  4. a query in db/queries/todos.sql (-- name: at column 1, @name params)
-  5. ts gen                     [internal/sqlc: the query's Go]
-  6. ts add route todos GET /todos --response Todo --list
+  4. ts add route todos GET /todos --response Todo --list --add-query
                                 [the operation, a stub answering 501, the
-                                 handler]
-  7. the port method (ports/todos.go), the repo method (repo.go) and the
-     operation's body (operations.go): ts help ports, repo, operations
-  8. ts gen --fix               [takes not-implemented out of x-problems]
+                                 handler; the ListTodos query's skeleton,
+                                 its port method and a repo method]
+  5. the query's SQL in db/queries/todos.sql (-- name: at column 1, @name
+     params), or ts add query todos ListTodos for one without a route
+  6. ts gen --fix               [sqlc; the repo method calls the query
+                                 (with mapTodo), the operation calls the
+                                 port, and x-problems follows]
+  7. anything the fix left as a TODO, and the operation's own logic:
+     ts help ports, repo, operations
+  8. ts clean                   [strips the stub markers]
   9. just migrate todo          [applies the migration]
  10. just run todo              [the backend in compose, on 127.0.0.1:8080]
 

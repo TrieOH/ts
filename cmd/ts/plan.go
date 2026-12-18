@@ -66,8 +66,7 @@ func (p *place) plan(f flowName, a *prompt.Answers) []op {
 		return []op{p.newBackendOp(p.newBackendDir(a), a.Str("nbName"), a.Str("nbModule"), a.Str("nbKit"), a.List("nbParts"))}
 	}
 	var ops []op
-	switch a.Str("be") {
-	case optNew:
+	if a.Str("be") == optNew {
 		ops = append(ops, p.newBackendOp(p.newBackendDir(a), a.Str("nbName"), a.Str("nbModule"), a.Str("nbKit"), a.List("nbParts")))
 	}
 	root, info := p.target(a)
@@ -78,7 +77,23 @@ func (p *place) plan(f flowName, a *prompt.Answers) []op {
 		if a.Str("rFeature") == optNew {
 			ops = append(ops, featureOp(root, a.Str("rFeatName"), info))
 		}
+		if a.Str("rQuery") == "yes" {
+			kind := scaffold.QueryOne
+			switch {
+			case a.Str("rShape") == shapeList:
+				kind = scaffold.QueryMany
+			case a.Str("rMethod") == "DELETE" || a.Str("rResp") == "":
+				kind = scaffold.QueryExec
+			}
+			ops = append(ops, queryOp(root, scaffold.Query{Feature: featureOf(a), Name: exported(a.Str("rOp")), Kind: kind}))
+		}
 		ops = append(ops, routeOp(root, a, info))
+	case flowQuery:
+		q := scaffold.Query{Feature: a.Str("qFeature"), Name: a.Str("qName"), Kind: a.Str("qKind")}
+		ops = append(ops, queryOp(root, q))
+		if a.Str("qRoute") == "yes" {
+			ops = append(ops, routeOp(root, queryRouteAnswers(q, info), info))
+		}
 	case flowProblem:
 		if a.Bool("pOn") {
 			ops = append(ops, partsOp(root, []string{"problems"}))
@@ -347,6 +362,56 @@ func featureOp(root, name string, info *scaffold.Info) op {
 	}
 }
 
+// queryOp writes a query's skeleton, its port method and the repo method
+// waiting for it.
+func queryOp(root string, q scaffold.Query) op {
+	queries := filepath.Join(root, layout.QueriesDir, q.Feature+".sql")
+	return op{
+		title: "query " + q.Name,
+		changes: []change{
+			{"~", queries, "+ -- name: " + q.Name},
+			{"~", filepath.Join(root, "ports", q.Feature+".go"), "+ " + q.Name},
+			{"~", filepath.Join(root, layout.FeaturesDir, q.Feature, "repo.go"), "+ " + q.Name + ", waiting for the query"},
+		},
+		keep: []string{root},
+		run: func(ctx context.Context) error {
+			if !scaffold.FeatureTable(root, q.Feature) {
+				return fmt.Errorf("db/migrations creates no %s table, which the query's skeleton reads: write it first (ts help workflow)", q.Feature)
+			}
+			err := prompt.Spin(ctx, "Writing the query", func() error {
+				_, err := scaffold.AddQuery(root, q)
+				return err
+			})
+			if err != nil {
+				return err
+			}
+			return generate(ctx, root)
+		},
+		next: []string{"write the SQL of " + q.Name + " in " + relOr(root, queries), "ts gen --fix (it wires the repo and the operation to it)"},
+		more: "queries",
+	}
+}
+
+// queryRouteAnswers are the answers of the route a query's name suggests.
+func queryRouteAnswers(q scaffold.Query, info *scaffold.Info) *prompt.Answers {
+	method, path, shape := queryRoute(q.Feature, q.Name)
+	model := scaffold.ModelType(q.Feature)
+	v := map[string]any{"rFeature": q.Feature, "rMethod": method, "rPath": path, "rOp": strings.ToLower(q.Name[:1]) + q.Name[1:], "rShape": shape}
+	switch method {
+	case "POST", "PATCH":
+		v["rBody"], v["rResp"] = model, model
+	case "GET":
+		v["rResp"] = model
+	}
+	for _, n := range scaffold.PathParams(path) {
+		v["rParam_"+n] = "uuid.UUID"
+		if slices.Contains(info.Schemas, "UUID") {
+			v["rParam_"+n] = "schema:UUID"
+		}
+	}
+	return prompt.NewAnswers(v)
+}
+
 // route is the scaffold.Route the answers describe, and the schemas to
 // declare first.
 func route(a *prompt.Answers) (scaffold.Route, []string) {
@@ -600,11 +665,7 @@ func routeOp(root string, a *prompt.Answers, info *scaffold.Info) op {
 			if errors.Is(checkErr, prompt.ErrCancelled) {
 				return checkErr
 			}
-			for l := range strings.SplitSeq(fmt.Sprint(checkErr), "\n") {
-				if checkErr != nil && strings.Contains(l, "("+r.Op+")") {
-					notes = append(notes, "x-problems in "+relOr(root, spec)+": "+strings.TrimSpace(l))
-				}
-			}
+			notes = append(notes, checkNotes(checkErr, r.Op, relOr(root, spec))...)
 			return nil
 		},
 		notes: func() []string {
@@ -625,6 +686,21 @@ func routeOp(root string, a *prompt.Answers, info *scaffold.Info) op {
 		return []string{"list what " + exported(r.Op) + " answers in its x-problems"}
 	}
 	return o
+}
+
+// checkNotes are the lines of a problemgen check error about operation op,
+// as notes on its spec.
+func checkNotes(err error, op, spec string) []string {
+	if err == nil {
+		return nil
+	}
+	var out []string
+	for l := range strings.SplitSeq(err.Error(), "\n") {
+		if strings.Contains(l, "("+op+")") {
+			out = append(out, "x-problems in "+spec+": "+strings.TrimSpace(l))
+		}
+	}
+	return out
 }
 
 // imports are the packages of the route's other Go types (x-go-type-import).
@@ -779,6 +855,16 @@ func nextLines(o op, next []string) []string {
 	return append(out, "  "+prompt.Dim("more:  "+more))
 }
 
+// logPlan records the confirmed plan in the run log.
+func logPlan(ops []op) {
+	runlog.Section("plan (confirmed)")
+	for _, o := range ops {
+		for _, c := range o.changes {
+			runlog.Printf("%s %s  %s", c.sym, c.path, c.note)
+		}
+	}
+}
+
 // execute runs the ops behind spinners. On Ctrl+C or a failure it puts
 // back everything they touched.
 func execute(ops []op) error {
@@ -796,12 +882,7 @@ func execute(ops []op) error {
 		return err
 	}
 	defer snap.discard()
-	runlog.Section("plan (confirmed)")
-	for _, o := range ops {
-		for _, c := range o.changes {
-			runlog.Printf("%s %s  %s", c.sym, c.path, c.note)
-		}
-	}
+	logPlan(ops)
 	fmt.Fprintln(os.Stderr)
 	for i := range ops {
 		if len(ops) > 1 {

@@ -89,6 +89,7 @@ var commands = []command{
 			"--param name=type[@import]    a path param's type ({x_id} defaults to uuid.UUID)",
 			"--query name=type[,required]  a query param (repeatable)",
 			"--security default|public|scheme[,scheme]   --scope S   --cache",
+			"--add-query          with db, also add its query, port and repo methods (ts help add query)",
 			"types: string int int64 int32 float64 bool uuid.UUID time.Time []T, schema:Name, param:SharedParam, or any Go type (with @import)",
 		},
 		writes: []string{
@@ -138,6 +139,23 @@ var commands = []command{
 		examples: []string{"ts add migration add_todo_due_at"},
 	},
 	{
+		path: "add query", args: "[feature] [Name]", summary: "a query skeleton, its port method and a repo method waiting for it",
+		flags: []string{
+			"--kind one|many|exec   what it returns (default: from the name)",
+			"--route                also add the route that calls it (Get, List, Create, Update, Delete)",
+		},
+		writes: []string{
+			"the query's skeleton at the end of db/queries/<feature>.sql: at column 1, with @name params, SQL sqlc accepts as is",
+			"the port method in ports/<feature>.go, with model types only",
+			"a repo method in repo.go that answers 501 until it's wired",
+		},
+		you: []string{
+			"the query's SQL (the feature's table has to exist first)",
+			"ts gen --fix then wires the repo method to the query (and writes mapX), and the operation of the same name to the port",
+		},
+		examples: []string{"ts add query todos ListTodos --route", "ts add query todos GetTodo"},
+	},
+	{
 		path: "add", args: "[part...]", summary: "turn parts on in an existing backend",
 		writes: []string{"the part's files, internal/config, cmd/<name>/main.go, api-spec.yml and .example.env; with db, compose.yml's <name>-db"},
 		you:    []string{"what it prints under By hand:", "copy the new variables from .example.env into .env"},
@@ -150,7 +168,7 @@ var commands = []command{
 		path: "gen", args: "[dir...]", summary: "generate each backend: the one you're in, every one below, or the ones named",
 		flags: []string{
 			"--spec-only   only bundle the spec and the problems package",
-			"--fix         propose the mechanical fixes (x-problems drift, a string enum with no Go type); shows a diff and asks first (-y applies)",
+			"--fix         propose the mechanical fixes (x-problems drift, a string enum with no Go type, wiring a query's repo method and operation); shows a diff and asks first (-y applies)",
 		},
 		writes: []string{"internal/sqlc, api-spec.gen.yml, internal/problems, errs/*.gen.go, internal/openapi, handlers.gen.go, internal/app/server.gen.go"},
 		you:    []string{"nothing: run it after changing a spec, a problems file, a migration or a query"},
