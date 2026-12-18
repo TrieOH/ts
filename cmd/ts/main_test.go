@@ -829,11 +829,9 @@ func TestAddFeatureNextSteps(t *testing.T) {
 		o := featureOp(root, "tasks", info)
 		got := o.later()
 		want := []string{
-			"define Task fields in api/yogurt/models/tasks.go",
-			"write the table migration in api/yogurt/db/migrations/001_create_tasks.sql and SQL queries in api/yogurt/db/queries/tasks.sql",
-			"add storage methods in api/yogurt/ports/tasks.go and api/yogurt/internal/features/tasks/repo.go",
-			"run ts gen (after editing queries/spec), then ts add route tasks",
-			"see ts help models|migrations|queries|ports|repo for examples",
+			"write the table in api/yogurt/db/migrations/001_create_tasks.sql",
+			"a query in api/yogurt/db/queries/tasks.sql, ts gen",
+			"ts add route tasks",
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("featureOp(db=true).later():\ngot  %q\nwant %q", got, want)
@@ -846,9 +844,8 @@ func TestAddFeatureNextSteps(t *testing.T) {
 		o := featureOp(root, "tasks", info)
 		got := o.later()
 		want := []string{
-			"define Task fields in models/tasks.go",
+			"add Task's fields in models/tasks.go",
 			"ts add route tasks",
-			"see ts help models for examples",
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("featureOp(db=false).later():\ngot  %q\nwant %q", got, want)
@@ -933,8 +930,8 @@ func TestAddDBAndNewAppNextSteps(t *testing.T) {
 		"appParts":   []string{"db", "cloudflare"},
 	})
 	appNext := p.newAppOp(a).next
-	if !slices.Contains(appNext, "ts add feature") {
-		t.Errorf("newAppOp.next = %q, want 'ts add feature'", appNext)
+	if len(appNext) != 3 || !strings.HasPrefix(appNext[0], "cd my-app and cp api/yogurt/.example.env") || appNext[1] != "just run yogurt" {
+		t.Errorf("newAppOp.next = %q, want the .env first, then just run", appNext)
 	}
 	if !slices.Contains(appNext, "pnpm install, for the Worker in api/yogurt/cloudflare/") {
 		t.Errorf("newAppOp.next = %q, want cloudflare pnpm install hint", appNext)
@@ -1120,5 +1117,19 @@ func TestFlagSuggestions(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("ts %s: %v, want %q", strings.Join(c.args, " "), err, c.want)
 		}
+	}
+}
+
+func TestNextLinesShape(t *testing.T) {
+	o := op{more: "workflow"}
+	got := nextLines(o, []string{"write the table", "a query, ts gen", "ts add route todos", "a fourth"})
+	want := []string{"Done. Next: write the table", "  then:  a query, ts gen, ts add route todos", "  more:  ts status · ts help workflow"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("nextLines:\ngot  %q\nwant %q", got, want)
+	}
+	o.done = func() string { return "POST /todos answers 501 Not Implemented until you write it:" }
+	got = nextLines(o, []string{"operations.go  CreateTodo"})
+	if len(got) != 3 || got[1] != "  operations.go  CreateTodo" {
+		t.Errorf("nextLines with done: %q", got)
 	}
 }

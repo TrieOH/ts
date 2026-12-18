@@ -29,9 +29,10 @@ type op struct {
 	changes []change
 	keep    []string // what to snapshot first, to put back on Ctrl+C or failure
 	run     func(ctx context.Context) error
-	next    []string
+	next    []string        // the next step first, then at most two follow-ups
 	later   func() []string // next, when it depends on what happened
-	done    func() string   // what to say after "Done.", instead of "Next:"
+	done    func() string   // what to say after "Done.", instead of "Next:"; next is then listed under it
+	more    string          // the help topic for the rest (shown after ts status)
 	notes   func() []string // printed after, like a part's lines to paste by hand
 }
 
@@ -108,8 +109,9 @@ func (p *place) plan(f flowName, a *prompt.Answers) []op {
 				})
 			},
 			later: func() []string {
-				return []string{"fill in -- +goose Up and Down in " + relOr(root, migPath)}
+				return []string{"write -- +goose Up and Down in " + relOr(root, migPath), "ts gen", "just migrate " + layout.Name(root)}
 			},
+			more: "migrations",
 		})
 	case flowParts:
 		ops = append(ops, partsOp(root, a.List("parts")))
@@ -124,13 +126,12 @@ func (p *place) newAppOp(a *prompt.Answers) op {
 	be := filepath.Join(dir, "api", backend)
 	inner := p.backendRun(be, backend, a.Str("appModule"), "", parts)
 	next := []string{
-		"cd " + p.rel(dir),
-		"cp api/" + backend + "/.example.env api/" + backend + "/.env",
+		"cd " + p.rel(dir) + " and cp api/" + backend + "/.example.env api/" + backend + "/.env (fill it in)",
 		"just run " + backend,
 		"ts add feature",
 	}
 	if slices.Contains(parts, "cloudflare") {
-		next = append(next, "pnpm install, for the Worker in api/"+backend+"/cloudflare/")
+		next[2] = "pnpm install, for the Worker in api/" + backend + "/cloudflare/"
 	}
 	return op{
 		title: "new app " + a.Str("appName"),
@@ -158,6 +159,7 @@ func (p *place) newAppOp(a *prompt.Answers) op {
 			return prompt.Spin(ctx, "git init", func() error { return gitInit(ctx, dir) })
 		},
 		next: next,
+		more: "env",
 	}
 }
 
@@ -179,12 +181,10 @@ func (p *place) newBackendOp(dir, name, module, kit string, parts []string) op {
 		dockerfiles, _ := filepath.Glob(filepath.Join(p.ws.Root, "*", "*", "Dockerfile"))
 		keep = append(keep, dockerfiles...)
 	}
-	next := []string{"cp .example.env .env", "ts add feature"}
-	if dir != p.cwd {
-		next = append([]string{"cd " + p.rel(dir)}, next...)
-	}
+	envFile := p.rel(filepath.Join(dir, ".env"))
+	next := []string{"cp " + p.rel(filepath.Join(dir, ".example.env")) + " " + envFile + " (fill it in)", "just run " + name, "ts add feature"}
 	if slices.Contains(parts, "cloudflare") {
-		next = append(next, "pnpm install, for the Worker in cloudflare/")
+		next[2] = "pnpm install, for the Worker in " + p.rel(filepath.Join(dir, layout.CloudflareDir)) + "/"
 	}
 	changes := []change{{"+", dir + "/", backendNote(parts)}}
 	if p.ws != nil {
@@ -196,7 +196,7 @@ func (p *place) newBackendOp(dir, name, module, kit string, parts []string) op {
 			change{"~", filepath.Join(p.ws.Root, "go.work"), "use ./" + filepath.ToSlash(p.relTo(p.ws.Root, dir))},
 			change{"~", filepath.Join(p.ws.Root, scaffold.ComposeFile), compose})
 	}
-	return op{title: "new backend " + name, changes: changes, keep: keep, run: p.backendRun(dir, name, module, kit, parts), next: next}
+	return op{title: "new backend " + name, changes: changes, keep: keep, run: p.backendRun(dir, name, module, kit, parts), next: next, more: "env"}
 }
 
 func (p *place) relTo(base, path string) string {
@@ -331,24 +331,19 @@ func featureOp(root, name string, info *scaffold.Info) op {
 			return generate(ctx, root)
 		},
 		later: func() []string {
-			next := []string{
-				fmt.Sprintf("define %s fields in %s", modelType, relOr(root, modelsPath)),
-			}
 			if info.Parts.DB {
-				next = append(next,
-					fmt.Sprintf("write the table migration in %s and SQL queries in %s", relOr(root, actualMigPath), relOr(root, queriesPath)),
-					fmt.Sprintf("add storage methods in %s and %s", relOr(root, portsPath), relOr(root, repoPath)),
-					"run ts gen (after editing queries/spec), then ts add route "+name,
-					"see ts help models|migrations|queries|ports|repo for examples",
-				)
-			} else {
-				next = append(next,
-					"ts add route "+name,
-					"see ts help models for examples",
-				)
+				return []string{
+					"write the table in " + relOr(root, actualMigPath),
+					"a query in " + relOr(root, queriesPath) + ", ts gen",
+					"ts add route " + name,
+				}
 			}
-			return next
+			return []string{
+				fmt.Sprintf("add %s's fields in %s", modelType, relOr(root, modelsPath)),
+				"ts add route " + name,
+			}
 		},
+		more: "workflow",
 	}
 }
 
@@ -616,6 +611,7 @@ func routeOp(root string, a *prompt.Answers, info *scaffold.Info) op {
 			return append(slices.Clone(notes), emptyModelNotes(root, r.Feature, r, autoStubbed)...)
 		},
 	}
+	o.more = "operations"
 	o.done = func() string {
 		if stubbed {
 			return r.Method + " " + r.Path + " answers 501 Not Implemented until you write it:"
@@ -697,7 +693,8 @@ func problemOp(root string, a *prompt.Answers) op {
 				return err
 			})
 		},
-		next: []string{"return " + p.Error + " from the service, and list " + p.Slug + " in the operation's x-problems"},
+		next: []string{"return " + p.Error + " from the operation", "ts gen --fix lists " + p.Slug + " in its x-problems"},
+		more: "problems",
 	}
 }
 
@@ -732,12 +729,13 @@ func partsOp(root string, parts []string) op {
 		}
 		return generate(ctx, root)
 	}
+	o.more = "parts"
 	o.later = func() []string {
 		var next []string
 		if slices.Contains(parts, "db") {
 			next = append(next,
-				fmt.Sprintf("copy the new Postgres vars from %s into %s", relOr(root, filepath.Join(root, ".example.env")), relOr(root, filepath.Join(root, ".env"))),
-				"ts add migration (or ts add feature)",
+				fmt.Sprintf("copy the new Postgres variables from %s into %s", relOr(root, filepath.Join(root, ".example.env")), relOr(root, filepath.Join(root, ".env"))),
+				"ts add feature (or ts add migration)",
 			)
 		}
 		if slices.Contains(parts, "cloudflare") {
@@ -749,6 +747,36 @@ func partsOp(root string, parts []string) op {
 		return next
 	}
 	return o
+}
+
+// nextLines is what's printed after an op: one highlighted next step, at
+// most two dim follow-ups, and where to find the rest (ts status, a help
+// topic). An op that says something of its own (done) lists next under it.
+func nextLines(o op, next []string) []string {
+	var out []string
+	head := ""
+	if o.done != nil {
+		head = o.done()
+	}
+	switch {
+	case head != "":
+		out = append(out, prompt.Green("Done.")+" "+head)
+		for _, n := range next {
+			out = append(out, "  "+prompt.Orange(n))
+		}
+	case len(next) > 0:
+		out = append(out, prompt.Green("Done.")+" Next: "+prompt.Orange(next[0]))
+		if then := next[1:min(3, len(next))]; len(then) > 0 {
+			out = append(out, "  "+prompt.Dim("then:  "+strings.Join(then, ", ")))
+		}
+	default:
+		out = append(out, prompt.Green("Done."))
+	}
+	more := "ts status"
+	if o.more != "" {
+		more += " · ts help " + o.more
+	}
+	return append(out, "  "+prompt.Dim("more:  "+more))
 }
 
 // execute runs the ops behind spinners. On Ctrl+C or a failure it puts
@@ -807,19 +835,13 @@ func execute(ops []op) error {
 	if last.later != nil {
 		next = last.later()
 	}
-	if len(ops) > 1 && len(ops[0].next) > 0 && strings.HasPrefix(ops[0].next[0], "cd ") {
-		next = append([]string{ops[0].next[0]}, next...)
+	if len(ops) > 1 && len(ops[0].next) > 0 && strings.HasPrefix(ops[0].next[0], "cd ") && (len(next) == 0 || !strings.HasPrefix(next[0], "cd ")) {
+		cd, _, _ := strings.Cut(ops[0].next[0], " and ")
+		next = append([]string{cd}, next...)
 	}
 	fmt.Fprintln(os.Stderr)
-	head := "Next:"
-	if last.done != nil {
-		if d := last.done(); d != "" {
-			head = d
-		}
-	}
-	fmt.Fprintln(os.Stderr, prompt.Green("Done.")+" "+head)
-	for _, n := range next {
-		fmt.Fprintln(os.Stderr, "  "+prompt.Orange(n))
+	for _, l := range nextLines(last, next) {
+		fmt.Fprintln(os.Stderr, l)
 	}
 	return nil
 }
