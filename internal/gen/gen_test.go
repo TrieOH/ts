@@ -2,6 +2,7 @@ package gen
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -118,5 +119,28 @@ func TestHasQueriesAtColumnOne(t *testing.T) {
 	found, err := hasQueries(root)
 	if err != nil || !found {
 		t.Fatalf("hasQueries = %v, %v; want true, nil", found, err)
+	}
+}
+
+func TestQueriesChecksMigrationsWithoutQueries(t *testing.T) {
+	if _, err := exec.LookPath("sqlc"); err != nil {
+		t.Skip("needs sqlc on PATH")
+	}
+	root := t.TempDir()
+	write(t, filepath.Join(root, layout.SQLCFile), "version: \"2\"\n")
+	write(t, filepath.Join(root, layout.QueriesDir, "todos.sql"), "-- nothing yet\n")
+	write(t, filepath.Join(root, layout.MigrationsDir, "001_create_todos.sql"), "-- +goose Up\nCREATE TABLE todos (id UUID PRIMARY KEY,, title TEXT);\n-- +goose Down\nDROP TABLE todos;\n")
+	err := queries(t.Context(), root)
+	if err == nil || !strings.Contains(err.Error(), filepath.Join(layout.MigrationsDir, "001_create_todos.sql")) {
+		t.Fatalf("broken migration and no queries: want an error naming the migration, got %v", err)
+	}
+	if strings.Contains(err.Error(), root) {
+		t.Errorf("error should name the migration relative to the backend: %v", err)
+	}
+
+	write(t, filepath.Join(root, layout.MigrationsDir, "001_create_todos.sql"), "-- +goose Up\nCREATE TABLE todos (id UUID PRIMARY KEY, title TEXT);\n-- +goose Down\nDROP TABLE todos;\n")
+	err = queries(t.Context(), root)
+	if err != nil {
+		t.Fatalf("valid migration and no queries: %v", err)
 	}
 }

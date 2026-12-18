@@ -161,6 +161,13 @@ func scaffoldAll(t *testing.T, tsBin string) {
 	ts := func(args ...string) { run(t, backend, tsBin, append(args, "-y")...) }
 
 	ts("add", "feature", "widgets")
+	// ts gen parses the migrations with sqlc, so the table comes first.
+	write(t, filepath.Join(backend, "db", "migrations", "001_create_widgets.sql"), `-- +goose Up
+CREATE TABLE widgets (id UUID PRIMARY KEY DEFAULT gen_random_uuid());
+
+-- +goose Down
+DROP TABLE widgets;
+`)
 	ts("add", "migration", "widget_names")
 	migrations, err := filepath.Glob(filepath.Join(backend, "db", "migrations", "*_widget_names.sql"))
 	if err != nil || len(migrations) != 1 {
