@@ -30,6 +30,7 @@ type op struct {
 	run     func(ctx context.Context) error
 	next    []string
 	later   func() []string // next, when it depends on what happened
+	done    func() string   // what to say after "Done.", instead of "Next:"
 	notes   func() []string // printed after, like a part's lines to paste by hand
 }
 
@@ -614,9 +615,15 @@ func routeOp(root string, a *prompt.Answers, info *scaffold.Info) op {
 			return append(slices.Clone(notes), emptyModelNotes(root, r.Feature, r, autoStubbed)...)
 		},
 	}
+	o.done = func() string {
+		if stubbed {
+			return r.Method + " " + r.Path + " answers 501 Not Implemented until you write it:"
+		}
+		return ""
+	}
 	o.later = func() []string {
 		if stubbed {
-			return []string{"write " + exported(r.Op) + " in " + relOr(root, ops)}
+			return []string{relOr(root, ops) + "  " + exported(r.Op)}
 		}
 		return []string{"list what " + exported(r.Op) + " answers in its x-problems"}
 	}
@@ -797,7 +804,13 @@ func execute(ops []op) error {
 		next = append([]string{ops[0].next[0]}, next...)
 	}
 	fmt.Fprintln(os.Stderr)
-	fmt.Fprintln(os.Stderr, prompt.Green("Done.")+" Next:")
+	head := "Next:"
+	if last.done != nil {
+		if d := last.done(); d != "" {
+			head = d
+		}
+	}
+	fmt.Fprintln(os.Stderr, prompt.Green("Done.")+" "+head)
 	for _, n := range next {
 		fmt.Fprintln(os.Stderr, "  "+prompt.Orange(n))
 	}

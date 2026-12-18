@@ -131,10 +131,10 @@ func (w *world) stub(fp *featPkg, name string) (stub, error) {
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "\n// %s is a stub written by ts add route: it answers 501 until you write it.\n", name)
-	// The parameters go unused until it's written; nolintlint flags the
-	// directive once they're used, so it doesn't outlive the stub.
-	fmt.Fprintf(&b, "func (o *Operations) %s(%s) %s { //nolint:revive // a stub until written\n", name, strings.Join(params, ", "), results)
+	fmt.Fprintf(&b, "\n// %s%s\n", name, stubDocSuffix)
+	// The parameters go unused until it's written; ts clean strips the
+	// directive and the doc line once it is.
+	fmt.Fprintf(&b, "func (o *Operations) %s(%s) %s { %s\n", name, strings.Join(params, ", "), results, stubNolint)
 	fmt.Fprintf(&b, "\treturn %sfmt.Errorf(\"operations.%s: %%w\", httpserver.ErrNotImplemented)\n}\n", ret, name)
 	g.imps["context"] = "context"
 	g.imps["fmt"] = "fmt"

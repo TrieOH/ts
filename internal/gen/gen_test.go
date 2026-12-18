@@ -144,3 +144,23 @@ func TestQueriesChecksMigrationsWithoutQueries(t *testing.T) {
 		t.Fatalf("valid migration and no queries: %v", err)
 	}
 }
+
+func TestNoticesStubs(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "go.mod"), "module m\n")
+	write(t, filepath.Join(root, layout.FeaturesDir, "todos", "operations.go"), `package todos
+
+func (o *Operations) CreateTodo() error { return fmt.Errorf("x: %w", httpserver.ErrNotImplemented) }
+func (o *Operations) ListTodos() error { return fmt.Errorf("x: %w", httpserver.ErrNotImplemented) }
+`)
+	var got []string
+	Notice = func(s string) { got = append(got, s) }
+	defer func() { Notice = func(string) {} }()
+	err := notices(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || !strings.Contains(got[0], "2 operations still answer 501: todos.CreateTodo, todos.ListTodos") {
+		t.Errorf("notices = %q", got)
+	}
+}
