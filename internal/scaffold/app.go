@@ -21,7 +21,7 @@ import (
 
 // DefaultKitVersion is the published version of KitModule used when no local
 // kit checkout is configured.
-const DefaultKitVersion = "v0.1.0"
+const DefaultKitVersion = "v0.2.0"
 
 var goVersionPattern = regexp.MustCompile(`^\d+\.\d+(\.\d+)?$`)
 

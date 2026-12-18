@@ -3,7 +3,7 @@ module github.com/TrieOH/ts
 go 1.27.5
 
 require (
-	github.com/TrieOH/ts/kit v0.1.0
+	github.com/TrieOH/ts/kit v0.2.0
 	github.com/getkin/kin-openapi v0.153.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/oapi-codegen/oapi-codegen/v2 v2.9.0

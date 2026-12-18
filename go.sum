@@ -2,6 +2,8 @@ github.com/MintzyG/problematic v1.1.0 h1:QLCjIOoL4unwDFzSfExLAlML88vxv9VHsCCKO0Q
 github.com/MintzyG/problematic v1.1.0/go.mod h1:k1uy9WZxSNVwb8h6+2Wj4jG9knn2/nHLcgD9WLXVNow=
 github.com/TrieOH/ts/kit v0.1.0 h1:GqkcIvd/Fh4U/xz36wwTCOPM5/DKzDA2X+sQwCrJB7c=
 github.com/TrieOH/ts/kit v0.1.0/go.mod h1:zLyEvpY3ka5zxOMSQY0eiw+mz58gzZC/1a5Zr5LFg8U=
+github.com/TrieOH/ts/kit v0.2.0 h1:BbBdYZMSuFWY293eEBHLuJFQJwDNsyUxKNXNGQdbVBo=
+github.com/TrieOH/ts/kit v0.2.0/go.mod h1:zLyEvpY3ka5zxOMSQY0eiw+mz58gzZC/1a5Zr5LFg8U=
 github.com/cenkalti/backoff/v7 v7.0.3 h1:oJlXCmDgfNcGYViwioz1cZ1kHebejP4OLfJ/gqMQVWA=
 github.com/cenkalti/backoff/v7 v7.0.3/go.mod h1:qcKBGwsu4hpxHtQ8tWYsQ+ifzx2+sS+Xx/3jfe30lI8=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
