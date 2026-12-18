@@ -72,3 +72,27 @@ func TestRequireRuntimeKeepsTheBackendsVersion(t *testing.T) {
 		t.Errorf("go.mod changed:\n%s", got)
 	}
 }
+
+func TestNoticesADirectGoogleUUID(t *testing.T) {
+	for _, c := range []struct {
+		gomod string
+		warn  bool
+	}{
+		{"module m\n\nrequire github.com/google/uuid v1.6.0\n", true},
+		{"module m\n\nrequire github.com/google/uuid v1.6.0 // indirect\n", false},
+		{"module m\n", false},
+	} {
+		root := t.TempDir()
+		write(t, filepath.Join(root, "go.mod"), c.gomod)
+		var got []string
+		Notice = func(s string) { got = append(got, s) }
+		err := notices(root)
+		Notice = func(string) {}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if warned := len(got) == 1 && strings.Contains(got[0], "standard library uuid"); warned != c.warn {
+			t.Errorf("%q: notices %q, want a uuid warning: %v", c.gomod, got, c.warn)
+		}
+	}
+}

@@ -536,7 +536,9 @@ func typeSchema(at func(int, string) string, ref func(string) string, t, imp str
 	case "bool":
 		return []string{at(0, "type: boolean")}
 	case "uuid.UUID":
-		return []string{at(0, "type: string"), at(0, "format: uuid")}
+		// Bound to the standard library's uuid: without x-go-type,
+		// oapi-codegen falls back to openapi_types.UUID (github.com/google/uuid).
+		return []string{at(0, "type: string"), at(0, "format: uuid"), at(0, "x-go-type: uuid.UUID"), at(0, "x-go-type-import:"), at(1, "path: uuid")}
 	case "time.Time":
 		return []string{at(0, "type: string"), at(0, "format: date-time")}
 	}

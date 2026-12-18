@@ -33,6 +33,10 @@ const (
 	chiModule          = "github.com/go-chi/chi/v5"
 )
 
+// Notice reports something worth fixing that doesn't fail gen. The CLI
+// replaces it to print a warning.
+var Notice = func(string) {}
+
 // Step runs each phase of generating, named as the tool that does it. The
 // CLI replaces it to show the phases behind spinners.
 var Step = func(_ string, fn func() error) error { return fn() }
@@ -58,7 +62,41 @@ func Backend(ctx context.Context, root string) error {
 	if err != nil {
 		return fmt.Errorf("problemgen check: %w", err)
 	}
+	return notices(root)
+}
+
+// notices reports what gen leaves alone but should be fixed.
+func notices(root string) error {
+	direct, err := requiresDirectly(root, googleUUID)
+	if err != nil {
+		return err
+	}
+	if direct {
+		Notice("go.mod requires " + googleUUID + " directly: use the standard library uuid package")
+	}
 	return nil
+}
+
+const googleUUID = "github.com/google/uuid"
+
+// requiresDirectly reports whether the Backend's go.mod requires module m
+// itself (not // indirect, through a dependency).
+func requiresDirectly(root, m string) (bool, error) {
+	path := filepath.Join(root, "go.mod")
+	data, err := os.ReadFile(path) //nolint:gosec // the Backend's own go.mod
+	if err != nil {
+		return false, err
+	}
+	mod, err := modfile.ParseLax(path, data, nil)
+	if err != nil {
+		return false, err
+	}
+	for _, r := range mod.Require {
+		if r.Mod.Path == m && !r.Indirect {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Prepare is Backend without its last step, problemgen check, which needs

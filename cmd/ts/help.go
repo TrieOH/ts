@@ -41,8 +41,7 @@ Example (models/tasks.go):
 
   import (
       "time"
-
-      "github.com/google/uuid"
+      "uuid" // the standard library's, not github.com/google/uuid
   )
 
   type Task struct {
@@ -113,7 +112,7 @@ Type overrides live in sqlc.yaml (e.g. mapping Postgres uuid to uuid.UUID):
   overrides:
     - db_type: "uuid"
       go_type:
-        import: "github.com/google/uuid"
+        import: "uuid"
         type: "UUID"`,
 	},
 	{
@@ -132,8 +131,7 @@ Example (ports/tasks.go):
 
   import (
       "context"
-
-      "github.com/google/uuid"
+      "uuid"
 
       "<module>/models"
   )

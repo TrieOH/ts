@@ -426,6 +426,7 @@ func genCmd(args []string, specOnly bool) error {
 	ctx, stop := interruptible()
 	defer stop()
 	gen.Step = func(name string, fn func() error) error { return prompt.Spin(ctx, name, fn) }
+	gen.Notice = func(s string) { fmt.Fprintln(os.Stderr, prompt.Yellow("⚠ "+s)) }
 	cwd, _ := os.Getwd()
 	for _, root := range roots {
 		name := layout.Name(root)

@@ -381,3 +381,12 @@ func TestUndeclaredScopeSuggestionPassesProblemgen(t *testing.T) {
 		t.Fatalf("problemgen.Run after declaring suggested scope: %v", err)
 	}
 }
+
+func TestUUIDBindsTheStandardLibrary(t *testing.T) {
+	at := func(d int, s string) string { return strings.Repeat("  ", d) + s }
+	got := strings.Join(typeSchema(at, nil, "uuid.UUID", ""), "\n")
+	want := "type: string\nformat: uuid\nx-go-type: uuid.UUID\nx-go-type-import:\n  path: uuid"
+	if got != want {
+		t.Errorf("uuid.UUID schema:\n%s\nwant:\n%s", got, want)
+	}
+}
