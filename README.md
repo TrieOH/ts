@@ -100,15 +100,20 @@ ts add                 # interactively toggle additional parts inside any backen
 | `ts add problem` | Declare a feature or shared RFC 9457 problem |
 | `ts add migration` | Add a numbered goose SQL migration in `db/migrations/` |
 | `ts add` | Enable additional parts (`problems`, `db`, `auth`, `jobs`, `email`, `cloudflare`) |
-| `ts gen` | Run `sqlc`, `problemgen`, `oapi-codegen`, `gluegen`, `strictmount`, and `problemgen check` |
-| `ts help [topic]` | Show command usage or a built-in topic guide |
+| `ts gen` | Run `sqlc`, `problemgen`, `oapi-codegen`, `gluegen`, `strictmount`, and `problemgen check`; `--fix` proposes the x-problems fixes as a diff |
+| `ts clean` | Strip the stub markers from operations you've written (shows a diff first) |
+| `ts help [topic]` | Show command usage, a command's page (`ts help add route`) or a built-in topic guide |
 | `ts version` | Print the installed `ts` version |
 
 ### Built-in Topic Guides
 
-Need an example of how a layer works? Run `ts help <topic>`:
+Every command has a page with its flags, what `ts` writes and what's left for you: `ts help add route`, or `ts add route --help`. Need an example of how a layer works? Run `ts help <topic>`:
 
 ```sh
+ts help workflow     # a feature end to end: migration, query, route, port, repo, run
+ts help env          # .env, compose, just run / migrate
+ts help routes       # spec shape, the list envelope, status codes, the 501 stub
+ts help features     # the vertical slice layout
 ts help models       # domain structs, JSON tags, and x-go-type binding
 ts help migrations   # goose Up/Down SQL migrations
 ts help queries      # sqlc query annotations & type overrides

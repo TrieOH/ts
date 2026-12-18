@@ -48,33 +48,23 @@ Every command asks for what's missing. Its arguments and flags become the
 answers' defaults; -y takes them without asking.
 
   ts                                   pick what to do from a menu
-  ts new app [dir]                     a repo with its first backend
-      --backend B  --module M  --kit K  --problems --db --auth --jobs --email --cloudflare
-  ts new backend [dir]                 a backend in this app, api/<name> by default
-      --name N  --module M  --kit K  --problems --db --auth --jobs --email --cloudflare
+  ts new app [dir]                     a repo (the app) with its first backend
+  ts new backend [dir]                 another backend in this app
   ts add feature [name]                a feature with no routes yet
   ts add route [feature] [METHOD] [path]
-      path: /widgets/{widget_id}, and ?name&other for query params
-      --op name  --description D  --body Schema|none  --response Schema|none
-      --one  --list (answers {items: [...]})  --optional (204 when there's nothing)
-      --status 200|201|202|204  --tag T
-      --param name=type[@import]       a path param's type
-      --query name=type[,required]     a query param (repeatable)
-      --security default|public|scheme[,scheme]  --scope S  --cache
-      types: string int int64 int32 float64 bool uuid.UUID time.Time []T,
-             schema:Name, param:SharedParam, or any Go type (with @import)
-  ts add problem [slug]
-      --status N  --title T  --detail TEXT  --error ErrX  --feature F
-      --shared (answer --error with the shared problem <slug>)  --constraint C
-  ts add migration [name]
-  ts add [part...]                     problems db auth jobs email cloudflare
-  ts gen [--spec-only] [dir...]        the backend you're in, or all below
-      --fix  propose the fixes for x-problems drift, show a diff, apply on yes
-  ts clean [dir...]                    strip stub markers from written operations (shows a diff first)
+                                       an operation, its stub and its handler
+  ts add problem [slug]                a problem, or an error a shared one answers
+  ts add migration [name]              the next goose migration
+  ts add [part...]                     turn parts on: problems db auth jobs email cloudflare
+  ts gen [--fix] [dir...]              generate the backend you're in, or all below
+  ts clean [dir...]                    strip stub markers from written operations
   ts version                           show ts's version
-  ts help [topic]                      this help, or a guide for a topic
+  ts help [topic|command]              this help, a guide, or a command's page
 
-  Topics: models, migrations, queries, ports, repo, operations, spec, problems, parts
+  ts help <command> (or ts <command> --help) shows its flags, what ts
+  writes and what's left for you, e.g. ts help add route.
+
+  Topics: workflow, env, routes, features, models, migrations, queries, ports, repo, operations, spec, problems, parts
 
   -y, --yes      never ask: take the arguments, flags and defaults; fail
                  when something required is missing. Without a terminal

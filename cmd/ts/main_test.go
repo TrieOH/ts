@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -942,7 +943,7 @@ func TestAddDBAndNewAppNextSteps(t *testing.T) {
 
 func TestHelpTopics(t *testing.T) {
 	t.Run("general help lists topics", func(t *testing.T) {
-		for _, args := range [][]string{{"help"}, {"--help"}, {"-h"}, {"add", "--help"}} {
+		for _, args := range [][]string{{"help"}, {"--help"}, {"-h"}} {
 			out, err := captureStdout(t, func() error { return runCLI(args) })
 			if err != nil {
 				t.Fatalf("runCLI(%v): %v", args, err)
@@ -969,6 +970,10 @@ func TestHelpTopics(t *testing.T) {
 			"spec":       "x-problems",
 			"problems":   "problemgen check",
 			"parts":      "cloudflare",
+			"workflow":   "ts gen --fix",
+			"env":        "just migrate",
+			"routes":     "{items: [...]}",
+			"features":   "vertical",
 		}
 		for topic, want := range wantSnippets {
 			for _, args := range [][]string{{"help", topic}, {"--help", topic}, {"-h", topic}} {
@@ -997,6 +1002,9 @@ func TestHelpTopicAliasesAndErrors(t *testing.T) {
 			"problem":   "problems",
 			"part":      "parts",
 			"Models":    "models",
+			"route":     "routes",
+			"feature":   "features",
+			"run":       "env",
 		}
 		for alias, canonical := range aliases {
 			got, err := captureStdout(t, func() error { return runCLI([]string{"help", alias}) })
@@ -1029,4 +1037,68 @@ func TestHelpTopicAliasesAndErrors(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestHelpCommandPages(t *testing.T) {
+	for _, args := range [][]string{
+		{"help", "add", "route"}, {"add", "route", "--help"}, {"add", "route", "-h"},
+		{"add", "route", "help"}, {"add", "route", "todos", "GET", "/x", "--help"},
+	} {
+		out, err := captureStdout(t, func() error { return runCLI(args) })
+		if err != nil {
+			t.Fatalf("runCLI(%v): %v", args, err)
+		}
+		for _, want := range []string{"ts add route", "ts writes:", "You write:", "--response", "answers 501"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("runCLI(%v) lacks %q:\n%s", args, want, out)
+			}
+		}
+	}
+	for _, args := range [][]string{{"add", "help"}, {"help", "add"}, {"add", "--help"}} {
+		out, err := captureStdout(t, func() error { return runCLI(args) })
+		if err != nil {
+			t.Fatalf("runCLI(%v): %v", args, err)
+		}
+		if !strings.Contains(out, "ts add route") || !strings.Contains(out, "ts add feature") {
+			t.Errorf("runCLI(%v) should list the add commands:\n%s", args, out)
+		}
+	}
+	_, err := captureStdout(t, func() error { return runCLI([]string{"help", "rotues"}) })
+	if err == nil || !strings.Contains(err.Error(), "did you mean: ts help routes?") {
+		t.Errorf("help rotues: %v, want a suggestion", err)
+	}
+}
+
+// Every command in the README's command table has a help page.
+func TestEveryCommandHasAHelpPage(t *testing.T) {
+	readme, err := os.ReadFile("../../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := regexp.MustCompile("(?m)^\\| `ts ([a-z ]+?)(?: \\[[^`]*)?` \\|")
+	n := 0
+	for _, m := range row.FindAllStringSubmatch(string(readme), -1) {
+		n++
+		words := strings.Fields(m[1])
+		if _, ok := lookupCommand(words); ok {
+			continue
+		}
+		if _, ok := lookupHelpTopic(m[1]); ok {
+			continue
+		}
+		if len(words) == 1 {
+			if _, ok := groupPage(words[0]); ok {
+				continue
+			}
+		}
+		t.Errorf("README lists ts %s, which has no help page", m[1])
+	}
+	if n < 5 {
+		t.Fatalf("found %d commands in the README's table; is the pattern stale?", n)
+	}
+	for _, c := range commands {
+		if c.path != "help" && c.page() == "" {
+			t.Errorf("ts %s has an empty page", c.path)
+		}
+	}
 }
