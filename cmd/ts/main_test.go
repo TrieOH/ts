@@ -1102,3 +1102,23 @@ func TestEveryCommandHasAHelpPage(t *testing.T) {
 		}
 	}
 }
+
+func TestFlagSuggestions(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"add", "route", "x", "GET", "/x", "--", "op", "listX", "-y"}, `unknown flag "--" — did you mean --op? (no space after --)`},
+		{[]string{"add", "route", "x", "GET", "/x", "--oop", "a"}, "unknown flag --oop — did you mean --op?"},
+		{[]string{"add", "route", "x", "GET", "/x", "--respnse", "X"}, "did you mean --response?"},
+		{[]string{"add", "feature", "x", "--status", "200", "-y"}, "--status isn't a flag of ts add feature; see ts help add feature"},
+		{[]string{"new", "app", "x", "--op", "y", "-y"}, "--op isn't a flag of ts new app"},
+		{[]string{"gen", "--zzzzzz"}, "unknown flag --zzzzzz; see ts help"},
+		{[]string{"add", "x", "--"}, "unknown flag --; see ts help"},
+	} {
+		err := runCLI(c.args)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("ts %s: %v, want %q", strings.Join(c.args, " "), err, c.want)
+		}
+	}
+}

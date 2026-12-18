@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -165,6 +166,19 @@ var commands = []command{
 	},
 	{path: "version", summary: "show ts's version"},
 	{path: "help", args: "[topic|command]", summary: "this help, a guide, or a command's page"},
+}
+
+var flagName = regexp.MustCompile(`--([a-z][a-z-]*)`)
+
+// flagNames are the flags c takes, read from its page.
+func (c command) flagNames() []string {
+	var out []string
+	for _, l := range c.flags {
+		for _, m := range flagName.FindAllStringSubmatch(l, -1) {
+			out = append(out, m[1])
+		}
+	}
+	return out
 }
 
 // lookupCommand is the command whose path the words start with, longest

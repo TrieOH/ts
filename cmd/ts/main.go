@@ -105,6 +105,7 @@ type cli struct {
 	bools   map[string]bool
 	yes     bool
 	verbose bool
+	given   []string // the --flags given, by name
 }
 
 var (
@@ -126,8 +127,14 @@ func parse(args []string) (*cli, error) {
 			c.bools["help"] = true
 		case a == "-v" || a == "--version":
 			c.bools["version"] = true
+		case a == "--":
+			if i+1 < len(args) && knownFlag(args[i+1]) {
+				return nil, fmt.Errorf("unknown flag \"--\" — did you mean --%s? (no space after --)", args[i+1])
+			}
+			return nil, errors.New("unknown flag --; see ts help")
 		case strings.HasPrefix(a, "--"):
 			name, v, hasValue := strings.Cut(a[2:], "=")
+			c.given = append(c.given, name)
 			switch {
 			case slices.Contains(switches, name):
 				c.bools[name] = true
@@ -145,6 +152,9 @@ func parse(args []string) (*cli, error) {
 					c.flags[name] = v
 				}
 			default:
+				if s, ok := closest(name, allFlags()); ok {
+					return nil, fmt.Errorf("unknown flag --%s — did you mean --%s?", name, s)
+				}
 				return nil, fmt.Errorf("unknown flag --%s; see ts help", name)
 			}
 		case strings.HasPrefix(a, "-") && a != "-":
@@ -154,6 +164,29 @@ func parse(args []string) (*cli, error) {
 		}
 	}
 	return c, nil
+}
+
+// knownFlag reports whether name is one of ts's flags, without its dashes.
+func knownFlag(name string) bool { return slices.Contains(allFlags(), name) }
+
+func allFlags() []string {
+	return slices.Concat(valued, repeated, switches, []string{"yes", "verbose", "help", "version"})
+}
+
+// checkFlags refuses a flag the command doesn't take, naming its page.
+func (c *cli) checkFlags() error {
+	cmd, ok := lookupCommand(c.pos)
+	if !ok {
+		return nil
+	}
+	takes := cmd.flagNames()
+	for _, f := range c.given {
+		if slices.Contains([]string{"yes", "verbose", "help", "version"}, f) || slices.Contains(takes, f) {
+			continue
+		}
+		return fmt.Errorf("--%s isn't a flag of ts %s; see ts help %s", f, cmd.path, cmd.path)
+	}
+	return nil
 }
 
 func (c *cli) arg(i int) any {
@@ -192,6 +225,10 @@ func runCLI(args []string) error {
 	prompt.Verbose = c.verbose
 	if topic, isHelp := helpTopicArg(args, c); isHelp {
 		return runHelp(topic)
+	}
+	err = c.checkFlags()
+	if err != nil {
+		return err
 	}
 	if c.bools["version"] || c.arg(0) == "version" {
 		fmt.Println("ts " + tsVersion())
