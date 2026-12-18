@@ -24,6 +24,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -41,6 +42,7 @@ import (
 	"github.com/TrieOH/ts/internal/prompt"
 	"github.com/TrieOH/ts/internal/runlog"
 	"github.com/TrieOH/ts/internal/scaffold"
+	"github.com/TrieOH/ts/internal/status"
 )
 
 const usage = `usage: ts [command] [args] [flags]
@@ -59,6 +61,7 @@ answers' defaults; -y takes them without asking.
   ts add [part...]                     turn parts on: problems db auth jobs email cloudflare
   ts gen [--fix] [dir...]              generate the backend you're in, or all below
   ts clean [dir...]                    strip stub markers from written operations
+  ts status [--json] [dir...]          what's left or wrong in this app (read-only)
   ts log [-n N] [--path]               ts's log of the latest run here (answers, tools' output, errors)
   ts version                           show ts's version
   ts help [topic|command]              this help, a guide, or a command's page
@@ -161,7 +164,7 @@ type cli struct {
 var (
 	valued   = []string{"module", "kit", "backend", "name", "op", "body", "response", "status", "title", "description", "error", "detail", "feature", "scope", "security", "tag", "n"}
 	repeated = []string{"param", "query", "constraint"}
-	switches = append([]string{"spec-only", "fix", "shared", "one", "list", "optional", "cache", "path"}, scaffold.PartNames...)
+	switches = append([]string{"spec-only", "fix", "shared", "one", "list", "optional", "cache", "path", "json"}, scaffold.PartNames...)
 )
 
 func parse(args []string) (*cli, error) {
@@ -312,6 +315,15 @@ func runCLI(args []string) error {
 			return genFixCmd(c.pos[1:], c.yes)
 		}
 		return genCmd(c.pos[1:], c.bools["spec-only"])
+	}
+	if c.arg(0) == "status" {
+		if len(c.pos) == 1 {
+			err = p.allowed(flowGen)
+			if err != nil {
+				return err
+			}
+		}
+		return statusCmd(c.pos[1:], c.bools["json"], p.app)
 	}
 	if c.arg(0) == "clean" {
 		if len(c.pos) == 1 {
@@ -622,6 +634,49 @@ func genFixCmd(args []string, yes bool) error {
 		return err
 	}
 	return genCmd(fixed, false)
+}
+
+// statusCmd reports what's left or wrong in each backend gen would run on:
+// read-only, grouped per backend, with the command that fixes each finding.
+func statusCmd(args []string, asJSON bool, app string) error {
+	roots, err := backends(args)
+	if err != nil {
+		return err
+	}
+	ctx, stop := interruptible()
+	defer stop()
+	r := status.Check(ctx, roots, status.Options{App: app, TSVersion: tsVersion(), Database: true})
+	if asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(r)
+	}
+	cwd, _ := os.Getwd()
+	if len(r.Tools) > 0 {
+		fmt.Println(prompt.Bold("tools"))
+		printFindings(r.Tools)
+	}
+	for _, b := range r.Backends {
+		fmt.Println(prompt.Bold(b.Name) + "  " + prompt.Dim(rel(cwd, b.Dir)))
+		if len(b.Findings) == 0 {
+			fmt.Println("  " + prompt.Green("✔") + " nothing left to do")
+		}
+		printFindings(b.Findings)
+		for _, s := range b.Skipped {
+			fmt.Println("  " + prompt.Dim("– skipped "+s))
+		}
+	}
+	return nil
+}
+
+func printFindings(fs []status.Finding) {
+	for _, f := range fs {
+		l := "  " + prompt.Yellow("⚠") + " " + f.What
+		if f.Fix != "" {
+			l += prompt.Dim(" → " + f.Fix)
+		}
+		fmt.Println(l)
+	}
 }
 
 // logCmd prints the latest run's log in this project (or the last n), or

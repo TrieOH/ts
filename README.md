@@ -102,6 +102,8 @@ ts add                 # interactively toggle additional parts inside any backen
 | `ts add` | Enable additional parts (`problems`, `db`, `auth`, `jobs`, `email`, `cloudflare`) |
 | `ts gen` | Run `sqlc`, `problemgen`, `oapi-codegen`, `gluegen`, `strictmount`, and `problemgen check`; `--fix` proposes the x-problems fixes as a diff |
 | `ts clean` | Strip the stub markers from operations you've written (shows a diff first) |
+| `ts status` | What's left or wrong in the app: stubs, unused queries, unmapped constraints, pending migrations, `.env`, tools (read-only; `--json` for CI) |
+| `ts log` | `ts`'s own log of the latest run here: answers, the tools' full output, the error (kept in `~/.local/state/ts`) |
 | `ts help [topic]` | Show command usage, a command's page (`ts help add route`) or a built-in topic guide |
 | `ts version` | Print the installed `ts` version |
 

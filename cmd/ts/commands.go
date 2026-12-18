@@ -165,6 +165,12 @@ var commands = []command{
 		examples: []string{"ts clean"},
 	},
 	{
+		path: "status", args: "[dir...]", summary: "what's left or wrong in this app: read-only, fast, per backend",
+		flags:    []string{"--json   the report as JSON, for CI"},
+		writes:   []string{"nothing. It reports operations that still answer 501, stub markers left, queries nothing calls, constraints no problem maps (a violation answers 500), migrations the database hasn't applied (when it's reachable), empty models, migrations and query files, a .env missing variables, missing tools or ones off their tools.versions pin, and a running ts other than the one the backend pins; with the command that fixes each"},
+		examples: []string{"ts status", "ts status --json"},
+	},
+	{
 		path: "log", summary: "ts's own log of the latest run in this app (or the last N)",
 		flags: []string{
 			"-n N, --n N   the last N runs",
