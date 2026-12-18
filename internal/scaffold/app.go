@@ -15,6 +15,8 @@ import (
 	"text/template"
 
 	"golang.org/x/mod/modfile"
+
+	"github.com/TrieOH/ts/internal/layout"
 )
 
 // DefaultKitVersion is the published version of KitModule used when no local
@@ -58,20 +60,7 @@ type appData struct {
 // FindApp walks up from dir to the app around it: the first folder with
 // both the go.work and the justfile ts new app writes. An app is the outer
 // structure of every repo ts makes, even one with a single backend.
-func FindApp(dir string) (string, bool) {
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return "", false
-	}
-	for d := abs; ; d = filepath.Dir(d) {
-		if exists(filepath.Join(d, "go.work")) && exists(filepath.Join(d, "justfile")) {
-			return d, true
-		}
-		if filepath.Dir(d) == d {
-			return "", false
-		}
-	}
-}
+func FindApp(dir string) (string, bool) { return layout.FindApp(dir) }
 
 // FindKit finds a local kit checkout among the go.work modules around dir.
 func FindKit(dir string) (string, error) {

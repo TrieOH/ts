@@ -258,8 +258,8 @@ func (a *adder) db() error {
 		constraints = "problems.Constraints()"
 	}
 	err = a.editMain(func(e *goEdit) error {
-		e.imports = append(e.imports, KitModule+"/backend/postgres")
-		return e.module("postgres", "postgres.Module(cfg.Postgres, "+constraints+")")
+		e.imports = append(e.imports, KitModule+"/backend/postgres", a.d.Module+"/db")
+		return e.module("postgres", "postgres.Module(cfg.Postgres, "+constraints+", postgres.Migrations(\""+a.d.Name+"\", db.Migrations))")
 	})
 	if err != nil {
 		return err

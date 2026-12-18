@@ -217,3 +217,22 @@ func findWorkRoot(dir string) string {
 		}
 	}
 }
+
+// FindApp walks up from dir to the app around it: the first folder with
+// both a go.work and a justfile, which ts new app writes.
+func FindApp(dir string) (string, bool) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", false
+	}
+	for d := abs; ; d = filepath.Dir(d) {
+		_, workErr := os.Stat(filepath.Join(d, "go.work"))
+		_, justErr := os.Stat(filepath.Join(d, "justfile"))
+		if workErr == nil && justErr == nil {
+			return d, true
+		}
+		if filepath.Dir(d) == d {
+			return "", false
+		}
+	}
+}

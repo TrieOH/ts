@@ -92,7 +92,8 @@ func TestNoticesADirectGoogleUUID(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if warned := len(got) == 1 && strings.Contains(got[0], "standard library uuid"); warned != c.warn {
+		warned := len(got) == 1 && strings.Contains(got[0], "standard library uuid")
+		if warned != c.warn {
 			t.Errorf("%q: notices %q, want a uuid warning: %v", c.gomod, got, c.warn)
 		}
 	}
@@ -123,14 +124,15 @@ func TestHasQueriesAtColumnOne(t *testing.T) {
 }
 
 func TestQueriesChecksMigrationsWithoutQueries(t *testing.T) {
-	if _, err := exec.LookPath("sqlc"); err != nil {
+	_, err := exec.LookPath("sqlc")
+	if err != nil {
 		t.Skip("needs sqlc on PATH")
 	}
 	root := t.TempDir()
 	write(t, filepath.Join(root, layout.SQLCFile), "version: \"2\"\n")
 	write(t, filepath.Join(root, layout.QueriesDir, "todos.sql"), "-- nothing yet\n")
 	write(t, filepath.Join(root, layout.MigrationsDir, "001_create_todos.sql"), "-- +goose Up\nCREATE TABLE todos (id UUID PRIMARY KEY,, title TEXT);\n-- +goose Down\nDROP TABLE todos;\n")
-	err := queries(t.Context(), root)
+	err = queries(t.Context(), root)
 	if err == nil || !strings.Contains(err.Error(), filepath.Join(layout.MigrationsDir, "001_create_todos.sql")) {
 		t.Fatalf("broken migration and no queries: want an error naming the migration, got %v", err)
 	}
@@ -162,5 +164,27 @@ func (o *Operations) ListTodos() error { return fmt.Errorf("x: %w", httpserver.E
 	}
 	if len(got) != 1 || !strings.Contains(got[0], "2 operations still answer 501: todos.CreateTodo, todos.ListTodos") {
 		t.Errorf("notices = %q", got)
+	}
+}
+
+func TestNewMigrationsHint(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	root := filepath.Join(t.TempDir(), "todo")
+	write(t, filepath.Join(root, layout.MigrationsDir, "001_create_todos.sql"), "")
+	var got []string
+	Notice = func(s string) { got = append(got, s) }
+	defer func() { Notice = func(string) {} }()
+	newMigrationsHint(root)
+	if len(got) != 0 {
+		t.Fatalf("the first gen only records: %q", got)
+	}
+	write(t, filepath.Join(root, layout.MigrationsDir, "002_add_todo_details.sql"), "")
+	newMigrationsHint(root)
+	if len(got) != 1 || got[0] != "new migration 002_add_todo_details.sql — run: just migrate todo" {
+		t.Errorf("hint = %q", got)
+	}
+	newMigrationsHint(root)
+	if len(got) != 1 {
+		t.Errorf("a migration is new only once: %q", got)
 	}
 }

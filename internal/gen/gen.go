@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"golang.org/x/mod/modfile"
@@ -92,6 +93,7 @@ func notices(root string) error {
 		}
 		Notice(fmt.Sprintf("%d %s stub markers — run ts clean", len(marked), noun))
 	}
+	newMigrationsHint(root)
 	direct, err := requiresDirectly(root, googleUUID)
 	if err != nil {
 		return err
@@ -103,6 +105,42 @@ func notices(root string) error {
 }
 
 const googleUUID = "github.com/google/uuid"
+
+// newMigrationsHint says which migrations showed up since the last ts gen,
+// which the database may not have yet. It remembers the ones it has seen
+// in the user state folder, never in the repo; the first gen only records.
+func newMigrationsHint(root string) {
+	files, err := filepath.Glob(filepath.Join(root, layout.MigrationsDir, "*.sql"))
+	if err != nil || len(files) == 0 {
+		return
+	}
+	project := root
+	if app, ok := layout.FindApp(root); ok {
+		project = app
+	}
+	dir, err := runlog.ProjectDir(project)
+	if err != nil {
+		return
+	}
+	name := layout.Name(root)
+	seenFile := filepath.Join(dir, "migrations", name+".txt")
+	raw, readErr := os.ReadFile(seenFile) //nolint:gosec // ts's own state
+	seen := strings.Fields(string(raw))
+	var current, fresh []string
+	for _, f := range files {
+		base := filepath.Base(f)
+		current = append(current, base)
+		if readErr == nil && !slices.Contains(seen, base) {
+			fresh = append(fresh, base)
+		}
+	}
+	if len(fresh) > 0 {
+		Notice("new migration " + strings.Join(fresh, ", ") + " — run: just migrate " + name)
+	}
+	if os.MkdirAll(filepath.Dir(seenFile), 0o700) == nil {
+		_ = os.WriteFile(seenFile, []byte(strings.Join(current, "\n")+"\n"), 0o600)
+	}
+}
 
 // requiresDirectly reports whether the Backend's go.mod requires module m
 // itself (not // indirect, through a dependency).

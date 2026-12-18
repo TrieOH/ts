@@ -2,6 +2,9 @@ package main
 
 import (
 	spec "{{.Module}}"
+{{- if .DB}}
+	"{{.Module}}/db"
+{{- end}}
 	"{{.Module}}/internal/app"
 	"{{.Module}}/internal/config"
 {{- if .Problems}}
@@ -35,7 +38,7 @@ func main() {
 {{- if or .DB .Auth .Email .Jobs}}
 		Modules: []backend.Module{
 {{- if .DB}}
-			postgres.Module(cfg.Postgres, {{if .Problems}}problems.Constraints(){{else}}nil{{end}}),
+			postgres.Module(cfg.Postgres, {{if .Problems}}problems.Constraints(){{else}}nil{{end}}, postgres.Migrations("{{.Name}}", db.Migrations)),
 {{- end}}
 {{- if .Auth}}
 			identityx.Module(cfg.IdentityX),
