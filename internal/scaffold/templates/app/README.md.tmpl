@@ -7,8 +7,8 @@ Go Backends made with `ts`: each one is a folder in `api/`, starting with `api/[
 - Go, [just](https://just.systems) and Docker (with compose): `just run` starts each backend, and its Postgres, from `compose.yml`.
 - With the db part: [sqlc](https://sqlc.dev) for `just gen`.
 - With the cloudflare part: pnpm, for the Worker in `api/<name>/cloudflare`.
-[[- if .TSSrc]]
-- A ts checkout at `[[.TSSrc]]` (more below).
+[[- if .Kit]]
+- A ts checkout next to the kit at `[[.Kit]]` (more below).
 [[- end]]
 
 ## First run
@@ -24,15 +24,18 @@ just run [[.Backend]]
 
 | Command | What it does |
 | --- | --- |
-| `just gen` | Generates every Backend (sqlc, the bundled spec, the problems package, the bindings and their glue). Run it after changing a spec, a problems file or a query. |
+| `just gen [name...]` | Generates every backend, or the ones named (sqlc, the bundled spec, the problems package, the bindings and their glue). Run it after changing a spec, a problems file, a migration or a query. |
+| `just check [name...]` | What CI runs: `ts gen` with its x-problems check, `go vet` and `go test`. |
+| `just lint [name...]` | golangci-lint, the version pinned in `tools.versions`. |
 | `just run <name>` | Runs a backend in compose, its database started and migrated first. |
 | `just up` / `just down` | Starts / stops every backend in compose. |
 | `just db <name>` | Starts a backend's Postgres (`<name>-db`) and migrates it. |
 | `just migrate <name> [up\|status]` | Applies (or lists) a backend's migrations with goose, pinned in `tools.versions`. |
 | `just test` | Runs every Backend's Go tests. |
 | `just tidy` | Runs `go mod tidy` in every Backend. |
-| `just new-backend <name> [--db ...]` | Makes another Backend in `api/` (or at a custom path like `services/orders`). |
-| `just ts [args]` | Runs ts in the current folder. With no arguments it shows a menu; every command asks for what's missing, like `just ts add route` inside a Backend. `just ts help` lists the commands and their flags, and `-y` runs one without asking. |
+
+ts itself makes and changes the code: `ts new backend billing --db` for another backend, and inside one `ts add feature`, `ts add route` and the rest. Run with no arguments, it shows a menu; every command asks for what's missing, and `ts help` lists them. Each backend pins ts as a Go tool, so `go tool ts` runs the version this repo uses.
+
 
 ## Layout
 
@@ -45,7 +48,7 @@ just run [[.Backend]]
 
 ## Local kit checkout
 
-The kit and the ts command come from a local checkout: `go.work` uses the kit at `[[.Kit]]`, and `just ts` builds ts from `[[.TSSrc]]`. Each Backend's `go.mod` replaces the kit with the same folder. If you move this repo or the checkout, update the `use` line in `go.work`, `ts_src` in the `justfile` and the `replace` lines in each Backend's `go.mod`.
+The kit and ts come from a local checkout: `go.work` uses the kit at `[[.Kit]]`, and each backend's `go.mod` replaces the kit and ts with that checkout, so `go tool ts` runs the ts being worked on. If you move this repo or the checkout, update the `use` line in `go.work` and the `replace` lines in each backend's `go.mod`. Images don't build from a local checkout (it's outside the build context).
 [[- else]]
 - `go.work`: the workspace. It lists every Backend in this repo.
 [[- end]]

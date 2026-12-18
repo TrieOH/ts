@@ -72,7 +72,7 @@ func TestNewAppWritesAWorkspaceUsingTheKit(t *testing.T) {
 	}
 	for file, wants := range map[string][]string{
 		"go.work":    {"go 1.27.5\n", "use ../../ts/kit\n"},
-		"justfile":   {`ts_src := "../../ts"`, "`just run shopd`", `-o "{{justfile_directory()}}/.bin/ts" ./cmd/ts`},
+		"justfile":   {"`just run shopd`", "go tool ts gen"},
 		"README.md":  {"# Shop\n", "`api/shopd`", "`../../ts/kit`"},
 		".gitignore": {"api/*/internal/openapi/", "/.bin/"},
 	} {
@@ -152,12 +152,13 @@ func TestNewAppPublishedKitByDefault(t *testing.T) {
 	}
 
 	justfile := read(t, filepath.Join(app, "justfile"))
-	for _, want := range []string{"command -v ts", "github.com/TrieOH/ts/cmd/ts@latest", "api-spec.yml", `new-backend NAME *PARTS:`} {
+	for _, want := range []string{"api-spec.yml", "gen *SVCS:", "check *SVCS:", "lint *SVCS:", "go tool ts gen", "GOLANGCI_LINT_VERSION", "migrate SVC"} {
 		if !strings.Contains(justfile, want) {
 			t.Errorf("justfile lacks %q:\n%s", want, justfile)
 		}
 	}
-	for _, forbidden := range []string{"ts_src", "api/*/go.mod", `cd "api/{{SVC}}"`} {
+	// ts is the tool: the justfile has project verbs, never ts wrappers.
+	for _, forbidden := range []string{"ts_src", "api/*/go.mod", `cd "api/{{SVC}}"`, "\nts *ARGS:", "new-backend", "@latest", "just ts"} {
 		if strings.Contains(justfile, forbidden) {
 			t.Errorf("justfile should not contain %q:\n%s", forbidden, justfile)
 		}
@@ -323,11 +324,8 @@ func TestTemplatesPolish(t *testing.T) {
 		t.Fatal(err)
 	}
 	just := read(t, filepath.Join(appDir, "justfile"))
-	if strings.Contains(just, "# Backend. Arguments pass through") {
-		t.Errorf("justfile still has wrapped multi-line comment above ts recipe:\n%s", just)
-	}
-	if !strings.Contains(just, "# Run ts in the current folder, e.g. `just ts add feature widgets`.\n[no-cd]") {
-		t.Errorf("justfile ts recipe should have a single-line comment:\n%s", just)
+	if !strings.Contains(just, "# Generate every backend, or the ones named, e.g. `just gen shopd`.\ngen *SVCS:") {
+		t.Errorf("justfile gen recipe should have a single-line comment:\n%s", just)
 	}
 
 	ws, err := FindWorkspace(appDir)

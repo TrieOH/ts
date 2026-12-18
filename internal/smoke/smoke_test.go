@@ -246,7 +246,7 @@ func TestStubAnswers501(t *testing.T) {
 	}
 }
 
-// newApp makes a repo with ts new app, then works in it through its
+// newApp makes a repo with ts new app, then works in it with ts and its
 // justfile, as its README says to.
 func newApp(t *testing.T, tsBin string) {
 	t.Helper()
@@ -264,25 +264,37 @@ func newApp(t *testing.T, tsBin string) {
 			t.Errorf("ts new app didn't make %s: %v", p, err)
 		}
 	}
+	for _, p := range []string{"compose.yml", "tools.versions"} {
+		_, err := os.Stat(filepath.Join(app, p))
+		if err != nil {
+			t.Errorf("ts new app didn't make %s: %v", p, err)
+		}
+	}
+	// The pinned ts runs from the backend and from the app root.
+	run(t, backend, "go", "tool", "ts", "gen", ".")
 	_, err = exec.LookPath("just")
 	if err != nil {
 		t.Log("no just on PATH; skipping the justfile")
 		return
 	}
-	run(t, backend, "just", "ts", "add", "feature", "widgets", "-y")
-	run(t, backend, "just", "ts", "add", "route", "widgets", "GET", "/widgets/{widget_id}", "--response", "Widget", "-y")
-	// An argument with spaces and a ; reaches ts as one argument.
+	run(t, backend, tsBin, "add", "feature", "widgets", "-y")
+	run(t, backend, tsBin, "add", "route", "widgets", "GET", "/widgets/{widget_id}", "--response", "Widget", "-y")
 	detail := "this widget is sold out; pick another"
-	run(t, backend, "just", "ts", "add", "problem", "widget-sold-out", "--feature", "widgets", "--status", "409", "--detail", detail, "-y")
+	run(t, backend, tsBin, "add", "problem", "widget-sold-out", "--feature", "widgets", "--status", "409", "--detail", detail, "-y")
 	if spec := read(t, filepath.Join(backend, "internal", "features", "widgets", "spec.yml")); !strings.Contains(spec, detail) {
 		t.Errorf("the detail didn't reach ts whole:\n%s", spec)
 	}
-	run(t, app, "just", "new-backend", "billing", "-y")
+	run(t, app, tsBin, "new", "backend", "billing", "-y")
 	run(t, app, "just", "gen")
+	run(t, app, "just", "gen", "billing")
 	run(t, app, "just", "tidy")
 	out := run(t, app, "just", "test")
 	if !strings.Contains(out, "shopd/internal/features/widgets") {
 		t.Errorf("just test didn't test the widgets feature:\n%s", out)
+	}
+	run(t, app, "just", "check", "shopd")
+	if compose := read(t, filepath.Join(app, "compose.yml")); !strings.Contains(compose, "  shopd-db:") || !strings.Contains(compose, "  billing:") {
+		t.Errorf("compose.yml lacks a backend or its database:\n%s", compose)
 	}
 }
 

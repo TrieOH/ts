@@ -53,7 +53,6 @@ type appData struct {
 	Backend string // the first Backend, api/<Backend>
 	Go      string // go.work's go version
 	Kit     string // the kit's folder, relative to the repo (empty when using published kit)
-	TSSrc   string // the ts module's folder (the kit's parent), relative to the repo (empty when using published kit)
 }
 
 // FindApp walks up from dir to the app around it: the first folder with
@@ -89,8 +88,8 @@ func FindKit(dir string) (string, error) {
 // NewApp writes a repo at dir: a go.work, a justfile, a README and a
 // .gitignore. backend names the first Backend, which the caller then makes in
 // api/<backend> (ts new app does). When kit is empty, the repo uses the
-// published kit module; when kit is a local checkout path, go.work uses it and
-// the justfile builds ts from its parent. It returns the files it wrote,
+// published kit module; when kit is a local checkout path, go.work uses it
+// (and each Backend's go.mod takes ts from its parent). It returns the files it wrote,
 // relative to dir.
 func NewApp(dir, kit, backend string) ([]string, error) {
 	dir, err := filepath.Abs(dir)
@@ -126,10 +125,6 @@ func NewApp(dir, kit, backend string) ([]string, error) {
 			return nil, err
 		}
 		d.Kit, err = relPath(dir, kit)
-		if err != nil {
-			return nil, err
-		}
-		d.TSSrc, err = relPath(dir, filepath.Dir(kit))
 		if err != nil {
 			return nil, err
 		}

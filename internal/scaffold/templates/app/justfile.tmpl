@@ -4,34 +4,42 @@ set shell := ["bash", "-cu"]
 set dotenv-load
 set dotenv-filename := "tools.versions"
 
-# Every recipe is `just <command> [args]`, e.g. `just run [[.Backend]]`.
-[[- if .TSSrc]]
-
-# The ts checkout go.work takes the kit from; `just ts` builds ts from it.
-ts_src := "[[.TSSrc]]"
-[[- end]]
+# Every recipe is `just <verb> [backend...]`, e.g. `just run [[.Backend]]`. ts
+# itself is `go tool ts`, pinned in each backend's go.mod: run `ts new
+# backend`, `ts add route` and the rest directly (or as go tool ts).
 
 default:
     @just --list
 
-# Run ts in the current folder, e.g. `just ts add feature widgets`.
-[no-cd]
-[positional-arguments]
-ts *ARGS:
-[[- if .TSSrc]]
-    @go build -C "{{join(justfile_directory(), ts_src)}}" -o "{{justfile_directory()}}/.bin/ts" ./cmd/ts
-    @"{{justfile_directory()}}/.bin/ts" "$@"
-[[- else]]
-    @if command -v ts >/dev/null 2>&1; then ts "$@"; else go run github.com/TrieOH/ts/cmd/ts@latest "$@"; fi
-[[- end]]
+# ── Code ──────────────────────────────────────────────────────────────────
 
-# Make another Backend (in api/<name> by default), e.g. `just new-backend billing --db`.
-new-backend NAME *PARTS:
-    @just ts new backend "{{NAME}}" {{PARTS}}
+# Generate every backend, or the ones named, e.g. `just gen [[.Backend]]`.
+gen *SVCS:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dirs=()
+    for svc in {{SVCS}}; do dirs+=("$(just _dir "$svc")"); done
+    go tool ts gen "${dirs[@]}"
 
-# Generate every Backend, or the ones named.
-gen *DIRS:
-    @just ts gen {{DIRS}}
+# What CI runs: ts gen (with its x-problems check), go vet and go test.
+check *SVCS:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    svcs="{{SVCS}}"; [ -n "$svcs" ] || svcs=$(just _services)
+    for svc in $svcs; do
+        dir=$(just _dir "$svc")
+        go tool ts gen "$dir"
+        (cd "$dir" && go vet ./... && go test ./...)
+    done
+
+# golangci-lint, the version pinned in tools.versions.
+lint *SVCS:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    svcs="{{SVCS}}"; [ -n "$svcs" ] || svcs=$(just _services)
+    for svc in $svcs; do
+        (cd "$(just _dir "$svc")" && go run "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v$GOLANGCI_LINT_VERSION" run ./...)
+    done
 
 # ── Dev stack (compose.yml) ───────────────────────────────────────────────
 
