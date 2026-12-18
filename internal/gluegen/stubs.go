@@ -1,7 +1,9 @@
 package gluegen
 
 import (
+	"fmt"
 	"go/ast"
+	"go/format"
 	"go/parser"
 	"go/token"
 	"os"
@@ -9,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TrieOH/ts/internal/edits"
 	"github.com/TrieOH/ts/internal/layout"
 )
 
@@ -155,4 +158,83 @@ func nolintComment(fset *token.FileSet, file *ast.File, fn *ast.FuncDecl) *ast.C
 		}
 	}
 	return nil
+}
+
+// Clean is the edits that strip the stub markers from every written
+// operation: the exact doc line and nolint directive Stub wrote, nothing
+// else. It writes nothing; the caller shows the diff and asks first.
+func Clean(root string) ([]edits.File, error) {
+	_, marked, err := FindStubs(root)
+	if err != nil {
+		return nil, err
+	}
+	byFile := map[string][]string{}
+	var order []string
+	for _, m := range marked {
+		if _, ok := byFile[m.File]; !ok {
+			order = append(order, m.File)
+		}
+		byFile[m.File] = append(byFile[m.File], m.Method)
+	}
+	var out []edits.File
+	for _, path := range order {
+		f, err := cleanFile(path, byFile[path])
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, f...)
+	}
+	return out, nil
+}
+
+func cleanFile(path string, methods []string) ([]edits.File, error) {
+	src, err := os.ReadFile(path) //nolint:gosec // the Backend's own operations
+	if err != nil {
+		return nil, err
+	}
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, path, src, parser.ParseComments)
+	if err != nil {
+		return nil, err
+	}
+	type cut struct{ from, to int }
+	var cuts []cut
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Body == nil || !onOperations(fn) || !slices.Contains(methods, fn.Name.Name) {
+			continue
+		}
+		if fn.Doc != nil {
+			for _, c := range fn.Doc.List {
+				if c.Text != "// "+fn.Name.Name+stubDocSuffix {
+					continue
+				}
+				from, to := fset.Position(c.Pos()).Offset, fset.Position(c.End()).Offset
+				if to < len(src) && src[to] == '\n' {
+					to++ // the whole line
+				}
+				cuts = append(cuts, cut{from, to})
+			}
+		}
+		if c := nolintComment(fset, file, fn); c != nil {
+			from, to := fset.Position(c.Pos()).Offset, fset.Position(c.End()).Offset
+			for from > 0 && (src[from-1] == ' ' || src[from-1] == '\t') {
+				from--
+			}
+			cuts = append(cuts, cut{from, to})
+		}
+	}
+	if len(cuts) == 0 {
+		return nil, nil
+	}
+	slices.SortFunc(cuts, func(a, b cut) int { return b.from - a.from })
+	out := slices.Clone(src)
+	for _, c := range cuts {
+		out = append(out[:c.from], out[c.to:]...)
+	}
+	formatted, err := format.Source(out)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return []edits.File{{Path: path, Old: src, New: formatted}}, nil
 }

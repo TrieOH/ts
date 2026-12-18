@@ -16,6 +16,8 @@
 //	ts gen [--spec-only] [dir...]      generate each Backend: the one you're
 //	                                   in, or every Backend below the current
 //	                                   folder; or the ones named
+//	ts clean [dir...]                  strip the stub markers from written
+//	                                   operations, after showing the diff
 //	ts version                         show ts's version
 package main
 
@@ -29,7 +31,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TrieOH/ts/internal/edits"
 	"github.com/TrieOH/ts/internal/gen"
+	"github.com/TrieOH/ts/internal/gluegen"
 	"github.com/TrieOH/ts/internal/layout"
 	"github.com/TrieOH/ts/internal/prompt"
 	"github.com/TrieOH/ts/internal/scaffold"
@@ -62,6 +66,7 @@ answers' defaults; -y takes them without asking.
   ts add migration [name]
   ts add [part...]                     problems db auth jobs email cloudflare
   ts gen [--spec-only] [dir...]        the backend you're in, or all below
+  ts clean [dir...]                    strip stub markers from written operations (shows a diff first)
   ts version                           show ts's version
   ts help [topic]                      this help, or a guide for a topic
 
@@ -213,6 +218,15 @@ func runCLI(args []string) error {
 			}
 		}
 		return genCmd(c.pos[1:], c.bools["spec-only"])
+	}
+	if c.arg(0) == "clean" {
+		if len(c.pos) == 1 {
+			err = p.allowed(flowGen)
+			if err != nil {
+				return err
+			}
+		}
+		return cleanCmd(c.pos[1:], c.yes)
 	}
 	flow, init, err := c.request()
 	if err != nil {
@@ -460,6 +474,32 @@ func genCmd(args []string, specOnly bool) error {
 		}
 	}
 	return nil
+}
+
+// cleanCmd strips the stub markers from the operations that are written
+// now, in each Backend gen would run on, after showing the diff.
+func cleanCmd(args []string, yes bool) error {
+	roots, err := backends(args)
+	if err != nil {
+		return err
+	}
+	var files []edits.File
+	for _, root := range roots {
+		f, err := gluegen.Clean(root)
+		if err != nil {
+			return fmt.Errorf("%s: %w", layout.Name(root), err)
+		}
+		files = append(files, f...)
+	}
+	if len(files) == 0 {
+		fmt.Fprintln(os.Stderr, prompt.Green("✔")+" no written operation carries a stub marker")
+		return nil
+	}
+	wrote, err := confirmEdits(files, yes)
+	if err == nil && wrote {
+		fmt.Fprintln(os.Stderr, prompt.Green("Done.")+" stripped the stub markers")
+	}
+	return err
 }
 
 // backends resolves gen's arguments to Backend roots: each named folder's

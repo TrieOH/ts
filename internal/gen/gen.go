@@ -69,7 +69,7 @@ func Backend(ctx context.Context, root string) error {
 
 // notices reports what gen leaves alone but should be fixed.
 func notices(root string) error {
-	stubs, _, err := gluegen.FindStubs(root)
+	stubs, marked, err := gluegen.FindStubs(root)
 	if err != nil {
 		return err
 	}
@@ -83,6 +83,13 @@ func notices(root string) error {
 			noun = "operation still answers"
 		}
 		Notice(fmt.Sprintf("%d %s 501: %s (see ts help operations)", len(stubs), noun, strings.Join(names, ", ")))
+	}
+	if len(marked) > 0 {
+		noun := "written operations still carry"
+		if len(marked) == 1 {
+			noun = "written operation still carries"
+		}
+		Notice(fmt.Sprintf("%d %s stub markers — run ts clean", len(marked), noun))
 	}
 	direct, err := requiresDirectly(root, googleUUID)
 	if err != nil {
