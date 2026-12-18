@@ -1,4 +1,8 @@
 set shell := ["bash", "-cu"]
+# Every pinned tool version (and GO_VERSION, which compose passes to the
+# Dockerfiles) comes from tools.versions: bump versions there only.
+set dotenv-load
+set dotenv-filename := "tools.versions"
 
 # Every recipe is `just <command> [args]`, e.g. `just run [[.Backend]]`.
 [[- if .TSSrc]]

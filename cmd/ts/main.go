@@ -87,6 +87,7 @@ func tsVersion() string {
 }
 
 func main() {
+	scaffold.TSVersion = tsVersion()
 	err := runCLI(os.Args[1:])
 	switch {
 	case errors.Is(err, prompt.ErrCancelled):

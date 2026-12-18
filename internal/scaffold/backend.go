@@ -16,6 +16,8 @@ import (
 	"text/template"
 
 	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/module"
+	"golang.org/x/mod/semver"
 
 	"github.com/TrieOH/ts/internal/layout"
 )
@@ -442,7 +444,11 @@ func goMod(w *Workspace, dir, module, kit string) ([]byte, error) {
 		kit = w.kit
 	}
 	if kit == "" {
-		return fmt.Appendf(nil, "module %s\n\ngo %s\n\nrequire %s %s\n", module, goVersion, KitModule, KitVersion()), nil
+		out := fmt.Appendf(nil, "module %s\n\ngo %s\n\nrequire %s %s\n", module, goVersion, KitModule, KitVersion())
+		if v := tsRelease(); v != "" {
+			out = fmt.Appendf(out, "\nrequire %s %s\n\ntool %s\n", TSModule, v, TSTool)
+		}
+		return out, nil
 	}
 	relTo := func(abs string) (string, error) { return relPath(dir, abs) }
 	kitRel, err := relTo(kit)
@@ -475,7 +481,49 @@ func goMod(w *Workspace, dir, module, kit string) ([]byte, error) {
 		fmt.Fprintf(&b, "\nreplace %s => %s\n", r.Old.Path, to)
 	}
 	fmt.Fprintf(&b, "\nreplace %s => %s\n", KitModule, kitRel)
+	// ts itself from the same checkout, so go tool ts runs the ts being
+	// worked on.
+	tsRel, err := relTo(filepath.Dir(kit))
+	if err != nil {
+		return nil, err
+	}
+	fmt.Fprintf(&b, "\nrequire %s v0.0.0\n\nreplace %s => %s\n\ntool %s\n", TSModule, TSModule, tsRel, TSTool)
 	return []byte(b.String()), nil
+}
+
+// TSModule is ts's own module, which a Backend pins as a tool (go tool ts)
+// so everyone on the repo runs the same ts.
+const (
+	TSModule = "github.com/TrieOH/ts"
+	TSTool   = TSModule + "/cmd/ts"
+)
+
+// TSVersion is the running ts's version; main sets it.
+var TSVersion string
+
+// tsRelease is TSVersion when it is a version a go.mod can require, or
+// empty for a development build, which then pins the latest release with
+// go get -tool (see PinTool).
+func tsRelease() string {
+	// A local build is stamped with a pseudo-version (+dirty when changed),
+	// which no proxy serves.
+	if semver.IsValid(TSVersion) && semver.Build(TSVersion) == "" && !module.IsPseudoVersion(TSVersion) {
+		return TSVersion
+	}
+	return ""
+}
+
+// PinsTool reports whether the Backend's go.mod already has ts as a tool.
+func PinsTool(dir string) (bool, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, "go.mod")) //nolint:gosec // the Backend's own go.mod
+	if err != nil {
+		return false, err
+	}
+	mod, err := modfile.ParseLax("go.mod", raw, nil)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(mod.Tool, func(t *modfile.Tool) bool { return t.Path == TSTool }), nil
 }
 
 // dockerfileDataStandalone is the Dockerfile's view for a standalone Backend

@@ -239,8 +239,24 @@ func (p *place) backendRun(dir, name, module, kit string, names []string) func(c
 				return err
 			}
 		}
+		err = pinTool(ctx, dir)
+		if err != nil {
+			return err
+		}
 		return generate(ctx, dir)
 	}
+}
+
+// pinTool makes ts a tool of the Backend (go tool ts) when its go.mod
+// doesn't pin it yet: a development build of ts pins the latest release.
+func pinTool(ctx context.Context, dir string) error {
+	pinned, err := scaffold.PinsTool(dir)
+	if err != nil || pinned {
+		return err
+	}
+	return prompt.Spin(ctx, "go get -tool ts", func() error {
+		return run(ctx, dir, "go", "get", "-tool", scaffold.TSTool+"@latest")
+	})
 }
 
 // generate is gen, tidy, and gen checked, each behind a spinner.

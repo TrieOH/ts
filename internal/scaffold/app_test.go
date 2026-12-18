@@ -40,7 +40,7 @@ func TestNewAppWritesAWorkspaceUsingTheKit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{".gitignore", "README.md", "go.work", "justfile"}
+	want := []string{".gitignore", "README.md", "go.work", "justfile", "tools.versions"}
 	if !slices.Equal(files, want) {
 		t.Errorf("wrote %v, want %v", files, want)
 	}
@@ -115,7 +115,7 @@ func TestNewAppPublishedKitByDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{".gitignore", "README.md", "go.work", "justfile"}
+	want := []string{".gitignore", "README.md", "go.work", "justfile", "tools.versions"}
 	if !slices.Equal(files, want) {
 		t.Errorf("wrote %v, want %v", files, want)
 	}
@@ -402,6 +402,54 @@ func TestTemplatesPolish(t *testing.T) {
 		content := read(t, filepath.Join(beDir, rel))
 		if strings.Contains(content, "ADR-") {
 			t.Errorf("%s leaks internal ADR reference:\n%s", rel, content)
+		}
+	}
+}
+
+func TestNewAppPinsToolVersions(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "shop")
+	_, err := NewApp(dir, "", "shopd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "tools.versions")) //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"GO_VERSION=" + defaultGoVersion(), "SQLC_VERSION=", "GOOSE_VERSION=", "GOLANGCI_LINT_VERSION=", "# renovate: datasource=github-releases depName=sqlc-dev/sqlc"} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("tools.versions lacks %q:\n%s", want, raw)
+		}
+	}
+	just, err := os.ReadFile(filepath.Join(dir, "justfile")) //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(just), `set dotenv-filename := "tools.versions"`) {
+		t.Errorf("the justfile doesn't load tools.versions:\n%s", just)
+	}
+}
+
+func TestGoModPinsTS(t *testing.T) {
+	TSVersion = "v0.5.0"
+	defer func() { TSVersion = "" }()
+	raw, err := goMod(nil, t.TempDir(), "shopd", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"require " + TSModule + " v0.5.0", "tool " + TSTool} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("go.mod lacks %q:\n%s", want, raw)
+		}
+	}
+	for _, dev := range []string{"dev", "v0.0.0-20261218010033-7149cb5338af+dirty", "v0.4.1-0.20261218010033-7149cb5338af"} {
+		TSVersion = dev
+		raw, err = goMod(nil, t.TempDir(), "shopd", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), TSTool) {
+			t.Errorf("%s: a dev build can't require itself; ts new backend pins the latest with go get -tool:\n%s", dev, raw)
 		}
 	}
 }
