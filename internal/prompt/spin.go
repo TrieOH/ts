@@ -9,15 +9,21 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/term"
+	"charm.land/bubbles/v2/spinner"
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/term"
 )
 
 // Verbose shows the tools' own output under each step instead of holding
 // it back.
 var Verbose bool
 
+// spinSize, when set, is the terminal size the spinner assumes (tests,
+// whose output isn't a terminal).
+var spinSize *[2]int
+
 // isTTY is overridden in tests to exercise both TTY and non-TTY paths.
-var isTTY = term.IsTerminal
+var isTTY = func(fd int) bool { return term.IsTerminal(uintptr(fd)) }
 
 // canSpin reports whether animated spinner frames should be emitted:
 // stderr, stdout, and stdin must all be terminals, and neither TERM=dumb
@@ -40,7 +46,7 @@ func Spin(ctx context.Context, label string, fn func() error) error {
 	if Verbose {
 		fmt.Fprintln(out, Orange("›")+" "+label)
 		err := fn()
-		return finish(ctx, out, label, start, err, nil, false)
+		return finish(ctx, out, label, start, err, nil)
 	}
 
 	r, w, err := os.Pipe()
@@ -56,23 +62,18 @@ func Spin(ctx context.Context, label string, fn func() error) error {
 		close(copied)
 	}()
 
-	var stop, spun chan struct{}
+	var spun chan struct{}
+	var p *tea.Program
 	if tty {
-		stop = make(chan struct{})
+		opts := []tea.ProgramOption{tea.WithOutput(out), tea.WithInput(nil), tea.WithoutSignalHandler()}
+		if spinSize != nil {
+			opts = append(opts, tea.WithWindowSize(spinSize[0], spinSize[1]))
+		}
+		p = tea.NewProgram(spinModel{s: spinner.New(spinner.WithSpinner(frames), spinner.WithStyle(orangeSty)), label: label}, opts...)
 		spun = make(chan struct{})
 		go func() {
 			defer close(spun)
-			frames := []string{"◐", "◓", "◑", "◒"}
-			t := time.NewTicker(90 * time.Millisecond)
-			defer t.Stop()
-			for i := 0; ; i++ {
-				fmt.Fprint(out, "\r\x1b[K"+Orange(frames[i%len(frames)])+" "+label)
-				select {
-				case <-stop:
-					return
-				case <-t.C:
-				}
-			}
+			_, _ = p.Run() // the spinner only draws; its error changes nothing
 		}()
 	}
 
@@ -82,17 +83,17 @@ func Spin(ctx context.Context, label string, fn func() error) error {
 	<-copied
 	_ = r.Close()
 	if tty {
-		close(stop)
+		p.Send(stopSpin{})
 		<-spun
 	}
-	return finish(ctx, out, label, start, err, &held, tty)
+	return finish(ctx, out, label, start, err, &held)
 }
 
 // OnStep is told about every step Spin ran, with everything it printed
 // (even what the spinner held back): ts keeps it in its run log.
 var OnStep = func(_ string, _ []byte, _ time.Duration, _ error) {}
 
-func finish(ctx context.Context, out *os.File, label string, start time.Time, err error, held *bytes.Buffer, tty bool) error {
+func finish(ctx context.Context, out *os.File, label string, start time.Time, err error, held *bytes.Buffer) error {
 	var output []byte
 	if held != nil {
 		output = held.Bytes()
@@ -103,19 +104,15 @@ func finish(ctx context.Context, out *os.File, label string, start time.Time, er
 		OnStep(label, output, time.Since(start), err)
 	}
 	took := Dim(fmt.Sprintf("%.1fs", time.Since(start).Seconds()))
-	wipe := ""
-	if tty {
-		wipe = "\r\x1b[K"
-	}
 	if ctx.Err() != nil {
-		fmt.Fprintln(out, wipe+Red("✖")+" "+label)
+		fmt.Fprintln(out, Red("✖")+" "+label)
 		return ErrCancelled
 	}
 	if err == nil {
-		fmt.Fprintln(out, wipe+Green("✔")+" "+label+" "+took)
+		fmt.Fprintln(out, Green("✔")+" "+label+" "+took)
 		return nil
 	}
-	fmt.Fprintln(out, wipe+Red("✖")+" "+label+" "+took)
+	fmt.Fprintln(out, Red("✖")+" "+label+" "+took)
 	if held != nil {
 		for l := range strings.SplitSeq(strings.TrimRight(held.String(), "\n"), "\n") {
 			if l != "" {
@@ -124,4 +121,36 @@ func finish(ctx context.Context, out *os.File, label string, start time.Time, er
 		}
 	}
 	return err
+}
+
+var frames = spinner.Spinner{Frames: []string{"◐", "◓", "◑", "◒"}, FPS: 90 * time.Millisecond}
+
+// stopSpin ends the spinner once fn returns.
+type stopSpin struct{}
+
+// spinModel is the spinner line; it draws nothing once it quits, so the ✔
+// or ✖ line takes its place.
+type spinModel struct {
+	s     spinner.Model
+	label string
+	done  bool
+}
+
+func (m spinModel) Init() tea.Cmd { return m.s.Tick }
+
+func (m spinModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if _, ok := msg.(stopSpin); ok {
+		m.done = true
+		return m, tea.Quit
+	}
+	var cmd tea.Cmd
+	m.s, cmd = m.s.Update(msg)
+	return m, cmd
+}
+
+func (m spinModel) View() tea.View {
+	if m.done {
+		return tea.NewView("")
+	}
+	return tea.NewView(m.s.View() + " " + m.label)
 }
