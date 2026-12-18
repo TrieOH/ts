@@ -107,13 +107,10 @@ Example (db/queries/tasks.sql):
   VALUES ($1)
   RETURNING id, title, done, created_at;
 
-Type overrides live in sqlc.yaml (e.g. mapping Postgres uuid to uuid.UUID):
-
-  overrides:
-    - db_type: "uuid"
-      go_type:
-        import: "uuid"
-        type: "UUID"`,
+sqlc.yaml already maps Postgres types to plain Go ones, so rows map to
+models field by field: uuid → uuid.UUID (the standard library's), int4 →
+int, timestamptz → time.Time, jsonb → json.RawMessage, and a nullable
+column → a pointer (*time.Time). Add an override there for any other type.`,
 	},
 	{
 		name:    "ports",
