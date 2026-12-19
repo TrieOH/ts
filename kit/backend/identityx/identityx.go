@@ -29,6 +29,10 @@ import (
 // introspectTimeout bounds one API-key introspection call.
 const introspectTimeout = 15 * time.Second
 
+// maxDrain bounds how much of an unread introspection body is discarded to
+// keep the connection reusable.
+const maxDrain = 64 << 10
+
 // The authenticators' rejections. Every Backend's generated problems
 // answer them (ADR-0019): the auth middleware writes them through the
 // Backend's mapper like any other error.
@@ -185,8 +189,10 @@ func withCaller(ctx context.Context, ident *idx.Identity) context.Context {
 }
 
 // introspect asks IdentityX who owns rawKey. IdentityX answers with the
-// identity. A non-2xx answer is ErrInvalidAPIKey; a transport failure or
-// an unreadable answer is ErrIntrospectionFailed.
+// identity. Only 401 and 403 mean IdentityX rejected the key
+// (ErrInvalidAPIKey); any other non-2xx (5xx, 429, a cold-start timeout),
+// a transport failure or an unreadable answer is ErrIntrospectionFailed, so
+// an outage never tells a caller with a valid key that it was revoked.
 func introspect(ctx context.Context, client *http.Client, url, rawKey string) (*idx.Identity, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -197,9 +203,16 @@ func introspect(ctx context.Context, client *http.Client, url, rawKey string) (*
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrIntrospectionFailed, err)
 	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode/100 != 2 {
+	defer func() {
+		// Drain what's left so the keep-alive connection is reused.
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrain))
+		_ = resp.Body.Close()
+	}()
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden:
 		return nil, ErrInvalidAPIKey
+	case resp.StatusCode/100 != 2:
+		return nil, fmt.Errorf("%w: IdentityX answered %d", ErrIntrospectionFailed, resp.StatusCode)
 	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
