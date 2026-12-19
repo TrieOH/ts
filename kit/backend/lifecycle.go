@@ -60,12 +60,6 @@ func boot(app App, ops []openapispec.Operation) error {
 	srv := newServer(handler, app.Server.Port)
 	stopCtx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	go func() {
-		<-stopCtx.Done()
-		drainCtx, cancel := context.WithTimeout(ctx, shutdownTimeout)
-		defer cancel()
-		_ = srv.Shutdown(drainCtx)
-	}()
 
 	// The boot ends once the port is bound: from then on the platform's
 	// readiness check gets an answer.
@@ -80,18 +74,43 @@ func boot(app App, ops []openapispec.Operation) error {
 			go probeEgress(bootCtx)
 		}
 		telemetry.Log().InfoContext(ctx, app.Name+" listening", slog.String("port", app.Server.Port))
-		serveErr = srv.Serve(ln)
-	}
-	if errors.Is(serveErr, http.ErrServerClosed) {
-		serveErr = nil
+		serveErr = serve(stopCtx, srv, ln, app.Name)
 	}
 
+	// Only now, with every request finished (or the drain timed out), do
+	// the modules close the DB pool and stop the jobs.
 	err = shutdown(ctx)
 	if err != nil {
 		telemetry.Log().ErrorContext(ctx, app.Name+" shutdown failed", telemetry.Err(err))
 	}
 	telemetry.Shutdown(ctx, shutdownTelemetry, app.Name)
 	return serveErr
+}
+
+// serve serves srv on ln until stopCtx is done, then returns only after
+// in-flight requests have finished or shutdownTimeout has passed.
+// srv.Serve returns as soon as Shutdown closes the listener, before the
+// handlers finish, so serve waits for Shutdown itself: returning earlier
+// would let the caller close the DB pool under running requests.
+func serve(stopCtx context.Context, srv *http.Server, ln net.Listener, appName string) error {
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		<-stopCtx.Done()
+		drainCtx, cancel := context.WithTimeout(context.WithoutCancel(stopCtx), shutdownTimeout)
+		defer cancel()
+		err := srv.Shutdown(drainCtx)
+		if err != nil {
+			telemetry.Log().ErrorContext(drainCtx, appName+" didn't drain in-flight requests in time", telemetry.Err(err))
+		}
+	}()
+
+	err := srv.Serve(ln)
+	if errors.Is(err, http.ErrServerClosed) {
+		<-drained
+		return nil
+	}
+	return err
 }
 
 // newServer is the HTTP server for handler on port, with the timeouts every

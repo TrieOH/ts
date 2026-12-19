@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/TrieOH/ts/kit/telemetry"
 
@@ -46,10 +47,7 @@ func (r *PgxTxRunner) WithinTx(ctx context.Context, fn func(ctx context.Context)
 	defer func() {
 		if p := recover(); p != nil {
 			if !committed {
-				rbErr := tx.Rollback(ctx)
-				if rbErr != nil {
-					telemetry.Log().ErrorContext(ctx, "error during tx rollback after panic", telemetry.Err(rbErr))
-				}
+				rollback(ctx, tx, "error during tx rollback after panic")
 			}
 			telemetry.Log().ErrorContext(ctx, "transaction function panicked", slog.Any("panic", p))
 			err = fmt.Errorf("transaction panicked: %v", p)
@@ -60,22 +58,34 @@ func (r *PgxTxRunner) WithinTx(ctx context.Context, fn func(ctx context.Context)
 
 	err = fn(ctx)
 	if err != nil {
-		rbErr := tx.Rollback(ctx)
-		if rbErr != nil {
-			telemetry.Log().ErrorContext(ctx, "error during tx rollback after usecase error", telemetry.Err(rbErr))
-		}
+		rollback(ctx, tx, "error during tx rollback after usecase error")
 		return err
 	}
 
 	err = tx.Commit(ctx)
 	if err != nil {
 		telemetry.Log().ErrorContext(ctx, "error during tx commit", telemetry.Err(err))
-		rbErr := tx.Rollback(ctx)
-		if rbErr != nil {
-			telemetry.Log().ErrorContext(ctx, "error during tx rollback after commit failure", telemetry.Err(rbErr))
-		}
+		rollback(ctx, tx, "error during tx rollback after commit failure")
 		return fmt.Errorf("commit transaction: %w", err)
 	}
 	committed = true
 	return nil
+}
+
+// rollbackTimeout bounds a rollback that runs after the caller's context
+// is gone.
+const rollbackTimeout = 5 * time.Second
+
+// rollback rolls tx back on a context detached from ctx's cancellation:
+// the usual reason to roll back is that ctx was cancelled (client gone,
+// request timeout), and a rollback on a dead context fails before it
+// reaches Postgres, so pgx destroys the pooled connection instead of
+// returning it. ErrTxClosed means the tx already ended; nothing to log.
+func rollback(ctx context.Context, tx pgx.Tx, msg string) {
+	rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
+	defer cancel()
+	err := tx.Rollback(rbCtx)
+	if err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+		telemetry.Log().ErrorContext(rbCtx, msg, telemetry.Err(err))
+	}
 }
