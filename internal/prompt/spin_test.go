@@ -103,6 +103,22 @@ func TestCanSpinEnvAndTTY(t *testing.T) {
 	}
 }
 
+func TestIsTerminalDumbTerm(t *testing.T) {
+	origTTY := isTTY
+	t.Cleanup(func() { isTTY = origTTY })
+	isTTY = func(int) bool { return true }
+
+	t.Setenv("TERM", "xterm-256color")
+	if !IsTerminal() {
+		t.Error("IsTerminal() = false with TERM=xterm-256color on a TTY; want true")
+	}
+
+	t.Setenv("TERM", "dumb")
+	if IsTerminal() {
+		t.Error("IsTerminal() = true with TERM=dumb; want false")
+	}
+}
+
 func TestSpinTTY(t *testing.T) {
 	origTTY := isTTY
 	t.Cleanup(func() { isTTY = origTTY })

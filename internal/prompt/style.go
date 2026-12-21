@@ -55,7 +55,11 @@ func Dim(s string) string { return dimStyle.Render(s) }
 // Bold is for question labels.
 func Bold(s string) string { return boldStyle.Render(s) }
 
-// IsTerminal reports whether ts can ask: stdin and stderr are terminals.
+// IsTerminal reports whether ts can ask: stdin and stderr are terminals and
+// TERM is not dumb.
 func IsTerminal() bool {
-	return term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stderr.Fd())
+	if os.Getenv("TERM") == "dumb" {
+		return false
+	}
+	return isTTY(int(os.Stdin.Fd())) && isTTY(int(os.Stderr.Fd()))
 }
