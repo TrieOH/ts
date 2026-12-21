@@ -131,26 +131,41 @@ func nextPort(src string, re *regexp.Regexp, start int) int {
 	return start
 }
 
-// sharedNetwork returns the single network every existing backend service
-// (those with a build section) lists in src, or "" if there are none, any
-// backend lists none or multiple, or they differ.
+// sharedNetwork returns the single non-external network every existing backend
+// service (those with a build section) lists in src, or "" if there are none,
+// any backend lists none or multiple, or they differ. Networks marked external
+// in the top-level networks: map are ignored.
 func sharedNetwork(src string) string {
 	var doc struct {
 		Services map[string]struct {
 			Build    any       `yaml:"build"`
 			Networks yaml.Node `yaml:"networks"`
 		} `yaml:"services"`
+		Networks map[string]struct {
+			External yaml.Node `yaml:"external"`
+		} `yaml:"networks"`
 	}
 	err := yaml.Unmarshal([]byte(src), &doc)
 	if err != nil {
 		return ""
+	}
+	external := map[string]bool{}
+	for name, net := range doc.Networks {
+		if isExternalNetwork(net.External) {
+			external[name] = true
+		}
 	}
 	var shared string
 	for _, svc := range doc.Services {
 		if svc.Build == nil {
 			continue
 		}
-		nets := serviceNetworks(svc.Networks)
+		var nets []string
+		for _, n := range serviceNetworks(svc.Networks) {
+			if !external[n] {
+				nets = append(nets, n)
+			}
+		}
 		if len(nets) != 1 {
 			return ""
 		}
@@ -161,6 +176,19 @@ func sharedNetwork(src string) string {
 		}
 	}
 	return shared
+}
+
+func isExternalNetwork(n yaml.Node) bool {
+	switch n.Kind {
+	case yaml.ScalarNode:
+		var b bool
+		err := n.Decode(&b)
+		return err == nil && b
+	case yaml.MappingNode:
+		return true
+	default:
+		return false
+	}
 }
 
 func serviceNetworks(n yaml.Node) []string {

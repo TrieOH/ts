@@ -191,6 +191,60 @@ func TestComposeJoinsSharedNetwork(t *testing.T) {
 `,
 			wantNet: "",
 		},
+		{
+			name: "shared internal plus external network",
+			compose: `services:
+  alpha:
+    build:
+      context: .
+    networks:
+      - internal
+      - obs-net
+  beta:
+    build:
+      context: .
+    networks:
+      - internal
+      - obs-net
+networks:
+  internal:
+    external: false
+  obs-net:
+    external: true
+`,
+			wantNet: "internal",
+		},
+		{
+			name: "only external network",
+			compose: `services:
+  alpha:
+    build:
+      context: .
+    networks:
+      - obs-net
+networks:
+  obs-net:
+    external: true
+`,
+			wantNet: "",
+		},
+		{
+			name: "two non-external networks",
+			compose: `services:
+  alpha:
+    build:
+      context: .
+    networks:
+      - internal
+      - backend
+networks:
+  internal:
+    driver: bridge
+  backend:
+    external: false
+`,
+			wantNet: "",
+		},
 	}
 
 	for _, tc := range cases {
