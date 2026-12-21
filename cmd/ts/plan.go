@@ -85,7 +85,7 @@ func (p *place) plan(f flowName, a *prompt.Answers) []op {
 		q := scaffold.Query{Feature: a.Str("qFeature"), Name: a.Str("qName"), Kind: a.Str("qKind"), Table: a.Str("qTable")}
 		ops = append(ops, queryOp(root, q))
 		if a.Str("qRoute") == "yes" {
-			ops = append(ops, routeOp(root, queryRouteAnswers(q, info), info))
+			ops = append(ops, routeOp(root, queryRouteAnswers(root, q, info), info))
 		}
 	case flowProblem:
 		if a.Bool("pOn") {
@@ -439,9 +439,10 @@ func queryOp(root string, q scaffold.Query) op {
 }
 
 // queryRouteAnswers are the answers of the route a query's name suggests.
-func queryRouteAnswers(q scaffold.Query, info *scaffold.Info) *prompt.Answers {
-	method, path, shape := queryRoute(q.Feature, q.Name)
-	model := scaffold.ModelType(q.Feature)
+func queryRouteAnswers(root string, q scaffold.Query, info *scaffold.Info) *prompt.Answers {
+	table := scaffold.ResolveQueryTable(root, q)
+	method, path, shape := queryRoute(table, q.Name)
+	model := scaffold.ModelType(table)
 	v := map[string]any{"rFeature": q.Feature, "rMethod": method, "rPath": path, "rOp": strings.ToLower(q.Name[:1]) + q.Name[1:], "rShape": shape}
 	switch method {
 	case "POST", "PATCH":

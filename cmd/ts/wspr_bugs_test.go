@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/TrieOH/ts/internal/scaffold"
 )
 
 func TestBoolFlagFalse(t *testing.T) {
@@ -44,5 +46,30 @@ func TestPkgInstallCmdDetectsBun(t *testing.T) {
 	}
 	if got := pkgInstallCmd(sub); got != "bun install" {
 		t.Fatalf("pkgInstallCmd = %q, want %q", got, "bun install")
+	}
+}
+
+func TestQueryRouteAnswersSecondaryTable(t *testing.T) {
+	root := t.TempDir()
+	migDir := filepath.Join(root, "db", "migrations")
+	err := os.MkdirAll(migDir, 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mig := "-- +goose Up\nCREATE TABLE projects (id UUID PRIMARY KEY);\nCREATE TABLE environments (id UUID PRIMARY KEY);\n-- +goose Down\n"
+	err = os.WriteFile(filepath.Join(migDir, "001_init.sql"), []byte(mig), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &scaffold.Info{}
+
+	del := queryRouteAnswers(root, scaffold.Query{Feature: "projects", Name: "DeleteEnvironment"}, info)
+	if del.Str("rMethod") != "DELETE" || del.Str("rPath") != "/environments/{environment_id}" {
+		t.Fatalf("DeleteEnvironment route = %s %s, want DELETE /environments/{environment_id}", del.Str("rMethod"), del.Str("rPath"))
+	}
+
+	get := queryRouteAnswers(root, scaffold.Query{Feature: "projects", Name: "GetEnvironment"}, info)
+	if get.Str("rMethod") != "GET" || get.Str("rPath") != "/environments/{environment_id}" || get.Str("rResp") != "Environment" {
+		t.Fatalf("GetEnvironment route = %s %s -> %s, want GET /environments/{environment_id} -> Environment", get.Str("rMethod"), get.Str("rPath"), get.Str("rResp"))
 	}
 }

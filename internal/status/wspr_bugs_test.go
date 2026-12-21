@@ -55,6 +55,19 @@ DROP TABLE items;
 ALTER TABLE items DROP CONSTRAINT IF EXISTS items_old_unique;
 -- +goose Down
 `)
+	// Bug 8b: constraints belonging to a table dropped via DROP TABLE must also be removed.
+	mustWrite("db/migrations/003_capabilities.sql", `-- +goose Up
+CREATE TABLE capabilities (
+    id UUID PRIMARY KEY,
+    CONSTRAINT uniq_capability_per_scope UNIQUE (id)
+);
+-- +goose Down
+DROP TABLE capabilities;
+`)
+	mustWrite("db/migrations/004_drop_capabilities.sql", `-- +goose Up
+DROP TABLE IF EXISTS capabilities CASCADE;
+-- +goose Down
+`)
 
 	unmapped := unmappedConstraints(root)
 	if !slices.Equal(unmapped, []string{"items_kept_unique"}) {

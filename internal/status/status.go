@@ -324,6 +324,10 @@ func emptyQueries(root string) []string {
 var (
 	constraintName     = regexp.MustCompile(`(?i)\bCONSTRAINT\s+"?([a-z_][a-z0-9_]*)"?`)
 	dropConstraintName = regexp.MustCompile(`(?i)\bDROP\s+CONSTRAINT\s+(?:IF\s+EXISTS\s+)?"?([a-z_][a-z0-9_]*)"?`)
+	createTableStmt    = regexp.MustCompile(`(?i)\bCREATE\s+(?:TEMP\s+|TEMPORARY\s+|UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:[a-z_][a-z0-9_]*\.)?"?([a-z_][a-z0-9_]*)"?`)
+	alterTableStmt     = regexp.MustCompile(`(?i)\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?:[a-z_][a-z0-9_]*\.)?"?([a-z_][a-z0-9_]*)"?`)
+	dropTableStmt      = regexp.MustCompile(`(?i)\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?([a-z0-9_.",\s]+)`)
+	tableIdentRe       = regexp.MustCompile(`(?:[a-z_][a-z0-9_]*\.)?"?([a-z_][a-z0-9_]*)"?`)
 )
 
 // stripSQLComments removes -- line comments and /* ... */ block comments
@@ -386,7 +390,7 @@ func stripSQLComments(sql string) string {
 // unmappedConstraints are the constraints the migrations name that no
 // problem lists in its constraints.
 func unmappedConstraints(root string) []string {
-	named := map[string]bool{}
+	named := map[string]string{} // constraint -> owning table (empty if unknown)
 	files, _ := filepath.Glob(filepath.Join(root, layout.MigrationsDir, "*.sql"))
 	slices.Sort(files)
 	for _, f := range files {
@@ -395,20 +399,7 @@ func unmappedConstraints(root string) []string {
 			continue
 		}
 		up, _, _ := strings.Cut(string(src), "-- +goose Down")
-		clean := stripSQLComments(up)
-		for line := range strings.SplitSeq(clean, "\n") {
-			if drops := dropConstraintName.FindAllStringSubmatch(line, -1); len(drops) > 0 {
-				for _, m := range drops {
-					delete(named, strings.ToLower(m[1]))
-				}
-				// Strip matched DROP CONSTRAINT clauses so the same line can still
-				// record any ADD CONSTRAINT if present.
-				line = dropConstraintName.ReplaceAllString(line, "")
-			}
-			for _, m := range constraintName.FindAllStringSubmatch(line, -1) {
-				named[strings.ToLower(m[1])] = true
-			}
-		}
+		applyMigrationConstraints(named, stripSQLComments(up))
 	}
 	mapped := map[string]bool{}
 	specs, _ := filepath.Glob(filepath.Join(root, layout.FeaturesDir, "*", layout.FeatureSpec))
@@ -425,6 +416,52 @@ func unmappedConstraints(root string) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+func applyMigrationConstraints(named map[string]string, sql string) {
+	for stmt := range strings.SplitSeq(sql, ";") {
+		if m := dropTableStmt.FindStringSubmatch(stmt); m != nil {
+			dropTableConstraints(named, m[1])
+			continue
+		}
+		table := statementTable(stmt)
+		if drops := dropConstraintName.FindAllStringSubmatch(stmt, -1); len(drops) > 0 {
+			for _, m := range drops {
+				delete(named, strings.ToLower(m[1]))
+			}
+			stmt = dropConstraintName.ReplaceAllString(stmt, "")
+		}
+		for _, m := range constraintName.FindAllStringSubmatch(stmt, -1) {
+			named[strings.ToLower(m[1])] = table
+		}
+	}
+}
+
+func dropTableConstraints(named map[string]string, list string) {
+	for part := range strings.SplitSeq(list, ",") {
+		toks := strings.Fields(part)
+		if len(toks) == 0 {
+			continue
+		}
+		if tm := tableIdentRe.FindStringSubmatch(toks[0]); tm != nil {
+			dropTable := strings.ToLower(tm[1])
+			for c, tbl := range named {
+				if tbl == dropTable {
+					delete(named, c)
+				}
+			}
+		}
+	}
+}
+
+func statementTable(stmt string) string {
+	if m := createTableStmt.FindStringSubmatch(stmt); m != nil {
+		return strings.ToLower(m[1])
+	}
+	if m := alterTableStmt.FindStringSubmatch(stmt); m != nil {
+		return strings.ToLower(m[1])
+	}
+	return ""
 }
 
 // constraintsIn is every value under a constraints: key of the YAML file.

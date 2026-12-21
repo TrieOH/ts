@@ -570,7 +570,8 @@ func querySteps(_ *prompt.Answers, root string, info *scaffold.Info) []prompt.St
 			if scaffold.QueryVerb(a.Str("qName")) == "" {
 				return []prompt.Option{{Value: "no", Label: "No", Hint: "only Get, List, Create, Update and Delete queries get one"}}
 			}
-			m, path, _ := queryRoute(a.Str("qFeature"), a.Str("qName"))
+			table := scaffold.ResolveQueryTable(root, scaffold.Query{Feature: a.Str("qFeature"), Name: a.Str("qName"), Table: a.Str("qTable")})
+			m, path, _ := queryRoute(table, a.Str("qName"))
 			return []prompt.Option{{Value: "yes", Label: "Yes", Hint: m + " " + path}, {Value: "no", Label: "No"}}
 		}},
 	}
