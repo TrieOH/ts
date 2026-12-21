@@ -42,6 +42,22 @@ func TestPostgresPrefixInjection(t *testing.T) {
 	}
 }
 
+func TestClientIPHeader(t *testing.T) {
+	for name, tc := range map[string]struct{ value, want string }{
+		"blank is the default": {"", "CF-Connecting-IP"},
+		"none":                 {"none", "none"},
+		"own proxy":            {"X-Real-IP", "X-Real-IP"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var cfg Server
+			parse(t, map[string]string{"APP_NAME": "svc", "API_URL": "https://api.example.com", "CLIENT_IP_HEADER": tc.value}, &cfg)
+			if cfg.ClientIPHeader != tc.want {
+				t.Errorf("ClientIPHeader = %q, want %q", cfg.ClientIPHeader, tc.want)
+			}
+		})
+	}
+}
+
 func TestServerDefaults(t *testing.T) {
 	var cfg struct {
 		Server

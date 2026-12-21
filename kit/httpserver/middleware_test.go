@@ -30,7 +30,7 @@ func TestRealIPUsesCloudflareClientIP(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var got string
-			h := realIP("")(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = r.RemoteAddr }))
+			h := realIP("", "CF-Connecting-IP")(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = r.RemoteAddr }))
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 			req.RemoteAddr = tc.peer
 			if tc.cf != "" {
@@ -39,6 +39,33 @@ func TestRealIPUsesCloudflareClientIP(t *testing.T) {
 			if tc.xff != "" {
 				req.Header.Set("X-Forwarded-For", tc.xff)
 			}
+			h.ServeHTTP(httptest.NewRecorder(), req)
+			if got != tc.want {
+				t.Fatalf("RemoteAddr = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRealIPReadsOnlyTheConfiguredHeader(t *testing.T) {
+	cases := []struct {
+		name, header, want string
+	}{
+		{"empty: a client's header is ignored", "", "203.0.113.7"},
+		{"none: a client's header is ignored", "none", "203.0.113.7"},
+		{"own proxy: its header wins", "X-Real-IP", "198.51.100.2"},
+		{"a list of IPs: peer", "X-Forwarded-For", "203.0.113.7"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var got string
+			h := realIP("", tc.header)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = r.RemoteAddr }))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody)
+			req.RemoteAddr = "203.0.113.7:51234"
+			req.Header.Set("CF-Connecting-IP", "198.51.100.1")
+			req.Header.Set("X-Real-IP", "198.51.100.2")
+			req.Header.Set("None", "198.51.100.5")
+			req.Header.Set("X-Forwarded-For", "198.51.100.3, 198.51.100.4")
 			h.ServeHTTP(httptest.NewRecorder(), req)
 			if got != tc.want {
 				t.Fatalf("RemoteAddr = %q, want %q", got, tc.want)
@@ -59,7 +86,7 @@ func TestRealIPTrustsXClientIPOnlyWithTheSecret(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var got, leaked string
-			h := realIP(secret)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			h := realIP(secret, "CF-Connecting-IP")(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 				got, leaked = r.RemoteAddr, r.Header.Get(clientIPSecretHeader)
 			}))
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
