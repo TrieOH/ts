@@ -25,8 +25,8 @@ services: {}
 `
 
 var (
-	composeDBPort  = regexp.MustCompile(`"127\.0\.0\.1:(\d+):5432"`)
-	composeAPIPort = regexp.MustCompile(`"127\.0\.0\.1:(\d+):8080"`)
+	composeDBPort  = regexp.MustCompile(`"(?:[\d.]+:)?(\d+):5432"`)
+	composeAPIPort = regexp.MustCompile(`"(?:[\d.]+:)?(\d+):8080"`)
 )
 
 // AddToCompose adds the Backend at dir to the app's compose.yml (written

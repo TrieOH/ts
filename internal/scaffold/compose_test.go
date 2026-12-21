@@ -84,3 +84,60 @@ func TestAddToComposeAndDB(t *testing.T) {
 		t.Errorf("adding todo again: %q, %v; want nothing to do", again, err)
 	}
 }
+
+func TestNextPortMatchesBothFormats(t *testing.T) {
+	app := t.TempDir()
+	existing := `services:
+  a-db:
+    ports:
+      - "5432:5432"
+  b-db:
+    ports:
+      - "5433:5432"
+  c-db:
+    ports:
+      - "127.0.0.1:5434:5432"
+  d-db:
+    ports:
+      - "127.0.0.1:5435:5432"
+  a:
+    ports:
+      - "8080:8080"
+  b:
+    ports:
+      - "8081:8080"
+  c:
+    ports:
+      - "127.0.0.1:8082:8080"
+  d:
+    ports:
+      - "127.0.0.1:8083:8080"
+`
+	err := os.WriteFile(filepath.Join(app, ComposeFile), []byte(existing), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = AddToCompose(app, filepath.Join(app, "api", "wspr"), "wspr", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(app, ComposeFile)) //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Services map[string]struct {
+			Ports []string `yaml:"ports"`
+		} `yaml:"services"`
+	}
+	err = yaml.Unmarshal(raw, &doc)
+	if err != nil {
+		t.Fatalf("compose.yml doesn't parse: %v\n%s", err, raw)
+	}
+	if got := doc.Services["wspr-db"].Ports; len(got) != 1 || got[0] != "127.0.0.1:5436:5432" {
+		t.Errorf("wspr-db ports = %v, want [127.0.0.1:5436:5432]", got)
+	}
+	if got := doc.Services["wspr"].Ports; len(got) != 1 || got[0] != "127.0.0.1:8084:8080" {
+		t.Errorf("wspr ports = %v, want [127.0.0.1:8084:8080]", got)
+	}
+}
