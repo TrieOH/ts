@@ -141,3 +141,101 @@ func TestNextPortMatchesBothFormats(t *testing.T) {
 		t.Errorf("wspr ports = %v, want [127.0.0.1:8084:8080]", got)
 	}
 }
+
+func TestComposeJoinsSharedNetwork(t *testing.T) {
+	cases := []struct {
+		name    string
+		compose string
+		wantNet string
+	}{
+		{
+			name: "shared single network",
+			compose: `services:
+  alpha:
+    build:
+      context: .
+    networks:
+      - internal
+  beta:
+    build:
+      context: .
+    networks:
+      - internal
+  mailpit:
+    image: axllent/mailpit
+`,
+			wantNet: "internal",
+		},
+		{
+			name: "no network",
+			compose: `services:
+  alpha:
+    build:
+      context: .
+`,
+			wantNet: "",
+		},
+		{
+			name: "differing networks",
+			compose: `services:
+  alpha:
+    build:
+      context: .
+    networks:
+      - internal
+  beta:
+    build:
+      context: .
+    networks:
+      - other
+`,
+			wantNet: "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			app := t.TempDir()
+			err := os.WriteFile(filepath.Join(app, ComposeFile), []byte(tc.compose), 0o600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// ts new backend (with db) and a second backend without db followed by ts add db.
+			_, err = AddToCompose(app, filepath.Join(app, "api", "wspr"), "wspr", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = AddToCompose(app, filepath.Join(app, "api", "billing"), "billing", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = AddDBToCompose(app, filepath.Join(app, "api", "billing"), "billing")
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(filepath.Join(app, ComposeFile)) //nolint:gosec // test file
+			if err != nil {
+				t.Fatal(err)
+			}
+			var doc struct {
+				Services map[string]struct {
+					Networks []string `yaml:"networks"`
+				} `yaml:"services"`
+			}
+			err = yaml.Unmarshal(raw, &doc)
+			if err != nil {
+				t.Fatalf("compose.yml doesn't parse: %v\n%s", err, raw)
+			}
+			for _, svc := range []string{"wspr", "wspr-db", "billing", "billing-db"} {
+				got := doc.Services[svc].Networks
+				if tc.wantNet == "" {
+					if len(got) != 0 {
+						t.Errorf("%s networks = %v, want none\n%s", svc, got, raw)
+					}
+				} else if len(got) != 1 || got[0] != tc.wantNet {
+					t.Errorf("%s networks = %v, want [%s]\n%s", svc, got, tc.wantNet, raw)
+				}
+			}
+		})
+	}
+}

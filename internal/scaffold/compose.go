@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // ComposeFile is the app's local dev stack: each backend and, with the db
@@ -46,11 +48,12 @@ func AddToCompose(appRoot, dir, name string, db bool) (string, error) {
 		return "", err
 	}
 	self = filepath.ToSlash(self)
+	network := sharedNetwork(src)
 	var blocks []string
 	if db {
-		blocks = append(blocks, dbService(name, self, nextPort(src, composeDBPort, 5432)))
+		blocks = append(blocks, dbService(name, self, nextPort(src, composeDBPort, 5432), network))
 	}
-	blocks = append(blocks, apiService(name, self, nextPort(src, composeAPIPort, 8080), db))
+	blocks = append(blocks, apiService(name, self, nextPort(src, composeAPIPort, 8080), db, network))
 	src, err = insertServices(src, blocks)
 	if err != nil {
 		return "", err
@@ -94,7 +97,8 @@ func AddDBToCompose(appRoot, dir, name string) (string, error) {
 	dependsOn := []string{"    depends_on:", "      " + name + "-db:", "        condition: service_healthy"}
 	lines = slices.Insert(lines, end, dependsOn...)
 	src = strings.Join(lines, "\n")
-	src, err = insertServices(src, []string{dbService(name, filepath.ToSlash(self), nextPort(src, composeDBPort, 5432))})
+	network := sharedNetwork(src)
+	src, err = insertServices(src, []string{dbService(name, filepath.ToSlash(self), nextPort(src, composeDBPort, 5432), network)})
 	if err != nil {
 		return "", err
 	}
@@ -127,12 +131,67 @@ func nextPort(src string, re *regexp.Regexp, start int) int {
 	return start
 }
 
+// sharedNetwork returns the single network every existing backend service
+// (those with a build section) lists in src, or "" if there are none, any
+// backend lists none or multiple, or they differ.
+func sharedNetwork(src string) string {
+	var doc struct {
+		Services map[string]struct {
+			Build    any       `yaml:"build"`
+			Networks yaml.Node `yaml:"networks"`
+		} `yaml:"services"`
+	}
+	err := yaml.Unmarshal([]byte(src), &doc)
+	if err != nil {
+		return ""
+	}
+	var shared string
+	for _, svc := range doc.Services {
+		if svc.Build == nil {
+			continue
+		}
+		nets := serviceNetworks(svc.Networks)
+		if len(nets) != 1 {
+			return ""
+		}
+		if shared == "" {
+			shared = nets[0]
+		} else if shared != nets[0] {
+			return ""
+		}
+	}
+	return shared
+}
+
+func serviceNetworks(n yaml.Node) []string {
+	switch n.Kind {
+	case yaml.SequenceNode:
+		out := make([]string, 0, len(n.Content))
+		for _, item := range n.Content {
+			if item.Value != "" {
+				out = append(out, item.Value)
+			}
+		}
+		return out
+	case yaml.MappingNode:
+		out := make([]string, 0, len(n.Content)/2)
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if n.Content[i].Value != "" {
+				out = append(out, n.Content[i].Value)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
 // dbService is <name>-db. The Postgres image takes the database and role
 // from POSTGRES_*, which the backend's .env names <PREFIX>_POSTGRES_*: the
 // entrypoint maps them, so the credentials are set once.
-func dbService(name, self string, port int) string {
+func dbService(name, self string, port int, network string) string {
 	p := strings.ToUpper(name) + "_POSTGRES_"
-	return fmt.Sprintf(`  %[1]s-db:
+	s := fmt.Sprintf(`  %[1]s-db:
     image: postgres:18
     env_file:
       - path: %[2]s/.env
@@ -151,10 +210,14 @@ func dbService(name, self string, port int) string {
       timeout: 5s
       retries: 10
 `, name, self, p, port)
+	if network != "" {
+		s += "    networks:\n      - " + network + "\n"
+	}
+	return s
 }
 
 // apiService is the Backend itself, built like it deploys.
-func apiService(name, self string, port int, db bool) string {
+func apiService(name, self string, port int, db bool, network string) string {
 	s := fmt.Sprintf(`  %[1]s:
     build:
       context: .
@@ -169,6 +232,9 @@ func apiService(name, self string, port int, db bool) string {
 `, name, self, port)
 	if db {
 		s += "    depends_on:\n      " + name + "-db:\n        condition: service_healthy\n"
+	}
+	if network != "" {
+		s += "    networks:\n      - " + network + "\n"
 	}
 	return s
 }
