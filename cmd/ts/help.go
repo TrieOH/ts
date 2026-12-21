@@ -20,9 +20,9 @@ var helpTopics = []helpEntry{
 		body: `Workflow — from a feature to a route that answers
 
 With the db part, one feature end to end (ts writes the files in brackets,
-you write the rest):
+you write the rest; scripts and agents should pass -y):
 
-  1. ts add feature todos       [spec.yml, operations.go, models/todos.go,
+  1. ts add feature todos -y    [spec.yml, operations.go, models/todos.go,
                                  001_create_todos.sql, db/queries/todos.sql,
                                  ports/todos.go, repo.go]
   2. the table in db/migrations/001_create_todos.sql, the fields in
@@ -34,7 +34,7 @@ you write the rest):
                                  its port method and a repo method]
   5. the query's SQL in db/queries/todos.sql (-- name: at column 1, @name
      params), or ts add query todos ListTodos for one without a route
-  6. ts gen --fix               [sqlc; the repo method calls the query
+  6. ts gen --fix -y            [sqlc; the repo method calls the query
                                  (with mapTodo), the operation calls the
                                  port, and x-problems follows]
   7. anything the fix left as a TODO, and the operation's own logic:
@@ -375,7 +375,12 @@ Then list the slug on any operation that can return it:
   x-problems: [not-found, duplicate-title]
 
 ts gen runs problemgen check to verify every error returned by an operation
-is declared in its x-problems.`,
+is declared in its x-problems.
+
+Errors returned by custom authenticators (httpserver.Authenticators) need
+mapping too, or they answer 500. Map them to a shared auth problem:
+
+  ts add problem invalid-token --shared --error ErrInvalidSession --detail "invalid session"`,
 	},
 	{
 		name:    "parts",
