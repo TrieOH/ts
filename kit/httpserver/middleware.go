@@ -48,22 +48,28 @@ const (
 //     X-Client-IP-Secret. A front's server side (the BFF) calls the API from
 //     Cloudflare's Worker egress, so without it every user of that front
 //     would share one address.
-//   - else CF-Connecting-IP. Backends run as Cloudflare Containers reached
-//     only through their Worker, and Cloudflare's edge overwrites it on
-//     every request, so a client cannot pick it.
+//   - else header, unless it's empty or "none". By default it's CF-Connecting-IP:
+//     Backends run as Cloudflare Containers reached only through their
+//     Worker, and Cloudflare's edge overwrites it on every request, so a
+//     client cannot pick it. Elsewhere it's only as trustworthy as the proxy
+//     that sets it.
 //   - else the peer's IP with its port stripped.
 //
-// X-Forwarded-For is never read: Cloudflare doesn't send it and any value
-// would come from the client. Both client-IP headers are removed before the
-// request goes on, so nothing downstream logs the secret.
-func realIP(clientIPSecret string) func(http.Handler) http.Handler {
+// A header holding more than one IP, as X-Forwarded-For can, doesn't parse
+// and falls back to the peer. Both X-Client-IP headers are removed before
+// the request goes on, so nothing downstream logs the secret.
+func realIP(clientIPSecret, header string) func(http.Handler) http.Handler {
+	// Dropped here: a client could send a header really called "none".
+	if strings.EqualFold(header, "none") {
+		header = ""
+	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			trusted := clientIPSecret != "" &&
 				subtle.ConstantTimeCompare([]byte(r.Header.Get(clientIPSecretHeader)), []byte(clientIPSecret)) == 1
 			if ip, ok := parseIP(r.Header.Get(clientIPHeader)); trusted && ok {
 				r.RemoteAddr = ip.String()
-			} else if ip, ok := parseIP(r.Header.Get("CF-Connecting-IP")); ok {
+			} else if ip, ok := parseIP(r.Header.Get(header)); header != "" && ok {
 				r.RemoteAddr = ip.String()
 			} else if ip, ok := peerAddr(r.RemoteAddr); ok {
 				r.RemoteAddr = ip.String()

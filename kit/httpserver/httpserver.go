@@ -36,6 +36,10 @@ type Config struct {
 	// ClientIPSecret lets a trusted front name its user's IP (see realIP).
 	// Empty: X-Client-IP is never read.
 	ClientIPSecret string
+	// ClientIPHeader is the header a proxy in front of the backend sets to the
+	// client's IP (see realIP). Empty or "none": only the connection's
+	// address counts.
+	ClientIPHeader string
 	// OpenAPISpec, when set, is served at GET /docs/openapi.yml — the
 	// service's OpenAPI 3.1 specification (the same content as
 	// api/<svc>/api-spec.yml), for docs tooling to fetch and render.
@@ -192,7 +196,7 @@ func stack(cfg Config) []func(http.Handler) http.Handler {
 	}
 
 	mwStack := []func(http.Handler) http.Handler{
-		realIP(cfg.ClientIPSecret),
+		realIP(cfg.ClientIPSecret, cfg.ClientIPHeader),
 		requestID,
 		logs(telemetry.Log(), skipLog),
 		metrics(collectors, []string{"/health"}),

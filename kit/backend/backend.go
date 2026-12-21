@@ -162,6 +162,7 @@ func start(ctx context.Context, app App, ops []openapispec.Operation) (http.Hand
 		OpenAPISpec:        app.Spec,
 		Problems:           app.Problems,
 		ClientIPSecret:     app.Server.ClientIPSecret,
+		ClientIPHeader:     app.Server.ClientIPHeader,
 		RateLimit: httpserver.RateLimit{
 			Disabled: app.Server.DisableRateLimit,
 			RPS:      app.Server.RateLimitRPS,

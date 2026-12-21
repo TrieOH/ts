@@ -39,6 +39,12 @@ type Server struct {
 	// so a front's server-side calls are rate limited per user instead of
 	// all sharing the Worker's egress address. Empty: never trusted.
 	ClientIPSecret string `env:"CLIENT_IP_SECRET"`
+	// ClientIPHeader is the header that names the client's IP. The default
+	// is safe only behind Cloudflare, which overwrites it on every request.
+	// Behind another proxy, name the header that proxy sets to a single IP.
+	// With no proxy, set it to none: otherwise clients choose their own IP.
+	// Blank means the default, not none.
+	ClientIPHeader string `env:"CLIENT_IP_HEADER" envDefault:"CF-Connecting-IP"`
 }
 
 // Postgres is the backend's own database, configured by POSTGRES_* in the
