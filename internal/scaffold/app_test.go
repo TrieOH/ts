@@ -3,6 +3,7 @@ package scaffold
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -396,6 +397,56 @@ func TestGoModPinsTS(t *testing.T) {
 		}
 		if strings.Contains(string(raw), TSTool) {
 			t.Errorf("%s: a dev build can't require itself; ts new backend pins the latest with go get -tool:\n%s", dev, raw)
+		}
+	}
+}
+
+func TestJustfileMigratePortSearch(t *testing.T) {
+	_, err := exec.LookPath("awk")
+	if err != nil {
+		t.Skip("awk not installed")
+	}
+	dir := filepath.Join(t.TempDir(), "app")
+	_, err = NewApp(dir, "", "shopd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	just := read(t, filepath.Join(dir, "justfile"))
+	const prefix = "local_port=$(awk -v svc=\"  {{SVC}}-db:\" '"
+	const suffix = "' compose.yml)"
+	_, after, ok := strings.Cut(just, prefix)
+	if !ok {
+		t.Fatalf("justfile missing migrate awk port search:\n%s", just)
+	}
+	awkProg, _, ok := strings.Cut(after, suffix)
+	if !ok {
+		t.Fatalf("justfile migrate awk line has unexpected shape:\n%s", after)
+	}
+
+	compose := `services:
+  alpha-db:
+    ports:
+      - "5433:5432"
+  beta-db:
+    ports:
+      - "127.0.0.1:5436:5432"
+`
+	composePath := filepath.Join(dir, "compose.yml")
+	err = os.WriteFile(composePath, []byte(compose), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct{ svc, want string }{
+		{"alpha", "5433"},
+		{"beta", "5436"},
+	} {
+		out, err := exec.CommandContext(t.Context(), "awk", "-v", "svc=  "+tc.svc+"-db:", awkProg, composePath).Output() //nolint:gosec // test runs template awk on temp file
+		if err != nil {
+			t.Fatalf("awk for %s failed: %v", tc.svc, err)
+		}
+		if got := strings.TrimSpace(string(out)); got != tc.want {
+			t.Errorf("migrate port for %s = %q, want %q", tc.svc, got, tc.want)
 		}
 	}
 }
