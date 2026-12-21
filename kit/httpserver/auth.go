@@ -8,8 +8,8 @@ import (
 )
 
 // Authenticators verify the two credentials a request can carry. Each
-// returns the context with the caller's identity on it; any error answers
-// 401 with the error's message (or its mapped one).
+// returns the context with the caller's identity on it; any error is
+// written through the Backend's problem mapper (unmapped errors answer 500).
 type Authenticators struct {
 	JWT    func(ctx context.Context, token string) (context.Context, error)
 	APIKey func(ctx context.Context, rawKey string) (context.Context, error)
