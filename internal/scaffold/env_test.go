@@ -8,6 +8,7 @@ APP_NAME=Todo             # [required]
 PORT=8080 # [optional]
 CORS_ALLOWED_HEADERS=Content-Type,X-Request-ID,Authorization,X-API-KEY # [required]
 NO_COMMENT=1
+BLANK=    # [required]
 
 A=1 # a
 LONGER_NAME=value   # b
@@ -17,6 +18,8 @@ APP_NAME=Todo # [required]
 PORT=8080     # [optional]
 CORS_ALLOWED_HEADERS=Content-Type,X-Request-ID,Authorization,X-API-KEY # [required]
 NO_COMMENT=1
+# [required]
+BLANK=
 
 A=1               # a
 LONGER_NAME=value # b
