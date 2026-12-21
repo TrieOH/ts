@@ -82,7 +82,7 @@ func (p *place) plan(f flowName, a *prompt.Answers) []op {
 		}
 		ops = append(ops, routeOp(root, a, info))
 	case flowQuery:
-		q := scaffold.Query{Feature: a.Str("qFeature"), Name: a.Str("qName"), Kind: a.Str("qKind")}
+		q := scaffold.Query{Feature: a.Str("qFeature"), Name: a.Str("qName"), Kind: a.Str("qKind"), Table: a.Str("qTable")}
 		ops = append(ops, queryOp(root, q))
 		if a.Str("qRoute") == "yes" {
 			ops = append(ops, routeOp(root, queryRouteAnswers(q, info), info))
@@ -139,7 +139,7 @@ func (p *place) newAppOp(a *prompt.Answers) op {
 		"ts add feature",
 	}
 	if slices.Contains(parts, "cloudflare") {
-		next[2] = "pnpm install, for the Worker in api/" + backend + "/cloudflare/"
+		next[2] = pkgInstallCmd(dir) + ", for the Worker in api/" + backend + "/cloudflare/"
 	}
 	return op{
 		title: "new app " + a.Str("appName"),
@@ -193,7 +193,11 @@ func (p *place) newBackendOp(dir, name, module, kit string, parts []string) op {
 	envFile := p.rel(filepath.Join(dir, ".env"))
 	next := []string{"cp " + p.rel(filepath.Join(dir, ".example.env")) + " " + envFile + " (fill it in)", "just run " + name, "ts add feature"}
 	if slices.Contains(parts, "cloudflare") {
-		next[2] = "pnpm install, for the Worker in " + p.rel(filepath.Join(dir, layout.CloudflareDir)) + "/"
+		wsRoot := dir
+		if p.ws != nil {
+			wsRoot = p.ws.Root
+		}
+		next[2] = pkgInstallCmd(wsRoot) + ", for the Worker in " + p.rel(filepath.Join(dir, layout.CloudflareDir)) + "/"
 	}
 	changes := []change{{"+", dir + "/", backendNote(parts)}}
 	if p.ws != nil {
@@ -416,8 +420,9 @@ func queryOp(root string, q scaffold.Query) op {
 		},
 		keep: []string{root},
 		run: func(ctx context.Context) error {
-			if !scaffold.FeatureTable(root, q.Feature) {
-				return fmt.Errorf("db/migrations creates no %s table, which the query's skeleton reads: write it first (ts help workflow)", q.Feature)
+			table := scaffold.ResolveQueryTable(root, q)
+			if !scaffold.HasTable(root, table) {
+				return fmt.Errorf("db/migrations creates no %s table, which the query's skeleton reads: write it first (ts help workflow)", table)
 			}
 			err := prompt.Spin(ctx, "Writing the query", func() error {
 				_, err := scaffold.AddQuery(root, q)
@@ -852,7 +857,7 @@ func partsOp(root string, parts []string) op {
 			)
 		}
 		if slices.Contains(parts, "cloudflare") {
-			next = append(next, "pnpm install, for the Worker in "+relOr(root, filepath.Join(root, layout.CloudflareDir))+"/")
+			next = append(next, pkgInstallCmd(root)+", for the Worker in "+relOr(root, filepath.Join(root, layout.CloudflareDir))+"/")
 		}
 		if len(next) == 0 {
 			next = []string{"ts add feature"}
@@ -860,6 +865,40 @@ func partsOp(root string, parts []string) op {
 		return next
 	}
 	return o
+}
+
+// pkgInstallCmd picks the JS package manager's install command for the repo
+// containing dir (walking up for bun/pnpm/yarn/npm lockfiles), defaulting to
+// pnpm install when none is present.
+func pkgInstallCmd(dir string) string {
+	cur := abs(dir)
+	for {
+		for _, f := range []string{"bun.lock", "bun.lockb", "bunfig.toml"} {
+			if fileExists(filepath.Join(cur, f)) {
+				return "bun install"
+			}
+		}
+		if fileExists(filepath.Join(cur, "pnpm-lock.yaml")) {
+			return "pnpm install"
+		}
+		if fileExists(filepath.Join(cur, "yarn.lock")) {
+			return "yarn install"
+		}
+		if fileExists(filepath.Join(cur, "package-lock.json")) {
+			return "npm install"
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return "pnpm install"
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p) //nolint:gosec // checking for lockfiles in parent workspace directories
+	return err == nil
 }
 
 // nextLines is what's printed after an op: one highlighted next step, at

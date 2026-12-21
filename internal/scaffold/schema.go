@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -49,6 +52,13 @@ func AddSchema(root, feature, name, description string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	err = os.WriteFile(path, f.bytes(), 0o644) //nolint:gosec // source, readable like the rest of the tree
+	if err != nil {
+		return nil, err
+	}
+	if modelTypeExists(root, name) {
+		return []string{path}, nil
+	}
 	models := filepath.Join(root, "models", feature+".go")
 	src, err := os.ReadFile(models) //nolint:gosec // the feature's own models file
 	if errors.Is(err, os.ErrNotExist) {
@@ -58,11 +68,31 @@ func AddSchema(root, feature, name, description string) ([]string, error) {
 		return nil, err
 	}
 	src = fmt.Appendf(bytes.TrimRight(src, "\n"), "\n\n// %s is %s Add its fields here and in the schema's properties.\ntype %s struct{}\n", name, lowerFirst(description), name)
-	err = os.WriteFile(path, f.bytes(), 0o644) //nolint:gosec // source, readable like the rest of the tree
-	if err != nil {
-		return nil, err
-	}
 	return []string{path, models}, os.WriteFile(models, src, 0o644) //nolint:gosec // source, readable like the rest of the tree
+}
+
+// modelTypeExists reports whether any Go file in models/ already declares type name.
+func modelTypeExists(root, name string) bool {
+	files, _ := filepath.Glob(filepath.Join(root, "models", "*.go"))
+	fset := token.NewFileSet()
+	for _, p := range files {
+		file, err := parser.ParseFile(fset, p, nil, 0)
+		if err != nil {
+			continue
+		}
+		for _, d := range file.Decls {
+			gd, ok := d.(*ast.GenDecl)
+			if !ok || gd.Tok != token.TYPE {
+				continue
+			}
+			for _, spec := range gd.Specs {
+				if ts, ok := spec.(*ast.TypeSpec); ok && ts.Name.Name == name {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func lowerFirst(s string) string {

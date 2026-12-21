@@ -125,8 +125,8 @@ var commands = []command{
 			"list the slug in its x-problems (ts gen --fix adds it)",
 		},
 		examples: []string{
-			"ts add problem todo-title-taken --status 409 --constraint todos_title_unique",
-			"ts add problem not-found --shared --error ErrTodoNotFound",
+			`ts add problem todo-title-taken --status 409 --detail "a todo with this title already exists" --constraint todos_title_unique`,
+			`ts add problem not-found --shared --error ErrTodoNotFound --detail "todo not found"`,
 		},
 	},
 	{
@@ -142,6 +142,7 @@ var commands = []command{
 		path: "add query", args: "[feature] [Name]", summary: "a query skeleton, its port method and a repo method waiting for it",
 		flags: []string{
 			"--kind one|many|exec   what it returns (default: from the name)",
+			"--table T              target SQL table (default: inferred from Name against migrations, else feature)",
 			"--route                also add the route that calls it (Get, List, Create, Update, Delete)",
 		},
 		writes: []string{

@@ -39,8 +39,8 @@ you write the rest; scripts and agents should pass -y):
                                  port, and x-problems follows]
   7. anything the fix left as a TODO, and the operation's own logic:
      ts help ports, repo, operations
-  8. ts clean                   [strips the stub markers]
-  9. just migrate todo          [applies the migration]
+  8. ts clean -y                [strips the stub markers]
+  9. just db todo               [starts the database and applies the migration]
  10. just run todo              [the backend in compose, on 127.0.0.1:8080]
 
 Without the db part, skip the migration, the query, the port and the repo.`,
@@ -367,8 +367,9 @@ errors in errs/. Three scopes exist:
 Add a problem (or map a new error to a shared one) with ts add problem:
 
   ts add problem duplicate-title --status 409 --title "Duplicate title" \
+      --detail "a task with this title already exists" \
       --error ErrDuplicateTitle --constraint tasks_title_unique
-  ts add problem not-found --shared --error ErrTaskNotFound
+  ts add problem not-found --shared --error ErrTaskNotFound --detail "task not found"
 
 Then list the slug on any operation that can return it:
 

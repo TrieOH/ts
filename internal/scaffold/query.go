@@ -35,6 +35,7 @@ type Query struct {
 	Feature string
 	Name    string // GetTodo, ListTodos, CreateTodo…
 	Kind    string // one, many or exec; empty: from the name
+	Table   string // target table; empty: inferred from Name against migrations, else Feature
 }
 
 var queryName = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
@@ -73,15 +74,79 @@ func DefaultQueryKind(name string) string {
 // the one a query skeleton reads (sqlc refuses a query on a table it
 // doesn't know).
 func FeatureTable(root, feature string) bool {
+	return HasTable(root, feature)
+}
+
+var createTableRe = regexp.MustCompile(`(?i)\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"?([a-z_][a-z0-9_]*)"?\s*\(`)
+
+// MigrationTables returns all table names created in db/migrations/*.sql.
+func MigrationTables(root string) []string {
 	files, _ := filepath.Glob(filepath.Join(root, layout.MigrationsDir, "*.sql"))
-	re := regexp.MustCompile(`(?i)\bCREATE\s+TABLE\s+(IF\s+NOT\s+EXISTS\s+)?"?` + regexp.QuoteMeta(feature) + `"?\s*\(`)
+	seen := map[string]bool{}
+	var out []string
 	for _, f := range files {
 		src, err := os.ReadFile(f) //nolint:gosec // the backend's own migrations
-		if err == nil && re.Match(src) {
-			return true
+		if err != nil {
+			continue
+		}
+		up, _, _ := strings.Cut(string(src), "-- +goose Down")
+		for _, m := range createTableRe.FindAllStringSubmatch(up, -1) {
+			t := strings.ToLower(m[1])
+			if !seen[t] {
+				seen[t] = true
+				out = append(out, t)
+			}
 		}
 	}
-	return false
+	return out
+}
+
+// HasTable reports whether db/migrations/*.sql creates table.
+func HasTable(root, table string) bool {
+	return slices.Contains(MigrationTables(root), strings.ToLower(table))
+}
+
+// ResolveQueryTable picks the SQL table for q: q.Table if set, otherwise a
+// migration table matching the noun in q.Name (e.g. ListEnvironments ->
+// environments), falling back to q.Feature.
+func ResolveQueryTable(root string, q Query) string {
+	if q.Table != "" {
+		return q.Table
+	}
+	tables := MigrationTables(root)
+	if len(tables) == 0 {
+		return q.Feature
+	}
+	noun := q.Name
+	if v := QueryVerb(q.Name); v != "" {
+		noun = q.Name[len(v):]
+	}
+	snake := toSnake(noun)
+	candidates := []string{snake, snake + "s", snake + "es"}
+	if strings.HasSuffix(snake, "y") && len(snake) > 1 {
+		candidates = append(candidates, snake[:len(snake)-1]+"ies")
+	}
+	for _, c := range candidates {
+		if slices.Contains(tables, c) {
+			return c
+		}
+	}
+	return q.Feature
+}
+
+func toSnake(s string) string {
+	var b strings.Builder
+	for i, r := range s {
+		if r >= 'A' && r <= 'Z' {
+			if i > 0 {
+				b.WriteByte('_')
+			}
+			b.WriteRune(r + ('a' - 'A'))
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // HasQuery reports whether db/queries/<feature>.sql already declares name.
@@ -173,7 +238,12 @@ func WireExistingQuery(root string, q Query) ([]string, error) {
 			return nil, fmt.Errorf("%s doesn't exist: is %s a feature with the db part?", relTo(root, p), q.Feature)
 		}
 	}
-	sig := portSignature(q, d)
+	table := ResolveQueryTable(root, q)
+	modelType := d.Type
+	if table != q.Feature {
+		modelType = ModelType(table)
+	}
+	sig := portSignature(q, modelType)
 	var changed []string
 	if !HasPortMethod(root, q.Feature, q.Name) {
 		err = addPortMethod(ports, d.Type+"Repo", q.Name+sig, module)
@@ -234,8 +304,13 @@ func AddQuery(root string, q Query) ([]string, error) {
 	if regexp.MustCompile(`(?m)^-- name: ` + q.Name + `\b`).Match(src) {
 		return nil, fmt.Errorf("%w: %s already declares %s", ErrExists, relTo(root, queries), q.Name)
 	}
-	sig := portSignature(q, d)
-	src = append(bytes.TrimRight(src, "\n"), []byte("\n\n"+querySkeleton(q, d.Name))...)
+	table := ResolveQueryTable(root, q)
+	modelType := d.Type
+	if table != q.Feature {
+		modelType = ModelType(table)
+	}
+	sig := portSignature(q, modelType)
+	src = append(bytes.TrimRight(src, "\n"), []byte("\n\n"+querySkeleton(q, table))...)
 	err = os.WriteFile(queries, src, 0o644) //nolint:gosec // source, readable like the rest of the tree
 	if err != nil {
 		return nil, err
@@ -279,8 +354,8 @@ func querySkeleton(q Query, table string) string {
 // portSignature is the port method's parameters and results, in model
 // types only (never sqlc's): what the query takes and gives, as the
 // operation sees it.
-func portSignature(q Query, d featureData) string {
-	model := "models." + d.Type
+func portSignature(q Query, modelType string) string {
+	model := "models." + modelType
 	switch QueryVerb(q.Name) {
 	case "get":
 		return "(ctx context.Context, id uuid.UUID) (*" + model + ", error)"

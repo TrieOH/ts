@@ -168,7 +168,7 @@ type cli struct {
 }
 
 var (
-	valued   = []string{"module", "kit", "backend", "name", "op", "body", "response", "status", "title", "description", "error", "detail", "feature", "scope", "security", "tag", "n", "kind"}
+	valued   = []string{"module", "kit", "backend", "name", "op", "body", "response", "status", "title", "description", "error", "detail", "feature", "scope", "security", "tag", "n", "kind", "table"}
 	repeated = []string{"param", "query", "constraint"}
 	switches = append([]string{"spec-only", "fix", "shared", "one", "list", "optional", "cache", "path", "json", "route", "add-query"}, scaffold.PartNames...)
 )
@@ -217,7 +217,18 @@ func (c *cli) long(a string, args []string, i int) (int, error) {
 	c.given = append(c.given, name)
 	switch {
 	case slices.Contains(switches, name):
-		c.bools[name] = true
+		if hasValue {
+			switch strings.ToLower(v) {
+			case "true", "1":
+				c.bools[name] = true
+			case "false", "0":
+				c.bools[name] = false
+			default:
+				return i, fmt.Errorf("--%s expects true or false, got %q", name, v)
+			}
+		} else {
+			c.bools[name] = true
+		}
 	case slices.Contains(valued, name) || slices.Contains(repeated, name):
 		if !hasValue {
 			if i+1 >= len(args) {
@@ -445,9 +456,13 @@ func (c *cli) addRequest(init map[string]any) (flowName, map[string]any, error) 
 		init["mName"] = c.arg(2)
 		return flowMigration, init, nil
 	case "query":
-		init["qFeature"], init["qName"], init["qKind"] = c.arg(2), c.arg(3), c.flag("kind")
-		if c.bools["route"] {
-			init["qRoute"] = "yes"
+		init["qFeature"], init["qName"], init["qKind"], init["qTable"] = c.arg(2), c.arg(3), c.flag("kind"), c.flag("table")
+		if v, ok := c.bools["route"]; ok {
+			if v {
+				init["qRoute"] = "yes"
+			} else {
+				init["qRoute"] = "no"
+			}
 		}
 		return flowQuery, init, nil
 	case "route":
@@ -486,11 +501,15 @@ func (c *cli) routeAnswers(init map[string]any) map[string]any {
 			init["rShape"] = shape
 		}
 	}
-	if c.bools["cache"] {
-		init["rCache"] = true
+	if v, ok := c.bools["cache"]; ok {
+		init["rCache"] = v
 	}
-	if c.bools["add-query"] {
-		init["rQuery"] = "yes"
+	if v, ok := c.bools["add-query"]; ok {
+		if v {
+			init["rQuery"] = "yes"
+		} else {
+			init["rQuery"] = "no"
+		}
 	}
 	switch s, ok := c.flags["security"]; {
 	case !ok:

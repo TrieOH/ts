@@ -51,13 +51,6 @@ func DetectParts(root string) (Parts, error) {
 	if err != nil {
 		return p, err
 	}
-	spec, err := readYAML(filepath.Join(root, layout.SpecFile))
-	if err != nil {
-		return p, err
-	}
-	components, _ := child(spec.root, "components")
-	schemes, _ := child(components, "securitySchemes")
-	p.Auth = schemes != nil && len(schemes.Content) > 0
 	main, err := mainFile(root)
 	if err != nil {
 		return p, err
@@ -66,22 +59,41 @@ func DetectParts(root string) (Parts, error) {
 	if err != nil {
 		return p, err
 	}
+	p.Auth = bytes.Contains(src, []byte("identityx.Module("))
 	p.Email = bytes.Contains(src, []byte("email.Module("))
 	p.Jobs = bytes.Contains(src, []byte("jobs.Module(")) || exists(filepath.Join(root, "internal", "jobs"))
 	return p, nil
 }
 
-// mainFile is the Backend's cmd/<name>/main.go: the one main package
-// under cmd/.
+// mainFile is the Backend's server cmd/<name>/main.go. When a backend has
+// companion binaries under cmd/ (e.g. a CLI alongside the server), it picks
+// the one that calls backend.Run, falling back to cmd/<backend>/main.go.
 func mainFile(root string) (string, error) {
 	matches, err := filepath.Glob(filepath.Join(root, "cmd", "*", "main.go"))
 	if err != nil {
 		return "", err
 	}
-	if len(matches) != 1 {
-		return "", fmt.Errorf("%s: want one cmd/<name>/main.go, found %d", root, len(matches))
+	if len(matches) == 0 {
+		return "", fmt.Errorf("%s: want one cmd/<name>/main.go, found 0", root)
 	}
-	return matches[0], nil
+	if len(matches) == 1 {
+		return matches[0], nil
+	}
+	var servers []string
+	for _, m := range matches {
+		src, err := os.ReadFile(m) //nolint:gosec // the Backend's own cmd/*/main.go
+		if err == nil && bytes.Contains(src, []byte("backend.Run(")) {
+			servers = append(servers, m)
+		}
+	}
+	if len(servers) == 1 {
+		return servers[0], nil
+	}
+	byName := filepath.Join(root, "cmd", filepath.Base(root), "main.go")
+	if slices.Contains(matches, byName) {
+		return byName, nil
+	}
+	return "", fmt.Errorf("%s: want one server cmd/<name>/main.go calling backend.Run, found %d binaries under cmd/", root, len(matches))
 }
 
 // AddPart turns a part on in the Backend at root: the part's own files, the
