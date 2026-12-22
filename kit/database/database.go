@@ -20,7 +20,7 @@ func WaitForDB(ctx context.Context, timeout time.Duration, cfg Config) (*pgxpool
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	pool, err := tryConnect(ctx, cfg.DSN(), cfg.MaxConns, 5)
+	pool, err := tryConnect(ctx, cfg, 5)
 	if err != nil {
 		return nil, fmt.Errorf("database unreachable: %w", err)
 	}
@@ -31,13 +31,13 @@ func CloseDB(pool *pgxpool.Pool) {
 	pool.Close()
 }
 
-func tryConnect(ctx context.Context, dsn string, maxConns int32, maxAttempts int) (*pgxpool.Pool, error) {
-	cfg, err := pgxpool.ParseConfig(dsn)
+func tryConnect(ctx context.Context, conf Config, maxAttempts int) (*pgxpool.Pool, error) {
+	cfg, err := pgxpool.ParseConfig(conf.DSN())
 	if err != nil {
 		return nil, fmt.Errorf("unable to parse database URL: %w", err)
 	}
-	if maxConns > 0 {
-		cfg.MaxConns = maxConns
+	if conf.MaxConns > 0 {
+		cfg.MaxConns = conf.MaxConns
 	}
 	cfg.ConnConfig.Tracer = otelpgx.NewTracer()
 
@@ -50,7 +50,7 @@ func tryConnect(ctx context.Context, dsn string, maxConns int32, maxAttempts int
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		telemetry.Log().InfoContext(ctx, "waiting for database", slog.Int("attempt", attempt), slog.Int("max_attempts", maxAttempts))
 
-		err = pingOnce(ctx, pool, maxAttempts-attempt+1)
+		err = pingOnce(ctx, pool, maxAttempts-attempt+1, conf.SkipPing)
 		if err == nil {
 			telemetry.Log().InfoContext(ctx, "database connected", slog.Int("attempt", attempt))
 			return pool, nil
@@ -72,13 +72,21 @@ func tryConnect(ctx context.Context, dsn string, maxConns int32, maxAttempts int
 
 // pingOnce gives one ping an even share of what is left of ctx's budget, so a
 // hung first ping can't use it all and leave no room for the retries.
-func pingOnce(ctx context.Context, pool *pgxpool.Pool, attemptsLeft int) error {
+func pingOnce(ctx context.Context, pool *pgxpool.Pool, attemptsLeft int, connectOnly bool) error {
 	pingCtx := ctx
 	if deadline, ok := ctx.Deadline(); ok {
 		share := time.Until(deadline) / time.Duration(attemptsLeft)
 		var cancel context.CancelFunc
 		pingCtx, cancel = context.WithTimeout(ctx, share)
 		defer cancel()
+	}
+	if connectOnly {
+		conn, err := pool.Acquire(pingCtx)
+		if err != nil {
+			return err
+		}
+		conn.Release()
+		return nil
 	}
 	return pool.Ping(pingCtx)
 }

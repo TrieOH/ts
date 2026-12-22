@@ -22,6 +22,12 @@ type Config struct {
 	Password       string
 	SSLMode        string
 	ChannelBinding string
+	// SSLNegotiation is "direct" to start TLS without asking first. Empty is
+	// Postgres's own way. It needs an SSLMode that requires TLS.
+	SSLNegotiation string
+	// SkipPing leaves out the ping after the first connection. The first query
+	// then finds out what the ping would have, so the caller retries it.
+	SkipPing bool
 	// MaxConns caps the pgx pool; zero keeps pgx's default.
 	MaxConns int32
 }
@@ -38,6 +44,9 @@ func (c Config) DSN() string {
 	query := url.Values{}
 	query.Set("sslmode", ssl)
 	query.Set("channel_binding", channelBinding)
+	if c.SSLNegotiation == "direct" && ssl != "disable" && ssl != "allow" && ssl != "prefer" {
+		query.Set("sslnegotiation", "direct")
+	}
 	return fmt.Sprintf(
 		"postgres://%s@%s/%s?%s",
 		url.UserPassword(c.User, c.Password).String(), net.JoinHostPort(c.Host, c.port()), url.PathEscape(c.DB), query.Encode(),

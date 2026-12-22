@@ -30,7 +30,12 @@ type Option func(*options)
 type options struct {
 	backend    string
 	migrations fs.FS
+	skipPing   bool
 }
+
+// SkipPing leaves out the ping after connecting, for a Backend whose Build
+// starts with a query of its own and retries it (database.Config.SkipPing).
+func SkipPing() Option { return func(o *options) { o.skipPing = true } }
 
 // Migrations lets Module warn at boot when the database is behind the
 // backend's migrations (db.Migrations, the embedded db/migrations). It never
@@ -53,7 +58,9 @@ func Module(cfg libconfig.Postgres, constraints database.ConstraintErrors, opts 
 	return backend.Module{
 		Name: "postgres",
 		Open: func(ctx context.Context, d *backend.Deps) (backend.Close, error) {
-			pool, err := database.Connect(ctx, libconfig.DBConnectionConfig(cfg), constraints)
+			conn := libconfig.DBConnectionConfig(cfg)
+			conn.SkipPing = o.skipPing
+			pool, err := database.Connect(ctx, conn, constraints)
 			if err != nil {
 				return nil, err
 			}
