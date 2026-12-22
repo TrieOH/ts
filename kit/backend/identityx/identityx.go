@@ -10,6 +10,7 @@ package identityx
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -128,8 +129,19 @@ func Module(cfg Config, opts ...Option) backend.Module {
 				Client: client,
 				Auth:   primitives(client, cfg.URL, o),
 			}
+			d.KeyProject = ownKey(cfg)
 			return backend.NoClose, nil
 		},
+	}
+}
+
+// ownKey accepts only the Backend's own API key, which its website's server
+// sends too. Comparing takes no call to IdentityX, so rate limiting never
+// wakes it.
+func ownKey(cfg Config) httpserver.KeyProject {
+	return func(_ context.Context, rawKey string) (string, bool) {
+		ok := cfg.APIKey != "" && subtle.ConstantTimeCompare([]byte(rawKey), []byte(cfg.APIKey)) == 1
+		return cfg.ProjectID.String(), ok
 	}
 }
 

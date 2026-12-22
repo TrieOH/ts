@@ -56,8 +56,10 @@ const (
 //   - else the peer's IP with its port stripped.
 //
 // A header holding more than one IP, as X-Forwarded-For can, doesn't parse
-// and falls back to the peer. Both X-Client-IP headers are removed before
-// the request goes on, so nothing downstream logs the secret.
+// and falls back to the peer. An X-Client-IP sent with an X-Client-IP-Key
+// never sets RemoteAddr: it is kept for clientLimits, which checks the key.
+// All X-Client-IP headers are removed before the request goes on, so nothing
+// downstream logs the secret or the key.
 func realIP(clientIPSecret, header string) func(http.Handler) http.Handler {
 	// Dropped here: a client could send a header really called "none".
 	if strings.EqualFold(header, "none") {
@@ -74,8 +76,13 @@ func realIP(clientIPSecret, header string) func(http.Handler) http.Handler {
 			} else if ip, ok := peerAddr(r.RemoteAddr); ok {
 				r.RemoteAddr = ip.String()
 			}
+			if ip, ok := parseIP(r.Header.Get(clientIPHeader)); ok && r.Header.Get(clientIPKeyHeader) != "" {
+				claim := ipClaim{ip: ip.String(), key: r.Header.Get(clientIPKeyHeader)}
+				r = r.WithContext(context.WithValue(r.Context(), ipClaimKey{}, claim))
+			}
 			r.Header.Del(clientIPHeader)
 			r.Header.Del(clientIPSecretHeader)
+			r.Header.Del(clientIPKeyHeader)
 			next.ServeHTTP(w, r)
 		})
 	}
@@ -306,7 +313,7 @@ type clientLimiter struct {
 	lastSeen time.Time
 }
 
-// rateLimiter is a token bucket per client IP (r.RemoteAddr after realIP).
+// rateLimiter is a token bucket per key (see clientLimits).
 // Idle buckets are swept on the request path, so the map is bounded by the
 // clients seen in the last limiterIdleTTL.
 type rateLimiter struct {
@@ -346,16 +353,6 @@ func (rl *rateLimiter) allow(key string) bool {
 	}
 	c.lastSeen = now
 	return c.limiter.AllowN(now, 1)
-}
-
-func (rl *rateLimiter) middleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !rl.allow(limiterKey(r.RemoteAddr)) {
-			WriteError(w, r, ErrRateLimited)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
 }
 
 // limiterKey is the rate limit bucket for a client address: the address
