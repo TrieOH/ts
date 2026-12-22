@@ -3,7 +3,6 @@ package httpserver
 import (
 	"bufio"
 	"context"
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -35,20 +34,13 @@ func RequestIDFromCtx(ctx context.Context) string {
 	return v
 }
 
-// Headers a trusted front uses to name its user's IP (see realIP).
-const (
-	clientIPHeader       = "X-Client-IP"
-	clientIPSecretHeader = "X-Client-IP-Secret" //nolint:gosec // a header name, not a credential
-)
+// The header a project's server names its user's IP in (see clientLimits).
+const clientIPHeader = "X-Client-IP"
 
 // realIP sets r.RemoteAddr to the client's bare IP, so the rate limiter keys
 // per client and not per connection:
 //
-//   - X-Client-IP, when the request also carries clientIPSecret in
-//     X-Client-IP-Secret. A front's server side (the BFF) calls the API from
-//     Cloudflare's Worker egress, so without it every user of that front
-//     would share one address.
-//   - else header, unless it's empty or "none". By default it's CF-Connecting-IP:
+//   - header, unless it's empty or "none". By default it's CF-Connecting-IP:
 //     Backends run as Cloudflare Containers reached only through their
 //     Worker, and Cloudflare's edge overwrites it on every request, so a
 //     client cannot pick it. Elsewhere it's only as trustworthy as the proxy
@@ -59,19 +51,15 @@ const (
 // and falls back to the peer. An X-Client-IP sent with an X-Client-IP-Key
 // never sets RemoteAddr: it is kept for clientLimits, which checks the key.
 // All X-Client-IP headers are removed before the request goes on, so nothing
-// downstream logs the secret or the key.
-func realIP(clientIPSecret, header string) func(http.Handler) http.Handler {
+// downstream logs the key.
+func realIP(header string) func(http.Handler) http.Handler {
 	// Dropped here: a client could send a header really called "none".
 	if strings.EqualFold(header, "none") {
 		header = ""
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			trusted := clientIPSecret != "" &&
-				subtle.ConstantTimeCompare([]byte(r.Header.Get(clientIPSecretHeader)), []byte(clientIPSecret)) == 1
-			if ip, ok := parseIP(r.Header.Get(clientIPHeader)); trusted && ok {
-				r.RemoteAddr = ip.String()
-			} else if ip, ok := parseIP(r.Header.Get(header)); header != "" && ok {
+			if ip, ok := parseIP(r.Header.Get(header)); header != "" && ok {
 				r.RemoteAddr = ip.String()
 			} else if ip, ok := peerAddr(r.RemoteAddr); ok {
 				r.RemoteAddr = ip.String()
@@ -81,7 +69,6 @@ func realIP(clientIPSecret, header string) func(http.Handler) http.Handler {
 				r = r.WithContext(context.WithValue(r.Context(), ipClaimKey{}, claim))
 			}
 			r.Header.Del(clientIPHeader)
-			r.Header.Del(clientIPSecretHeader)
 			r.Header.Del(clientIPKeyHeader)
 			next.ServeHTTP(w, r)
 		})

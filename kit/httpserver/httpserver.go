@@ -33,9 +33,6 @@ type Config struct {
 	// RateLimit configures the per-client rate limiter. The zero value
 	// keeps the historical defaults (400 rps, burst 20).
 	RateLimit RateLimit
-	// ClientIPSecret lets a trusted front name its user's IP (see realIP).
-	// Empty: X-Client-IP is never read.
-	ClientIPSecret string
 	// KeyProject lets a customer's server name its user's IP: it sends its
 	// project's API key in X-Client-IP-Key next to X-Client-IP. Nil, the key
 	// is never read.
@@ -211,7 +208,7 @@ func stack(cfg Config) []func(http.Handler) http.Handler {
 	}
 
 	return []func(http.Handler) http.Handler{
-		realIP(cfg.ClientIPSecret, cfg.ClientIPHeader),
+		realIP(cfg.ClientIPHeader),
 		requestID,
 		logs(telemetry.Log(), skipLog),
 		metrics(collectors, []string{"/health"}),
