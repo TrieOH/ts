@@ -61,6 +61,10 @@ type Postgres struct {
 	Password       string `env:"POSTGRES_PASSWORD,required"`
 	SSLMode        string `env:"POSTGRES_SSLMODE"           envDefault:"require"`
 	ChannelBinding string `env:"POSTGRES_CHANNEL_BINDING"   envDefault:"require"`
+	// SSLNegotiation "direct" starts TLS right away instead of first asking
+	// the server whether it speaks it: one round trip less per connection.
+	// Neon and Postgres 17 or newer take it; pgbouncer may not.
+	SSLNegotiation string `env:"POSTGRES_SSL_NEGOTIATION" envDefault:"postgres"`
 	// MaxConns caps the pool. Zero keeps pgx's default (max(4, NumCPU)).
 	// Behind a pooler (Neon's pooled endpoint, pgbouncer) keep it small:
 	// every container instance holds its own pool.
@@ -122,6 +126,7 @@ func DBConnectionConfig(p Postgres) database.Config {
 		Password:       p.Password,
 		SSLMode:        p.SSLMode,
 		ChannelBinding: p.ChannelBinding,
+		SSLNegotiation: p.SSLNegotiation,
 		MaxConns:       p.MaxConns,
 	}
 }
