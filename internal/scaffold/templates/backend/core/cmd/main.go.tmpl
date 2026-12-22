@@ -53,8 +53,9 @@ func main() {
 {{- end}}
 		Build: app.Build,
 {{- if .Problems}}
-		Errors:   problems.Mapper(nil),
-		Problems: problems.Docs,
+		Errors:     problems.Mapper(nil),
+		Problems:   problems.Docs,
+		Operations: problems.Operations,
 {{- end}}
 	}), "{{.Name}} exited with error")
 }

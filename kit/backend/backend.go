@@ -45,10 +45,14 @@ import (
 
 // App is what a Backend declares about itself.
 type App struct {
-	Name   string
-	Spec   []byte
-	Server libconfig.Server
-	CORS   libconfig.CORS
+	Name string
+	Spec []byte
+	// Operations are Spec's operations, read when the Backend was generated
+	// (its problems.Operations). Nil, Run parses Spec for them, which costs
+	// about 60 ms of CPU on a 500 KB spec: a second of boot on 1/16 vCPU.
+	Operations []openapispec.Operation
+	Server     libconfig.Server
+	CORS       libconfig.CORS
 	// Modules open in the listed order and close in reverse.
 	Modules []Module
 	Build   BuildFunc
@@ -142,9 +146,13 @@ func Run(app App) error {
 	if app.Build == nil {
 		return fmt.Errorf("%s: backend.App.Build is required", app.Name)
 	}
-	ops, err := openapispec.Operations(app.Spec)
-	if err != nil {
-		return fmt.Errorf("%s: read the spec: %w", app.Name, err)
+	ops := app.Operations
+	if ops == nil {
+		var err error
+		ops, err = openapispec.Operations(app.Spec)
+		if err != nil {
+			return fmt.Errorf("%s: read the spec: %w", app.Name, err)
+		}
 	}
 	httpserver.UseProblems(app.Errors, app.Server.APIURL)
 	httpserver.UseOperationProblems(ops, app.Server.DebugMode)

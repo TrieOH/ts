@@ -2,6 +2,7 @@ package problemgen
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"go/format"
@@ -12,6 +13,8 @@ import (
 	"unicode"
 
 	"github.com/TrieOH/ts/internal/layout"
+
+	"github.com/TrieOH/ts/kit/openapispec"
 )
 
 // prelude is the package's fixed part: the shared cases every Backend maps
@@ -33,6 +36,7 @@ import (
 	"github.com/TrieOH/ts/kit/authz"%IDX_KIT_IMPORT%
 	"github.com/TrieOH/ts/kit/database"
 	"github.com/TrieOH/ts/kit/httpserver"
+	"github.com/TrieOH/ts/kit/openapispec"
 	"github.com/TrieOH/ts/kit/validator"
 %IDX_SDK_IMPORT%
 	fp "github.com/MintzyG/problematic"
@@ -128,7 +132,7 @@ var sharedSentinels = []sentinel{
 // ones written by hand.
 const errsFile = layout.ErrsGoFile
 
-func (b *bundler) goSource() ([]byte, error) {
+func (b *bundler) goSource(spec []byte) ([]byte, error) {
 	var s strings.Builder
 	errsImport := ""
 	if b.hasErrors() {
@@ -192,11 +196,38 @@ func (b *bundler) goSource() ([]byte, error) {
 	}
 	s.WriteString("}\n")
 
+	err := writeOperations(&s, spec)
+	if err != nil {
+		return nil, err
+	}
+
 	src, err := format.Source([]byte(s.String()))
 	if err != nil {
 		return nil, fmt.Errorf("generated Go does not parse: %w\n%s", err, s.String())
 	}
 	return src, nil
+}
+
+// writeOperations writes what the kit reads from the bundled spec at boot,
+// so a Backend starts without parsing it: that parse is most of a boot's CPU
+// on a small container. The kit's own reader makes the list, so the two
+// can't disagree.
+func writeOperations(s *strings.Builder, spec []byte) error {
+	ops, err := openapispec.Operations(spec)
+	if err != nil {
+		return err
+	}
+	slices.SortFunc(ops, func(a, b openapispec.Operation) int {
+		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Method, b.Method))
+	})
+	s.WriteString("\n// Operations are the bundled spec's operations, for backend.App.\n")
+	s.WriteString("var Operations = []openapispec.Operation{\n")
+	for _, op := range ops {
+		lit := strings.TrimPrefix(fmt.Sprintf("%#v", op), "openapispec.Operation")
+		fmt.Fprintf(s, "\t%s,\n", lit)
+	}
+	s.WriteString("}\n")
+	return nil
 }
 
 func (b *bundler) hasErrors() bool {
