@@ -242,6 +242,10 @@ func (a *adder) problems() error {
 		if err != nil {
 			return err
 		}
+		err = e.appField("Operations", "problems.Operations")
+		if err != nil {
+			return err
+		}
 		return e.replaceCallArg("postgres", "Module", 1, "nil", "problems.Constraints()")
 	})
 	if err != nil {

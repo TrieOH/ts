@@ -56,3 +56,40 @@ func TestValidateRefusesInvalidEnums(t *testing.T) {
 		t.Errorf("valid and unset enums: %v", err)
 	}
 }
+
+func TestValidateFindsEnumsBehindNestedLists(t *testing.T) {
+	type item struct {
+		P priority `json:"p"`
+	}
+	type body struct {
+		IDs    [][16]byte `json:"ids"`
+		Nested [][]*item  `json:"nested"`
+		Any    []any      `json:"any"`
+	}
+	err := Validate(&body{
+		IDs:    make([][16]byte, 3),
+		Nested: [][]*item{{{P: "low"}, nil, {P: "nope"}}},
+		Any:    []any{1, item{P: "bad"}},
+	})
+	var ve *Error
+	if !errors.As(err, &ve) {
+		t.Fatalf("Validate = %v, want a validation error", err)
+	}
+	if len(ve.Fields) != 2 || ve.Fields[0].Field != "nested[0][2].p" || ve.Fields[1].Field != "any[1].p" {
+		t.Errorf("fields = %+v, want nested[0][2].p and any[1].p", ve.Fields)
+	}
+}
+
+func BenchmarkValidateUUIDList(b *testing.B) {
+	type body struct {
+		IDs [][16]byte `json:"ids" validate:"max=200"`
+	}
+	v := &body{IDs: make([][16]byte, 200)}
+	b.ReportAllocs()
+	for b.Loop() {
+		err := Validate(v)
+		if err != nil {
+			b.Fatal(err)
+		}
+	}
+}

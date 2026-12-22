@@ -101,7 +101,7 @@ func Run(specPath, specOut, goOut string) error {
 		}
 		return writeRoutes(filepath.Dir(specPath), spec)
 	}
-	src, err := b.goSource()
+	src, err := b.goSource(spec)
 	if err != nil {
 		return err
 	}
