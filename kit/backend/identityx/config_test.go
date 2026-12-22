@@ -30,3 +30,19 @@ func TestConfigBlock(t *testing.T) {
 		t.Errorf("ProjectID = %q", got.ProjectID)
 	}
 }
+
+func TestOnlyTheBackendsOwnKeyNamesClientIPs(t *testing.T) {
+	cfg := Config{APIKey: "idx_v1_x"}
+	project, ok := ownKey(cfg)(t.Context(), "idx_v1_x")
+	if !ok || project != cfg.ProjectID.String() {
+		t.Errorf("own key = %q, %v", project, ok)
+	}
+	_, ok = ownKey(cfg)(t.Context(), "idx_v1_y")
+	if ok {
+		t.Error("another key was accepted")
+	}
+	_, ok = ownKey(Config{})(t.Context(), "")
+	if ok {
+		t.Error("an empty key was accepted")
+	}
+}

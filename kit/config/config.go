@@ -32,6 +32,10 @@ type Server struct {
 	DisableRateLimit bool    `env:"DISABLE_RATE_LIMIT"`
 	RateLimitRPS     float64 `env:"RATE_LIMIT_RPS"     envDefault:"400"`
 	RateLimitBurst   int     `env:"RATE_LIMIT_BURST"   envDefault:"20"`
+	// The limit on all of one project's users together, when its server names
+	// them with an API key (X-Client-IP-Key).
+	RateLimitProjectRPS   float64 `env:"RATE_LIMIT_PROJECT_RPS"   envDefault:"1000"`
+	RateLimitProjectBurst int     `env:"RATE_LIMIT_PROJECT_BURST" envDefault:"200"`
 	// ProfilePort serves pprof when set; empty leaves it off.
 	ProfilePort string `env:"PROFILE_PORT"`
 	// ClientIPSecret is shared with our front Workers. A request carrying it

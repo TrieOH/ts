@@ -96,6 +96,11 @@ type Deps struct {
 	// jobs: enqueue right away; hand over the registry with Serve in Build.
 	Jobs Jobs
 
+	// KeyProject answers which IdentityX project an API key belongs to, so
+	// that project's server can name its users' IPs. The identityx module
+	// sets it; IdentityX sets its own in Build.
+	KeyProject httpserver.KeyProject
+
 	// ops is the spec's operations, read once by Run.
 	ops []openapispec.Operation
 }
@@ -163,10 +168,19 @@ func start(ctx context.Context, app App, ops []openapispec.Operation) (http.Hand
 		Problems:           app.Problems,
 		ClientIPSecret:     app.Server.ClientIPSecret,
 		ClientIPHeader:     app.Server.ClientIPHeader,
+		// Read per request: Build may still set d.KeyProject.
+		KeyProject: func(ctx context.Context, rawKey string) (string, bool) {
+			if d.KeyProject == nil {
+				return "", false
+			}
+			return d.KeyProject(ctx, rawKey)
+		},
 		RateLimit: httpserver.RateLimit{
-			Disabled: app.Server.DisableRateLimit,
-			RPS:      app.Server.RateLimitRPS,
-			Burst:    app.Server.RateLimitBurst,
+			Disabled:     app.Server.DisableRateLimit,
+			RPS:          app.Server.RateLimitRPS,
+			Burst:        app.Server.RateLimitBurst,
+			ProjectRPS:   app.Server.RateLimitProjectRPS,
+			ProjectBurst: app.Server.RateLimitProjectBurst,
 		},
 	})
 	err = build(ctx, app, d, mux)

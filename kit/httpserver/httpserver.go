@@ -36,6 +36,10 @@ type Config struct {
 	// ClientIPSecret lets a trusted front name its user's IP (see realIP).
 	// Empty: X-Client-IP is never read.
 	ClientIPSecret string
+	// KeyProject lets a customer's server name its user's IP: it sends its
+	// project's API key in X-Client-IP-Key next to X-Client-IP. Nil, the key
+	// is never read.
+	KeyProject KeyProject
 	// ClientIPHeader is the header a proxy in front of the backend sets to the
 	// client's IP (see realIP). Empty or "none": only the connection's
 	// address counts.
@@ -56,6 +60,11 @@ type RateLimit struct {
 	Disabled bool
 	RPS      float64
 	Burst    int
+	// ProjectRPS and ProjectBurst limit all of one project's named clients
+	// together (see Config.KeyProject): its server says who they are, so it
+	// could make up as many as it likes.
+	ProjectRPS   float64
+	ProjectBurst int
 }
 
 func (rl RateLimit) withDefaults() RateLimit {
@@ -64,6 +73,12 @@ func (rl RateLimit) withDefaults() RateLimit {
 	}
 	if rl.Burst <= 0 {
 		rl.Burst = 20
+	}
+	if rl.ProjectRPS <= 0 {
+		rl.ProjectRPS = 1000
+	}
+	if rl.ProjectBurst <= 0 {
+		rl.ProjectBurst = 200
 	}
 	return rl
 }
@@ -195,7 +210,7 @@ func stack(cfg Config) []func(http.Handler) http.Handler {
 		errx.Exit(err, "Failed to create collectors")
 	}
 
-	mwStack := []func(http.Handler) http.Handler{
+	return []func(http.Handler) http.Handler{
 		realIP(cfg.ClientIPSecret, cfg.ClientIPHeader),
 		requestID,
 		logs(telemetry.Log(), skipLog),
@@ -204,9 +219,7 @@ func stack(cfg Config) []func(http.Handler) http.Handler {
 		timeout(60 * time.Second),
 		maxBodySize(1 << 20),
 		httpcache.Middleware,
+		newClientLimits(cfg.RateLimit.withDefaults(), cfg.KeyProject).middleware,
+		CORS(cfg.CorsAllowedOrigins, cfg.CorsAllowedHeaders),
 	}
-	if rl := cfg.RateLimit.withDefaults(); !rl.Disabled {
-		mwStack = append(mwStack, newRateLimiter(rl).middleware)
-	}
-	return append(mwStack, CORS(cfg.CorsAllowedOrigins, cfg.CorsAllowedHeaders))
 }
