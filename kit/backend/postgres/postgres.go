@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -42,7 +43,8 @@ func Migrations(backend string, migrations fs.FS) Option {
 // Deps.Tx. constraints maps the schema's constraint names to the named error a
 // violation surfaces as (ADR-0016); boot warns when the two drift apart
 // (database.RegistryDrift). With Migrations, boot also warns about the
-// migrations the database hasn't applied.
+// migrations the database hasn't applied. Both only warn, so they run
+// checkDelay after the connect: a cold start doesn't wait for them.
 func Module(cfg libconfig.Postgres, constraints database.ConstraintErrors, opts ...Option) backend.Module {
 	var o options
 	for _, opt := range opts {
@@ -51,20 +53,46 @@ func Module(cfg libconfig.Postgres, constraints database.ConstraintErrors, opts 
 	return backend.Module{
 		Name: "postgres",
 		Open: func(ctx context.Context, d *backend.Deps) (backend.Close, error) {
-			pool, err := database.SetupDB(ctx, libconfig.DBConnectionConfig(cfg), constraints)
+			pool, err := database.Connect(ctx, libconfig.DBConnectionConfig(cfg), constraints)
 			if err != nil {
 				return nil, err
 			}
-			if o.migrations != nil {
-				warnPending(ctx, pool, o)
-			}
+			stopCheck := afterBoot(ctx, func(ctx context.Context) {
+				database.CheckConstraints(ctx, pool, constraints)
+				if o.migrations != nil {
+					warnPending(ctx, pool, o)
+				}
+			})
 			d.DB = pool
 			d.Tx = database.NewPGXTxRunner(pool)
 			return func(context.Context) error {
+				stopCheck()
 				database.CloseDB(pool)
 				return nil
 			}, nil
 		},
+	}
+}
+
+// checkDelay leaves the first requests the connection the boot opened.
+const checkDelay = 5 * time.Second
+
+// afterBoot runs check once, checkDelay from now. The returned stop cancels it
+// and waits for it to end, so the pool can close.
+func afterBoot(ctx context.Context, check func(context.Context)) (stop func()) {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		select {
+		case <-time.After(checkDelay):
+			check(ctx)
+		case <-ctx.Done():
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
 	}
 }
 
@@ -76,6 +104,9 @@ func warnPending(ctx context.Context, pool *pgxpool.Pool, o options) {
 	pgErr, ok := errors.AsType[*pgconn.PgError](err)
 	if ok && pgErr.Code == "42P01" {
 		applied, err = 0, nil // never migrated: no goose table yet
+	}
+	if ctx.Err() != nil {
+		return // the process is stopping
 	}
 	if err != nil {
 		slog.WarnContext(ctx, "couldn't tell whether migrations are pending", "err", err)

@@ -1,9 +1,12 @@
 package postgres
 
 import (
+	"context"
 	"slices"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
+	"time"
 )
 
 func TestPending(t *testing.T) {
@@ -25,4 +28,34 @@ func TestPending(t *testing.T) {
 	if len(got) != 0 {
 		t.Errorf("Pending(10) = %v, want none", got)
 	}
+}
+
+func TestAfterBootRunsOnceAndStops(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ran := 0
+		boot, end := context.WithCancel(t.Context())
+		stop := afterBoot(boot, func(ctx context.Context) {
+			if ctx.Err() == nil {
+				ran++
+			}
+		})
+		end() // the boot's context ending doesn't stop the check
+		time.Sleep(checkDelay - time.Millisecond)
+		synctest.Wait()
+		if ran != 0 {
+			t.Fatal("the check ran during the boot")
+		}
+		time.Sleep(time.Millisecond)
+		synctest.Wait()
+		stop()
+		if ran != 1 {
+			t.Errorf("the check ran %d times, want 1", ran)
+		}
+
+		stop = afterBoot(t.Context(), func(context.Context) { ran++ })
+		stop()
+		if ran != 1 {
+			t.Error("a stopped check still ran")
+		}
+	})
 }
