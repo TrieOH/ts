@@ -38,11 +38,6 @@ type Server struct {
 	RateLimitProjectBurst int     `env:"RATE_LIMIT_PROJECT_BURST" envDefault:"200"`
 	// ProfilePort serves pprof when set; empty leaves it off.
 	ProfilePort string `env:"PROFILE_PORT"`
-	// ClientIPSecret is shared with our front Workers. A request carrying it
-	// in X-Client-IP-Secret is trusted to name its user's IP in X-Client-IP,
-	// so a front's server-side calls are rate limited per user instead of
-	// all sharing the Worker's egress address. Empty: never trusted.
-	ClientIPSecret string `env:"CLIENT_IP_SECRET"`
 	// ClientIPHeader is the header that names the client's IP. The default
 	// is safe only behind Cloudflare, which overwrites it on every request.
 	// Behind another proxy, name the header that proxy sets to a single IP.

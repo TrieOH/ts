@@ -174,7 +174,6 @@ func start(ctx context.Context, app App, ops []openapispec.Operation) (http.Hand
 		CorsAllowedHeaders: app.CORS.AllowedHeaders,
 		OpenAPISpec:        app.Spec,
 		Problems:           app.Problems,
-		ClientIPSecret:     app.Server.ClientIPSecret,
 		ClientIPHeader:     app.Server.ClientIPHeader,
 		// Read per request: Build may still set d.KeyProject.
 		KeyProject: func(ctx context.Context, rawKey string) (string, bool) {
