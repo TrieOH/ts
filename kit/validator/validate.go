@@ -65,6 +65,9 @@ func enumFields(v reflect.Value, prefix string) []fielderr.Field {
 	var out []fielderr.Field
 	switch v.Kind() {
 	case reflect.Slice, reflect.Array:
+		if !holdsStructs(v.Type().Elem()) {
+			return nil
+		}
 		for i := range v.Len() {
 			out = append(out, enumFields(v.Index(i), fmt.Sprintf("%s[%d]", prefix, i))...)
 		}
@@ -106,6 +109,21 @@ func enumFields(v reflect.Value, prefix string) []fielderr.Field {
 		out = append(out, enumFields(f, name)...)
 	}
 	return out
+}
+
+// holdsStructs reports whether a value of type t can lead to a struct, the
+// only place an Enum is checked. It spares enumFields from walking a list of
+// ids byte by byte: a UUID is a [16]byte.
+func holdsStructs(t reflect.Type) bool {
+	for range 8 { // a type can be a slice of itself
+		switch t.Kind() {
+		case reflect.Pointer, reflect.Slice, reflect.Array:
+			t = t.Elem()
+		default:
+			return t.Kind() == reflect.Struct || t.Kind() == reflect.Interface
+		}
+	}
+	return true
 }
 
 func enumOf(f reflect.Value) (Enum, bool) {
