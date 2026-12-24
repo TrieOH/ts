@@ -10,24 +10,17 @@ import (
 	"github.com/TrieOH/ts/kit/telemetry"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type TxKey struct{}
 
 var TxKeyValue = TxKey{}
 
-type PgxTxRunner struct {
-	pool *pgxpool.Pool
-}
-
-func NewPGXTxRunner(pool *pgxpool.Pool) TxRunner { //nolint:ireturn
-	return &PgxTxRunner{pool: pool}
-}
-
-// WithinTx executes fn inside a transaction with the database's default
-// isolation, read-write.
-func (r *PgxTxRunner) WithinTx(ctx context.Context, fn func(ctx context.Context) error) (err error) {
+// WithTx runs fn in a transaction with the database's default isolation,
+// read-write. It commits when fn returns nil and rolls back otherwise. The
+// queries fn runs with the context it's given join the transaction. One inside
+// another is refused, not flattened.
+func (t *Tx) WithTx(ctx context.Context, fn func(ctx context.Context) error) (err error) {
 	if ctx == nil {
 		return errors.New("transaction had nil context")
 	}
@@ -37,7 +30,7 @@ func (r *PgxTxRunner) WithinTx(ctx context.Context, fn func(ctx context.Context)
 	}
 
 	var tx pgx.Tx
-	tx, err = r.pool.BeginTx(ctx, pgx.TxOptions{})
+	tx, err = t.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}

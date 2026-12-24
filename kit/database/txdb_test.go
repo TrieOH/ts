@@ -30,7 +30,7 @@ func TestTxDBJoinsTheTransactionInItsContext(t *testing.T) {
 	}
 
 	undo := errors.New("undo")
-	err = database.NewPGXTxRunner(pool).WithinTx(t.Context(), func(ctx context.Context) error {
+	err = db.WithTx(t.Context(), func(ctx context.Context) error {
 		_, err := db.Exec(ctx, "INSERT INTO txdb VALUES (1)")
 		if err != nil {
 			return err

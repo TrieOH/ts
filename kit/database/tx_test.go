@@ -42,13 +42,13 @@ func backendPID(t *testing.T, pool *pgxpool.Pool) int32 {
 // Regression for TheTree#232: when the caller's context is cancelled
 // mid-transaction (client gone, request timeout), the rollback must still
 // reach Postgres so the pooled connection is returned, not destroyed.
-func TestWithinTxRollbackKeepsTheConnectionWhenCtxIsCancelled(t *testing.T) {
+func TestWithTxRollbackKeepsTheConnectionWhenCtxIsCancelled(t *testing.T) {
 	pool := onePool(t)
-	runner := database.NewPGXTxRunner(pool)
+	db := database.TxDB(pool)
 	before := backendPID(t, pool)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	err := runner.WithinTx(ctx, func(txCtx context.Context) error {
+	err := db.WithTx(ctx, func(txCtx context.Context) error {
 		_, err := txCtx.Value(database.TxKeyValue).(pgx.Tx).Exec(txCtx, "SELECT 1")
 		if err != nil {
 			return err
@@ -57,7 +57,7 @@ func TestWithinTxRollbackKeepsTheConnectionWhenCtxIsCancelled(t *testing.T) {
 		return txCtx.Err()
 	})
 	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("WithinTx = %v, want context.Canceled", err)
+		t.Fatalf("WithTx = %v, want context.Canceled", err)
 	}
 
 	if after := backendPID(t, pool); after != before {
@@ -66,15 +66,15 @@ func TestWithinTxRollbackKeepsTheConnectionWhenCtxIsCancelled(t *testing.T) {
 }
 
 // Baseline: a plain usecase error rolls back and keeps the connection.
-func TestWithinTxRollbackKeepsTheConnectionOnAUsecaseError(t *testing.T) {
+func TestWithTxRollbackKeepsTheConnectionOnAUsecaseError(t *testing.T) {
 	pool := onePool(t)
-	runner := database.NewPGXTxRunner(pool)
+	db := database.TxDB(pool)
 	before := backendPID(t, pool)
 
 	want := errors.New("usecase failed")
-	err := runner.WithinTx(context.Background(), func(context.Context) error { return want })
+	err := db.WithTx(context.Background(), func(context.Context) error { return want })
 	if !errors.Is(err, want) {
-		t.Fatalf("WithinTx = %v, want the usecase error", err)
+		t.Fatalf("WithTx = %v, want the usecase error", err)
 	}
 	if after := backendPID(t, pool); after != before {
 		t.Fatalf("backend PID %d -> %d after a plain rollback", before, after)

@@ -19,10 +19,10 @@ type conn interface {
 }
 
 // Tx is a sqlc DBTX that runs each query in the transaction its context
-// carries (see TxRunner), or on the pool when there is none.
+// carries (see WithTx), or on the pool when there is none.
 type Tx struct{ pool *pgxpool.Pool }
 
-// TxDB makes pool's queries join the transaction WithinTx puts in the
+// TxDB makes pool's queries join the transaction WithTx puts in the
 // context. The DB that ts sqlc-plugin generates is built on it.
 func TxDB(pool *pgxpool.Pool) *Tx { return &Tx{pool: pool} }
 
