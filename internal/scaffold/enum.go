@@ -24,6 +24,8 @@ type Enum struct {
 	Feature string
 	Name    string // the schema's name, which the Go type takes
 	Values  []string
+	// Description is the schema's.
+	Description string
 }
 
 // UnboundEnums are the component schemas of every feature's spec.yml that
@@ -71,7 +73,9 @@ func unboundEnum(name string, s *yaml.Node) (Enum, bool) {
 
 // BindEnums is the edits that give each enum a Go type: the type, its
 // constants and Valid in models/<feature>.go, and the x-go-type binding in
-// its spec.yml. Request validation then refuses any other value before the
+// its spec.yml. The schema of a new type is written from it, so only the
+// binding stays; that of a type models already had keeps its values. Request
+// validation then refuses any other value before the
 // operation runs. It writes nothing: ts gen --fix shows the diff first.
 //
 // prior are edits already proposed (ts gen --fix's x-problems fixes): a file
@@ -110,7 +114,7 @@ func BindEnums(root string, enums []Enum, prior []edits.File) ([]edits.File, err
 		if err != nil {
 			return nil, err
 		}
-		err = bindEnumSpec(spec, e, module)
+		e.Description, err = bindEnumSpec(spec, e, module, existingTypes[e.Name].file == "")
 		if err != nil {
 			return nil, err
 		}
@@ -140,21 +144,32 @@ func BindEnums(root string, enums []Enum, prior []edits.File) ([]edits.File, err
 	return result, nil
 }
 
-func bindEnumSpec(spec *edits.File, e Enum, module string) error {
+// bindEnumSpec binds e's schema and returns its description. fromGo leaves
+// only the binding.
+func bindEnumSpec(spec *edits.File, e Enum, module string, fromGo bool) (string, error) {
 	y, err := parseYAML(spec.Path, spec.New)
 	if err != nil {
-		return err
+		return "", err
 	}
 	components, _ := child(y.root, "components")
 	schemas, _ := child(components, "schemas")
 	s, key := child(schemas, e.Name)
 	if s == nil || s.Kind != yaml.MappingNode || len(s.Content) == 0 {
-		return fmt.Errorf("%s: no schema %s to bind", spec.Path, e.Name)
+		return "", fmt.Errorf("%s: no schema %s to bind", spec.Path, e.Name)
+	}
+	var description string
+	if d, _ := child(s, "description"); d != nil {
+		description = strings.TrimSpace(d.Value)
+	}
+	if fromGo {
+		y.lines = slices.Replace(y.lines, key.Line-1, max(key.Line, lastLine(s)), pad(key.Column-1)+stub(e.Name))
+		spec.New = y.bytes()
+		return description, nil
 	}
 	in := strings.Repeat(" ", s.Content[0].Column-1)
 	y.insertAfter(key.Line, in+"x-go-type: models."+e.Name, in+"x-go-type-import:", in+"  path: "+module+"/models")
 	spec.New = y.bytes()
-	return nil
+	return description, nil
 }
 
 func enumModelAddition(modelsDir string, e Enum, existing existingModelType) (string, []byte) {
@@ -279,7 +294,10 @@ func receiverTypeName(expr ast.Expr) string {
 // (which request validation calls) and Values.
 func enumGo(e Enum) []byte {
 	var b strings.Builder
-	fmt.Fprintf(&b, "// %s is one of the values the spec's %s enum allows.\ntype %s string\n\n", e.Name, e.Name, e.Name)
+	if e.Description != "" {
+		b.WriteString("// @ " + strings.ReplaceAll(e.Description, "\n", "\n// @ ") + "\n")
+	}
+	fmt.Fprintf(&b, "type %s string\n\n", e.Name)
 	b.WriteString("const (\n")
 	for _, v := range e.Values {
 		fmt.Fprintf(&b, "\t%s %s = %s\n", e.Name+pascal(enumWord(v)), e.Name, strconv.Quote(v))

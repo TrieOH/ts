@@ -245,13 +245,14 @@ func TestCheckType(t *testing.T) {
 }
 
 func TestAddSchema(t *testing.T) {
-	got := edit(t, "paths: {}\n", func(f *yamlFile) error { return f.addSchema("NewWidget", "A widget to make.", "shop/models") })
-	want := "paths: {}\n\ncomponents:\n  schemas:\n    NewWidget:\n      x-go-type: models.NewWidget\n      x-go-type-import:\n        path: shop/models\n      type: object\n      description: A widget to make.\n      properties: {}\n"
+	add := func(name string) func(f *yamlFile) error { return func(f *yamlFile) error { return f.addSchema(name) } }
+	got := edit(t, "paths: {}\n", add("NewWidget"))
+	want := "paths: {}\n\ncomponents:\n  schemas:\n    NewWidget: { x-go-type: models.NewWidget }\n"
 	if got != want {
 		t.Errorf("got:\n%q\nwant:\n%q", got, want)
 	}
-	got = edit(t, featureSpec, func(f *yamlFile) error { return f.addSchema("WidgetPatch", "x", "shop/models") })
-	if !strings.HasSuffix(got, "    Widget:\n      type: object\n    WidgetPatch:\n      x-go-type: models.WidgetPatch\n      x-go-type-import:\n        path: shop/models\n      type: object\n      description: x\n      properties: {}\n") {
+	got = edit(t, featureSpec, add("WidgetPatch"))
+	if !strings.HasSuffix(got, "    Widget:\n      type: object\n    WidgetPatch: { x-go-type: models.WidgetPatch }\n") {
 		t.Errorf("got:\n%s", got)
 	}
 }

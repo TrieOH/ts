@@ -42,6 +42,9 @@ const (
 	AppDir = "internal/app"
 	// ProblemsGoFile is the generated problems package.
 	ProblemsGoFile = "internal/problems/problems.gen.go"
+	// ModelsDir is the package of the Backend's own types, whose schemas the
+	// bundle gets from them (internal/gomodel).
+	ModelsDir = "models"
 	// ErrsDir is the package of the Backend's named errors.
 	ErrsDir = "errs"
 	// ErrsGoFile is the generated part of ErrsDir.

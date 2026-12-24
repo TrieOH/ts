@@ -127,6 +127,20 @@ func Run(specPath, specOut, goOut string) error {
 	return writeRoutes(filepath.Dir(specPath), spec)
 }
 
+// Bundle is the bundled spec of the Backend whose api-spec.yml is at
+// specPath, without writing anything.
+func Bundle(specPath string) ([]byte, error) {
+	b, err := load(specPath)
+	if err != nil {
+		return nil, err
+	}
+	b.module, err = modulePath(filepath.Dir(specPath))
+	if err != nil {
+		return nil, err
+	}
+	return b.bundle()
+}
+
 // specVersion is the release the bundle's info.version names: the tags are
 // its one source, so api-spec.yml only holds a placeholder. SPEC_VERSION
 // wins (the Dockerfiles get it from the release tag, the front pipeline

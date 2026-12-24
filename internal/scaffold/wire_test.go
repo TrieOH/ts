@@ -125,7 +125,7 @@ func TestAddFeatureWithoutParts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(spec), "    ApiKey:\n      x-go-type: models.ApiKey\n") || !strings.Contains(string(spec), "An api key.") {
+	if !strings.Contains(string(spec), "    ApiKey: { x-go-type: models.ApiKey }\n") {
 		t.Errorf("spec.yml:\n%s", spec)
 	}
 	_, err = AddFeature(root, "api_keys")

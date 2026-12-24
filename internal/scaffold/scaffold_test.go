@@ -210,11 +210,11 @@ func TestAddFeatureNonPlural(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name, wantType, wantDesc string
+		name, wantType, wantSchema string
 	}{
-		{"auth", "type Auth struct{}", "An auth. Mirrors `models.Auth`."},
-		{"people", "type Person struct{}", "A person. Mirrors `models.Person`."},
-		{"billing", "type Billing struct{}", "A billing. Mirrors `models.Billing`."},
+		{"auth", "// @ An auth.\ntype Auth struct{}", "    Auth: { x-go-type: models.Auth }\n"},
+		{"people", "// @ A person.\ntype Person struct{}", "    Person: { x-go-type: models.Person }\n"},
+		{"billing", "// @ A billing.\ntype Billing struct{}", "    Billing: { x-go-type: models.Billing }\n"},
 	} {
 		files, err := AddFeature(root, tc.name)
 		if err != nil {
@@ -234,8 +234,8 @@ func TestAddFeatureNonPlural(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(spec), tc.wantDesc) {
-			t.Errorf("spec.yml for %s:\n%s\nwant %q", tc.name, spec, tc.wantDesc)
+		if !strings.Contains(string(spec), tc.wantSchema) {
+			t.Errorf("spec.yml for %s:\n%s\nwant %q", tc.name, spec, tc.wantSchema)
 		}
 	}
 }
