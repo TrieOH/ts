@@ -4,10 +4,12 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 	"uuid"
 
 	"github.com/TrieOH/ts/kit/errx"
+	"github.com/TrieOH/ts/kit/patch"
 
 	"github.com/go-playground/validator/v10"
 )
@@ -27,6 +29,15 @@ func getValidator() *validator.Validate {
 		}
 	})
 	return globalValidator
+}
+
+// patchValue is what a patch.Field holds, nil when it was left out or null.
+func patchValue(field reflect.Value) any {
+	value := field.FieldByName("Value")
+	if value.IsNil() {
+		return nil
+	}
+	return value.Elem().Interface()
 }
 
 func SetupValidator() *validator.Validate {
@@ -67,6 +78,11 @@ func SetupValidator() *validator.Validate {
 	if err != nil {
 		errx.Exit(err, "failed to register passwd validator")
 	}
+
+	// A PATCH field's rules are about the value it was sent.
+	v.RegisterCustomTypeFunc(patchValue,
+		patch.Field[string]{}, patch.Field[bool]{}, patch.Field[int]{}, patch.Field[int64]{},
+		patch.Field[float64]{}, patch.Field[time.Time]{}, patch.Field[uuid.UUID]{})
 
 	// Use JSON field names for better API responses
 	v.RegisterTagNameFunc(func(fld reflect.StructField) string {

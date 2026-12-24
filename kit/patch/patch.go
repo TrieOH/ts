@@ -7,7 +7,12 @@ import "encoding/json"
 // request leaves out, which keeps its value, from one sent as null, which is
 // cleared; a plain pointer is nil for both.
 //
-// In the spec, give the property `x-go-type: patch.Field[string]` and
+// Its validate tag is about the value, so start it with omitempty: a field
+// left out, or null, has none. The validator knows it for the types in
+// validator.SetupValidator.
+//
+// ts gen writes its schema from the Go type. In a schema written by hand, give
+// the property `x-go-type: patch.Field[string]` and
 // `x-go-type-skip-optional-pointer: true`: behind a pointer, null would never
 // reach UnmarshalJSON. In SQL, one round trip updates it:
 //
