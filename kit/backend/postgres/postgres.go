@@ -1,6 +1,6 @@
 // Package postgres is the kit module for a Backend's own Postgres database:
-// the pool, the tx runner, and the named errors repos surface on a
-// constraint violation. It never migrates: `just migrate <svc>` owns the schema.
+// the pool, and the named errors its queries surface on a constraint
+// violation. It never migrates: `just migrate <svc>` owns the schema.
 package postgres
 
 import (
@@ -44,8 +44,8 @@ func Migrations(backend string, migrations fs.FS) Option {
 	return func(o *options) { o.backend, o.migrations = backend, migrations }
 }
 
-// Module connects to the database described by cfg and fills Deps.DB and
-// Deps.Tx. constraints maps the schema's constraint names to the named error a
+// Module connects to the database described by cfg and fills Deps.DB.
+// constraints maps the schema's constraint names to the named error a
 // violation surfaces as (ADR-0016); boot warns when the two drift apart
 // (database.RegistryDrift). With Migrations, boot also warns about the
 // migrations the database hasn't applied. Both only warn, so they run
@@ -71,7 +71,6 @@ func Module(cfg libconfig.Postgres, constraints database.ConstraintErrors, opts 
 				}
 			})
 			d.DB = pool
-			d.Tx = database.NewPGXTxRunner(pool)
 			return func(context.Context) error {
 				stopCheck()
 				database.CloseDB(pool)

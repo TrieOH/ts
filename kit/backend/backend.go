@@ -25,7 +25,6 @@ import (
 	"slices"
 
 	libconfig "github.com/TrieOH/ts/kit/config"
-	"github.com/TrieOH/ts/kit/database"
 	"github.com/TrieOH/ts/kit/email"
 	"github.com/TrieOH/ts/kit/httpserver"
 	libjobs "github.com/TrieOH/ts/kit/jobs"
@@ -87,9 +86,8 @@ type Module struct {
 // Deps is everything the modules opened. A field stays nil when its module
 // is not listed.
 type Deps struct {
-	// postgres
+	// postgres: the pool. The Backend makes its sqlc.DB of it.
 	DB *pgxpool.Pool
-	Tx database.TxRunner
 
 	// identityx: the SDK client and the auth primitives built on it.
 	IDX *IdentityX

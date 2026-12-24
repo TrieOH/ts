@@ -199,9 +199,13 @@ becomes a method of internal/sqlc's DB, which the operations call:
 
   todo, err := o.DB.GetTodo(ctx, id)      // *models.Todo, error
 
-A query runs in the transaction its context carries (Tx.WithinTx), and on
-the pool without one. The -- name: line must start at column 1, or sqlc
-doesn't see it (ts gen says which line).
+A query runs in the transaction its context carries, and on the pool without
+one. The DB opens it, and an error rolls it back:
+
+  err := o.DB.WithTx(ctx, func(ctx context.Context) error { ... })
+
+The -- name: line must start at column 1, or sqlc doesn't see it (ts gen
+says which line).
 
 Params are named with @name, never $1 (don't mix the two in one query); cast
 where Postgres can't tell the type, like ANY(@ids::uuid[]). A nullable
@@ -318,7 +322,8 @@ Key extensions:
   x-before-handler     auth scopes required before the handler runs
   x-cache-tags         what a cached response holds, by internal/cachetags name
   x-cache-purge        what a write changed: [Task(res.id), Tasks]
-                       (Name, Name(input) or Name(res.field))
+                       (Name, Name(input) or Name(res.field), and with
+                       several arguments, in quotes: "Name(a, res.b)")
 
 Example (internal/features/tasks/spec.yml):
 

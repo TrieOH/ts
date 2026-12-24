@@ -10,6 +10,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/TrieOH/ts/internal/layout"
 	"github.com/TrieOH/ts/internal/queries"
+	"github.com/TrieOH/ts/kit/edgeroutes"
 )
 
 // What each finding is about.
@@ -36,9 +38,12 @@ const (
 	LeakedOpenAPI = "LEAKED_OPENAPI"
 	// DoubleHop is an operation that only calls another one.
 	DoubleHop = "DOUBLE_HOP"
+	// StaleRoutes is a Worker whose route list isn't the spec's: it answers
+	// 404 for a new path, or wakes the container for one that is gone.
+	StaleRoutes = "STALE_ROUTES"
 )
 
-// Finding is one thing to remove.
+// Finding is one thing to fix.
 type Finding struct {
 	Check string `json:"check"`
 	File  string `json:"file"` // relative to the Backend's root
@@ -80,7 +85,7 @@ func Check(root string) ([]Finding, error) {
 	for _, p := range pkgs {
 		d.declarations(p)
 	}
-	err = d.sql()
+	err = errors.Join(d.sql(), d.routes())
 	if err != nil {
 		return nil, err
 	}
@@ -342,6 +347,23 @@ func (d *doctor) sql() error {
 		if !ran[q.Name] {
 			d.add(DeadSQL, token.Position{Filename: filepath.Join(d.root, q.File), Line: q.Line}, q.Name+" is never run", "delete the query")
 		}
+	}
+	return nil
+}
+
+// routes checks the committed route list of a Backend that has a Worker.
+func (d *doctor) routes() error {
+	on, err := layout.HasCloudflare(d.root)
+	if err != nil || !on {
+		return err
+	}
+	spec, err := os.ReadFile(filepath.Join(d.root, layout.BundleFile))
+	if err != nil {
+		return fmt.Errorf("the backend has no bundled spec (ts gen first?): %w", err)
+	}
+	err = edgeroutes.Verify(spec, d.root)
+	if err != nil {
+		d.add(StaleRoutes, token.Position{Filename: filepath.Join(d.root, edgeroutes.FileName), Line: 1}, err.Error(), "run ts gen, and commit the file")
 	}
 	return nil
 }

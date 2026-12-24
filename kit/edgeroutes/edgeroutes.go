@@ -5,10 +5,9 @@
 // reach a handler, so the Worker answers 404 without waking the container.
 //
 // The list is committed as cloudflare/src/routes.ts, next to the Worker
-// (each API's deploy job has no Go to generate it). tools/problemgen writes
-// it from the bundled spec (api-spec.gen.yml, whose paths come from the
-// features) on every `just gen`, and each service's test fails when the
-// committed list no longer matches it.
+// (each API's deploy job has no Go to generate it). `ts gen` writes it from the
+// bundled spec (api-spec.gen.yml, whose paths come from the features), and
+// `ts doctor` fails when the committed list no longer matches it.
 package edgeroutes
 
 import (
@@ -100,10 +99,10 @@ func Verify(spec []byte, dir string) error {
 	}
 	got, err := os.ReadFile(filepath.Clean(filepath.Join(dir, FileName)))
 	if err != nil {
-		return fmt.Errorf("edgeroutes: %w (run `just gen`)", err)
+		return fmt.Errorf("edgeroutes: %w", err)
 	}
 	if !bytes.Equal(got, want) {
-		return fmt.Errorf("edgeroutes: %s is out of date with the spec (run `just gen`)", FileName)
+		return errors.New("edgeroutes: the route list is out of date with the spec")
 	}
 	return nil
 }

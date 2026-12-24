@@ -10,8 +10,11 @@ import (
 // module is a generated Backend, with one thing of each kind that nothing
 // uses, next to one like it that something does.
 var module = map[string]string{
-	"go.mod":       "module todo\n\ngo 1.27\n",
-	"api-spec.yml": "openapi: 3.1.0\n",
+	"go.mod":           "module todo\n\ngo 1.27\n",
+	"api-spec.yml":     "openapi: 3.1.0\n",
+	"api-spec.gen.yml": "paths:\n  /todos: {}\n",
+	// Written before the spec had /todos.
+	"cloudflare/src/routes.ts": "export const ROUTES: ReadonlySet<string> = new Set([]);\n",
 	"internal/config/config.go": `package config
 
 type Config struct {
@@ -139,6 +142,7 @@ func TestCheck(t *testing.T) {
 		got[i] = f.String()
 	}
 	want := []string{
+		"cloudflare/src/routes.ts:1: STALE_ROUTES: edgeroutes: the route list is out of date with the spec",
 		"db/queries/todos.sql:4: DEAD_SQL: DeadTodo is never run",
 		"db/queries/todos.sql:7: DEAD_SQL: TestedTodo is never run",
 		"internal/config/config.go:5: DEAD_CONFIG: Config.Unread is never read",

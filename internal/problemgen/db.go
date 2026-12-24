@@ -507,10 +507,13 @@ func newErrorHandlerArgs(call *ssa.Call) []string {
 func (m *dbModel) call(f *flow, fn *ssa.Function, c *ssa.CallCommon) (errValue, bool) {
 	if callee := c.StaticCallee(); callee != nil && callee.Pkg != nil && callee.Pkg.Pkg.Path() == m.sqlcPkg {
 		_, ok := m.queries[callee.Name()]
-		if !ok || callee.Signature.Recv() == nil {
+		generated := callee.Signature.Recv() != nil && typeID(callee.Signature.Recv().Type()) == "type:"+m.sqlcPkg+".DB"
+		switch {
+		case !ok && generated:
+			return nil, false // WithTx: it returns what the function it's given does
+		case !ok || callee.Signature.Recv() == nil:
 			return errValue{}, true
-		}
-		if typeID(callee.Signature.Recv().Type()) == "type:"+m.sqlcPkg+".DB" {
+		case generated:
 			return m.named(callee.Name()), true
 		}
 		return single(queryID(callee.Name())), true
