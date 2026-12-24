@@ -121,7 +121,7 @@ type ConstraintErrors map[string]error
 // init-order contract with callers: the registry travels as data into the
 // one function that owns DB setup, and boot warns when the two drift apart
 // (see RegistryDrift).
-var constraintRegistry map[string]error
+var constraintRegistry ConstraintErrors
 
 // UseConstraints installs the registry the error handlers read. SetupDB
 // calls it at boot; a test that opens its own pool calls it so violations

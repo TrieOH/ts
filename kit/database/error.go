@@ -8,7 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// The database errors every Backend shares (ADR-0016). An ErrorHandler
+// The database errors every Backend shares (ADR-0016). NamedError
 // joins them under the Backend's named errors, so callers can match either
 // the specific error or its class.
 var (
@@ -55,47 +55,63 @@ func (e *ViolationError) Error() string { return e.Named.Error() }
 
 func (e *ViolationError) Unwrap() []error { return []error{e.Named, e.Class, e.Err} }
 
-// ErrorHandler turns a driver error into the Backend's named errors
-// (ADR-0016). Repos hold one per resource and return repo.dbe(err).
-type ErrorHandler func(err error, notFound ...error) error
-
-// NewErrorHandler builds the handler for one resource. notFound is the
-// resource's named not-found error; a call can override it (a lookup of a
-// different resource through the same repo).
+// NamedError is a query's error as the Backend's named one (ADR-0016), or
+// nil. notFound is what no row means. constraints are the names this query
+// gives a violation, ahead of the registry's.
 //
 //   - pgx.ErrNoRows: a NotFoundError (the not-found error and ErrNotFound).
-//   - A registered constraint: a ViolationError (its named error and class).
-//   - An unregistered constraint: a ConstraintError of its class.
+//   - A named constraint: a ViolationError (its named error and class).
+//   - Any other constraint: a ConstraintError of its class.
 //   - Anything else: returned as is (an internal error).
+//
+// The DB that ts sqlc-plugin generates calls it for every query.
+func NamedError(err, notFound error, constraints ...ConstraintErrors) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return &NotFoundError{Named: notFound}
+	}
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	if !ok {
+		return err
+	}
+	if pgErr.Code == "42P01" || pgErr.Code == "42703" {
+		// Still an internal error (a 500); the hint is for the log.
+		return &SchemaError{Err: err}
+	}
+	class := constraintClass(pgErr.Code)
+	if class == nil {
+		return err
+	}
+	for _, names := range append(constraints, constraintRegistry) {
+		if named, ok := names[pgErr.ConstraintName]; ok {
+			return &ViolationError{Named: named, Class: class, Err: pgErr}
+		}
+	}
+	return &ConstraintError{Class: class, Constraint: pgErr.ConstraintName, Err: pgErr}
+}
+
+// NoneAffected is NamedError for a write that has to touch a row: n is how
+// many it did, and none is notFound.
+func NoneAffected(n int64, err, notFound error, constraints ...ConstraintErrors) error {
+	if err == nil && n == 0 {
+		err = pgx.ErrNoRows
+	}
+	return NamedError(err, notFound, constraints...)
+}
+
+// ErrorHandler is NamedError bound to one resource's not-found error, for a
+// hand-written repo. notFound, when given, replaces it for one call.
+type ErrorHandler func(err error, notFound ...error) error
+
+// NewErrorHandler builds the handler for one resource.
 func NewErrorHandler(notFound error) ErrorHandler {
 	return func(err error, override ...error) error {
-		if err == nil {
-			return nil
+		if len(override) > 0 {
+			return NamedError(err, override[0])
 		}
-		if errors.Is(err, pgx.ErrNoRows) {
-			nf := notFound
-			if len(override) > 0 {
-				nf = override[0]
-			}
-			return &NotFoundError{Named: nf}
-		}
-		pgErr, ok := errors.AsType[*pgconn.PgError](err)
-		if !ok {
-			return err
-		}
-		class := constraintClass(pgErr.Code)
-		named, registered := constraintRegistry[pgErr.ConstraintName]
-		switch {
-		case pgErr.Code == "42P01" || pgErr.Code == "42703":
-			// Still an internal error (a 500); the hint is for the log.
-			return &SchemaError{Err: err}
-		case class == nil:
-			return err
-		case registered:
-			return &ViolationError{Named: named, Class: class, Err: pgErr}
-		default:
-			return &ConstraintError{Class: class, Constraint: pgErr.ConstraintName, Err: pgErr}
-		}
+		return NamedError(err, notFound)
 	}
 }
 
@@ -151,18 +167,18 @@ func (e *BatchError) Unwrap() []error {
 }
 
 // BatchExec runs a batch and collects every failed item, mapped by
-// dbe, into one BatchError (nil when all items succeed).
+// named, into one BatchError (nil when all items succeed).
 func BatchExec(br interface {
 	Exec(func(int, error))
 	Close() error
-}, dbe ErrorHandler, getID func(int) string) error {
+}, named func(error) error, getID func(int) string) error {
 	defer func() {
 		_ = br.Close()
 	}()
 	var items []BatchItemError
 	br.Exec(func(i int, err error) {
 		if err != nil {
-			items = append(items, BatchItemError{ID: getID(i), Err: dbe(err)})
+			items = append(items, BatchItemError{ID: getID(i), Err: named(err)})
 		}
 	})
 	if len(items) == 0 {

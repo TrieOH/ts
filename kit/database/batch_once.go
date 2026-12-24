@@ -74,6 +74,10 @@ func textArg(types *pgtype.Map, arg any) ([]byte, error) {
 	if v, ok := arg.(encoding.TextMarshaler); ok {
 		return v.MarshalText()
 	}
+	// A model's enum: a string by another name.
+	if v := reflect.Indirect(reflect.ValueOf(arg)); v.Kind() == reflect.String {
+		return []byte(v.String()), nil
+	}
 	return nil, fmt.Errorf("can't send a %T", arg)
 }
 
