@@ -75,6 +75,16 @@ type TodoWithOwner struct {
 	Todo  Todo
 	Owner Owner
 }
+
+type Label struct {
+	ID    uuid.UUID
+	Title string
+}
+
+type LabeledTodo struct {
+	Label  Label
+	Status Status
+}
 `
 
 const problems = `components:
@@ -151,6 +161,10 @@ DELETE FROM todos WHERE id = @id;
 -- name: PurgeTodos :execrows
 DELETE FROM todos WHERE owner_id IS NULL;
 
+-- name: GetLabeledTodo :one
+-- @returns models.LabeledTodo
+SELECT * FROM todos WHERE id = @id;
+
 -- name: ListTitles :many
 SELECT title FROM todos;
 `, nil))
@@ -162,6 +176,7 @@ SELECT title FROM todos;
 		"a row is its model, a miss the file's error": `func (d *DB) GetTodo(ctx context.Context, id uuid.UUID) (*models.Todo, error) { row, err := d.q.GetTodo(ctx, id) if err != nil { return nil, database.NamedError(err, errs.ErrTodoNotFound) } return new(todoToTodo(row)), nil }`,
 		"@optional: a miss is nil":                    `if errors.Is(err, pgx.ErrNoRows) { return nil, nil }`,
 		"a model of embedded tables":                  `return models.TodoWithOwner{ Todo: todoToTodo(row.Todo), Owner: ownerToOwner(row.Owner), }`,
+		"a model of some of the row's columns":        `return models.LabeledTodo{ Label: models.Label{ ID: row.ID, Title: row.Title, }, Status: row.Status, }`,
 		"a field whose column has another name":       `FullName: row.Name,`,
 		"Derive runs on each row":                     `m.Derive() return m`,
 		"EXISTS is never a miss":                      `func (d *DB) TodoExists(ctx context.Context, id uuid.UUID) (bool, error) { row, err := d.q.TodoExists(ctx, id) if err != nil { return row, database.NamedError(err, database.ErrNotFound) }`,

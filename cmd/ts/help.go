@@ -226,8 +226,9 @@ query's -- name line, and above the first query they are the file's default:
 
 ts gen refuses an error no problem declares and a constraint no migration
 does. In a model, db:"column" names a field's column when they differ, and
-db:",optional" lets some queries leave it out; a method Derive() on the
-model runs on each row.
+db:",optional" lets some queries leave it out. A field that is a struct of
+the models is filled from the same row. A method Derive() on the model runs
+on each row.
 
 Example (db/queries/tasks.sql):
 

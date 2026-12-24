@@ -327,6 +327,14 @@ func (r *renderer) literal(model, row string) (string, error) {
 			problems = append(problems, err)
 			continue
 		}
+		if group := r.group(f.typ); col.typ == "" && group != "" {
+			inner, err := r.literal(group, row)
+			if err != nil {
+				problems = append(problems, err)
+			}
+			b.WriteString(f.name + ": " + inner + ",\n")
+			continue
+		}
 		if col.typ == "" {
 			if !f.optional {
 				problems = append(problems, fmt.Errorf("%s has nothing for models.%s.%s: select it, or tag the field db:\"column\", or db:%q if some rows lack it", row, model, f.name, optionalTag))
@@ -347,11 +355,21 @@ func (r *renderer) literal(model, row string) (string, error) {
 	return b.String(), errors.Join(problems...)
 }
 
+// group is the model of a field that several columns fill together, like a
+// version kept as its major and minor. "" for any other type.
+func (r *renderer) group(typ string) string {
+	model, ok := strings.CutPrefix(typ, "models.")
+	if _, isStruct := r.models.structs[model]; !ok || !isStruct {
+		return ""
+	}
+	return model
+}
+
 // nested is the table embedded in the row (sqlc.embed) that a field of another
 // model's type takes, and that model. Both are "" for any other field.
 func (r *renderer) nested(row, typ string) (table, model string) {
-	model, ok := strings.CutPrefix(typ, "models.")
-	if _, isStruct := r.models.structs[model]; !ok || !isStruct {
+	model = r.group(typ)
+	if model == "" {
 		return "", ""
 	}
 	for _, f := range r.rows.structs[row] {
