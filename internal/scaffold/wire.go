@@ -26,8 +26,8 @@ type param struct {
 
 // Wire passes every feature that newServer takes (server.gen.go) but the
 // newServer call in internal/app doesn't, at its place in folder order:
-// <pkg>.NewHandlers(<pkg>.New(<pkg>.Deps{...})), with the feature's repo
-// when it has exactly one and the call's function has a q from sqlc.New.
+// <pkg>.NewHandlers(<pkg>.New(<pkg>.Deps{...})), with the DB when the
+// feature takes one.
 // It returns the features it wired. When the call isn't one argument per
 // line, it changes nothing and returns ErrWireByHand with the lines to
 // paste.
@@ -59,19 +59,15 @@ func Wire(root string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	hasQ := bytes.Contains(src, []byte("q := sqlc.New("))
-	addQ := false
-	if !hasQ {
-		addQ, err = needsQ(root, params, missing)
-		if err != nil {
-			return nil, err
-		}
-		hasQ = addQ
-	}
 	exprs := make([]string, len(params))
+	needsDB := false
 	for _, i := range missing {
-		exprs[i] = wireExpr(root, params[i].pkg, hasQ)
+		field := featureDB(filepath.Join(root, layout.FeaturesDir, params[i].pkg))
+		exprs[i] = wireExpr(params[i].pkg, field)
+		needsDB = needsDB || field != ""
 	}
+	// A new Backend's Build opens none until its first feature with one.
+	addDB := needsDB && !bytes.Contains(src, []byte("db := sqlc.NewDB("))
 	lines := strings.Split(string(src), "\n")
 	var edited []string
 	switch {
@@ -81,8 +77,8 @@ func Wire(root string) ([]string, error) {
 		edited = insertArgs(lines, fset, call, params, passed, missing, exprs)
 	default:
 		var b strings.Builder
-		if addQ {
-			b.WriteString("\tq := sqlc.New(d.DB) // before the call\n")
+		if addDB {
+			b.WriteString("\tdb := sqlc.NewDB(d.DB) // before the call\n")
 		}
 		for _, i := range missing {
 			b.WriteString("\t" + exprs[i] + ",\n")
@@ -90,10 +86,10 @@ func Wire(root string) ([]string, error) {
 		return nil, fmt.Errorf("%w: pass these to newServer in %s, at their place in folder order:\n%s", ErrWireByHand, path, b.String())
 	}
 	var imports []string
-	if addQ {
+	if addDB {
 		// Above the statement holding the call, at its indent.
 		at := fset.Position(call.Pos()).Line - 1
-		edited = slices.Insert(edited, at, leadingSpace(edited[at])+"q := sqlc.New(d.DB)")
+		edited = slices.Insert(edited, at, leadingSpace(edited[at])+"db := sqlc.NewDB(d.DB)")
 		module, err := layout.Module(root)
 		if err != nil {
 			return nil, err
@@ -101,21 +97,6 @@ func Wire(root string) ([]string, error) {
 		imports = append(imports, module+"/internal/sqlc")
 	}
 	return writeWired(path, []byte(strings.Join(edited, "\n")), params, missing, imports)
-}
-
-// needsQ reports whether Build must open a q for the missing features: a
-// new Backend's Build has none until its first feature with a repo.
-func needsQ(root string, params []param, missing []int) (bool, error) {
-	db, err := layout.HasDB(root)
-	if err != nil || !db {
-		return false, err
-	}
-	for _, i := range missing {
-		if repoField(filepath.Join(root, layout.FeaturesDir, params[i].pkg)) != "" {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 func leadingSpace(line string) string { return line[:len(line)-len(strings.TrimLeft(line, " \t"))] }
@@ -311,70 +292,30 @@ func handlersPkg(arg ast.Expr) string {
 	return pkg
 }
 
-// wireExpr is the argument for feature pkg: its Deps get its repo when the
-// feature has a NewRepo and one Deps field of a *Repo port, and q is there.
-func wireExpr(root, pkg string, hasQ bool) string {
+// wireExpr is the argument for feature pkg, whose Deps take the DB in field,
+// "" for a feature without one.
+func wireExpr(pkg, field string) string {
 	deps := ""
-	if hasQ {
-		if field := repoField(filepath.Join(root, layout.FeaturesDir, pkg)); field != "" {
-			deps = field + ": " + pkg + ".NewRepo(q)"
-		}
+	if field != "" {
+		deps = field + ": db"
 	}
 	return fmt.Sprintf("%s.NewHandlers(%s.New(%s.Deps{%s}))", pkg, pkg, pkg, deps)
 }
 
-// repoField is the Deps field a feature's repo fills: the one field typed
-// by a port ending in Repo, when the feature has a NewRepo.
-func repoField(dir string) string {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return ""
-	}
-	var fields []string
-	hasNewRepo := false
-	for _, e := range entries {
-		name := e.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+// featureDB is the Deps field that holds the DB of the feature in dir, or "".
+func featureDB(dir string) string {
+	files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
 			continue
 		}
-		f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, name), nil, parser.SkipObjectResolution)
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
 		if err != nil {
-			return ""
-		}
-		for _, d := range f.Decls {
-			if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.Name == "NewRepo" {
-				hasNewRepo = true
-			}
-			fields = append(fields, repoDeps(d)...)
-		}
-	}
-	if !hasNewRepo || len(fields) != 1 {
-		return ""
-	}
-	return fields[0]
-}
-
-// repoDeps lists the fields of a Deps declaration typed by a *Repo port.
-func repoDeps(d ast.Decl) []string {
-	gd, ok := d.(*ast.GenDecl)
-	if !ok {
-		return nil
-	}
-	var out []string
-	for _, s := range gd.Specs {
-		ts, ok := s.(*ast.TypeSpec)
-		if !ok || ts.Name.Name != "Deps" {
 			continue
 		}
-		st, ok := ts.Type.(*ast.StructType)
-		if !ok {
-			continue
-		}
-		for _, fl := range st.Fields.List {
-			if sel, ok := fl.Type.(*ast.SelectorExpr); ok && strings.HasSuffix(sel.Sel.Name, "Repo") && len(fl.Names) == 1 {
-				out = append(out, fl.Names[0].Name)
-			}
+		if field := dbField(file); field != "" {
+			return field
 		}
 	}
-	return out
+	return ""
 }

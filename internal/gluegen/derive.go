@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -20,11 +21,12 @@ import (
 )
 
 type world struct {
-	fset   *token.FileSet
-	api    *packages.Package // internal/openapi
-	module string
-	pkgs   map[string]*packages.Package // feature dir (abs) → package
-	cmp    []cmpResult
+	fset      *token.FileSet
+	api       *packages.Package // internal/openapi
+	module    string
+	pkgs      map[string]*packages.Package // feature dir (abs) → package
+	cmp       []cmpResult
+	cachetags *types.Package // nil when the Backend has none
 }
 
 func load(dir string) (*world, error) {
@@ -33,7 +35,12 @@ func load(dir string) (*world, error) {
 		Dir:  dir,
 		Mode: packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedModule,
 	}
-	pkgs, err := packages.Load(cfg, "./"+layout.OpenAPIDir, "./"+layout.FeaturesDir+"/...")
+	patterns := []string{"./" + layout.OpenAPIDir, "./" + layout.FeaturesDir + "/..."}
+	_, err := os.Stat(filepath.Join(dir, layout.CacheTagsDir))
+	if err == nil {
+		patterns = append(patterns, "./"+layout.CacheTagsDir)
+	}
+	pkgs, err := packages.Load(cfg, patterns...)
 	if err != nil {
 		return nil, err
 	}
@@ -44,6 +51,10 @@ func load(dir string) (*world, error) {
 			if p.Module != nil {
 				w.module = p.Module.Path
 			}
+			continue
+		}
+		if p.Module != nil && p.PkgPath == p.Module.Path+"/"+layout.CacheTagsDir {
+			w.cachetags = p.Types
 			continue
 		}
 		if len(p.GoFiles) > 0 {
@@ -148,9 +159,10 @@ func (g *gen) qual(p *types.Package) string {
 	return p.Name()
 }
 
-// derive writes handler name as a call to Operations.op, or says why it
-// can't be done exactly.
-func (w *world) derive(fp *featPkg, name, op string) (*handler, error) {
+// derive writes the handler of an operation as a call to Operations.op, or
+// says why it can't be done exactly.
+func (w *world) derive(fp *featPkg, spec operation, op string) (*handler, error) {
+	name := goName(spec.id)
 	if fp.ops == nil {
 		return nil, errors.New("the feature has no Operations type")
 	}
@@ -169,7 +181,7 @@ func (w *world) derive(fp *featPkg, name, op string) (*handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	args, err := g.args(sig)
+	args, caller, err := g.args(sig, spec.secured)
 	if err != nil {
 		return nil, err
 	}
@@ -179,6 +191,10 @@ func (w *world) derive(fp *featPkg, name, op string) (*handler, error) {
 		}
 	}
 	ret, err := g.response(sig, success, op)
+	if err != nil {
+		return nil, err
+	}
+	hooks, err := g.hooks(spec, sig)
 	if err != nil {
 		return nil, err
 	}
@@ -198,8 +214,15 @@ func (w *world) derive(fp *featPkg, name, op string) (*handler, error) {
 	call := "h.ops." + op + "(" + strings.Join(args, ", ") + ")"
 	var b strings.Builder
 	fmt.Fprintf(&b, "func (h *Handlers) %s(ctx context.Context, %s %s.%sRequestObject) (%s.%sResponseObject, error) {\n", name, reqName, api, name, api, name)
+	if caller != "" {
+		fmt.Fprintf(&b, "%s, err := %s\nif err != nil {\nreturn nil, err\n}\n", callerParam, caller)
+	}
 	if sig.Results().Len() == 1 {
-		fmt.Fprintf(&b, "err := %s\n", call)
+		assign := ":="
+		if caller != "" {
+			assign = "="
+		}
+		fmt.Fprintf(&b, "err %s %s\n", assign, call)
 	} else {
 		fmt.Fprintf(&b, "res, err := %s\n", call)
 	}
@@ -207,6 +230,7 @@ func (w *world) derive(fp *featPkg, name, op string) (*handler, error) {
 	if none != "" {
 		fmt.Fprintf(&b, "if res == nil {\nreturn %s, nil\n}\n", none)
 	}
+	b.WriteString(hooks)
 	fmt.Fprintf(&b, "return %s, nil\n}\n", ret)
 	return &handler{name: name, src: b.String(), imports: g.imps}, nil
 }
@@ -304,13 +328,20 @@ func (g *gen) inputs(name string) error {
 	return nil
 }
 
-// args fills every parameter after the context from the request.
-func (g *gen) args(sig *types.Signature) ([]string, error) {
-	args := []string{"ctx"}
+// args fills every parameter after the context from the request, and one
+// named caller from the context: caller is then how to read it.
+func (g *gen) args(sig *types.Signature, secured bool) (args []string, caller string, err error) {
+	args = []string{"ctx"}
 	for i := 1; i < sig.Params().Len(); i++ {
 		p := sig.Params().At(i)
 		t := p.Type()
 		switch {
+		case p.Name() == callerParam:
+			caller, err = g.caller(t, secured)
+			if err != nil {
+				return nil, "", err
+			}
+			args = append(args, callerParam)
 		case g.whole != nil && !g.whole.used && types.Identical(t, g.whole.typ):
 			g.whole.used = true
 			for _, s := range g.srcs {
@@ -330,18 +361,18 @@ func (g *gen) args(sig *types.Signature) ([]string, error) {
 				}
 			}
 			if len(fields) == 0 {
-				return nil, fmt.Errorf("nothing in the request fills %s", types.TypeString(t, nil))
+				return nil, "", fmt.Errorf("nothing in the request fills %s", types.TypeString(t, nil))
 			}
 			args = append(args, types.TypeString(t, g.qual)+"{\n"+strings.Join(fields, ",\n")+",\n}")
 		default:
 			e, ok := g.take(p.Name(), t)
 			if !ok {
-				return nil, fmt.Errorf("nothing in the request matches argument %s %s%s", p.Name(), types.TypeString(t, nil), g.hint(t))
+				return nil, "", fmt.Errorf("nothing in the request matches argument %s %s%s", p.Name(), types.TypeString(t, nil), g.hint(t))
 			}
 			args = append(args, e)
 		}
 	}
-	return args, nil
+	return args, caller, nil
 }
 
 // take uses the one unused input named name that fits t: as it is, by
@@ -372,7 +403,11 @@ func (g *gen) take(name string, t types.Type) (string, bool) {
 	case "addr":
 		return "&" + hit.expr, true
 	case "conv":
-		return types.TypeString(t, g.qual) + "(" + hit.expr + ")", true
+		typ := types.TypeString(t, g.qual)
+		if strings.HasPrefix(typ, "*") {
+			typ = "(" + typ + ")"
+		}
+		return typ + "(" + hit.expr + ")", true
 	}
 	return hit.expr, true
 }
@@ -386,6 +421,12 @@ func fit(from, t types.Type) string {
 	case types.AssignableTo(types.NewPointer(from), t):
 		return "addr"
 	case sameBasic(from, t):
+		return "conv"
+	}
+	// An optional field: *string fills a *models.Role.
+	fp, ok1 := from.(*types.Pointer)
+	tp, ok2 := t.(*types.Pointer)
+	if ok1 && ok2 && sameBasic(fp.Elem(), tp.Elem()) {
 		return "conv"
 	}
 	return ""

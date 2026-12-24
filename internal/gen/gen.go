@@ -98,13 +98,6 @@ func notices(root string) error {
 		Notice(fmt.Sprintf("%d %s stub markers — run ts clean", len(marked), noun))
 	}
 	newMigrationsHint(root)
-	if n := waitingRepoMethods(root); n > 0 {
-		noun := "repo methods wait"
-		if n == 1 {
-			noun = "repo method waits"
-		}
-		Notice(fmt.Sprintf("%d %s for their query — write its SQL, then ts gen --fix wires them", n, noun))
-	}
 	if UnboundEnums != nil {
 		enums, err := UnboundEnums(root)
 		if err != nil {
@@ -125,20 +118,6 @@ func notices(root string) error {
 }
 
 const googleUUID = "github.com/google/uuid"
-
-// waitingRepoMethods counts the repo methods ts add query wrote that still
-// wait for their query.
-func waitingRepoMethods(root string) int {
-	files, _ := filepath.Glob(filepath.Join(root, layout.FeaturesDir, "*", "repo.go"))
-	n := 0
-	for _, f := range files {
-		src, err := os.ReadFile(f) //nolint:gosec // the backend's own repo
-		if err == nil {
-			n += bytes.Count(src, []byte(layout.WireMarker))
-		}
-	}
-	return n
-}
 
 // newMigrationsHint says which migrations showed up since the last ts gen,
 // which the database may not have yet. It remembers the ones it has seen
@@ -249,8 +228,8 @@ func Handlers(root string) error {
 
 // queries runs sqlc when the db part is on. When no query file declares a
 // query yet (sqlc refuses to run with zero queries), it writes a minimal
-// internal/sqlc/db.go matching sqlc's pgx/v5 output so repos and wiring
-// compile until the first query is added.
+// internal/sqlc/db.go matching what sqlc and its plugin write, so the features
+// and their wiring compile until the first query is added.
 func queries(ctx context.Context, root string) error {
 	on, err := layout.HasDB(root)
 	if err != nil || !on {
@@ -278,11 +257,39 @@ func queries(ctx context.Context, root string) error {
 		}
 		return writeEmptySQLC(root)
 	}
-	err = command(ctx, root, "sqlc", "generate", "-f", layout.SQLCFile)
+	path, done, err := tsOnPath()
+	if err != nil {
+		return fmt.Errorf("sqlc: %w", err)
+	}
+	defer done()
+	cmd := exec.CommandContext(ctx, "sqlc", "generate", "-f", layout.SQLCFile) //nolint:gosec // fixed tool and arguments
+	cmd.Env = append(os.Environ(), "PATH="+path)
+	err = run(cmd, root)
 	if err != nil {
 		return fmt.Errorf("sqlc: %w", err)
 	}
 	return nil
+}
+
+// tsOnPath is a PATH where ts is the one running, for sqlc to find its
+// plugin: the ts installed, if any, may be another version. done removes the
+// folder it needs.
+func tsOnPath() (path string, done func(), err error) {
+	self, err := os.Executable()
+	if err != nil {
+		return "", nil, err
+	}
+	dir, err := os.MkdirTemp("", "ts-plugin-")
+	if err != nil {
+		return "", nil, err
+	}
+	done = func() { _ = os.RemoveAll(dir) }
+	err = os.Symlink(self, filepath.Join(dir, "ts"))
+	if err != nil {
+		done()
+		return "", nil, err
+	}
+	return dir + string(filepath.ListSeparator) + os.Getenv("PATH"), done, nil
 }
 
 // checkSchema has sqlc parse the migrations while there is no query to
@@ -337,9 +344,16 @@ package sqlc
 import (
 	"context"
 
+	"github.com/TrieOH/ts/kit/database"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// DB runs the Backend's queries: none yet.
+type DB struct{ q *Queries }
+
+func NewDB(pool *pgxpool.Pool) *DB { return &DB{q: New(database.TxDB(pool))} }
 
 type DBTX interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
@@ -366,6 +380,17 @@ func writeEmptySQLC(root string) error {
 	err := os.MkdirAll(dir, 0o750)
 	if err != nil {
 		return fmt.Errorf("sqlc: %w", err)
+	}
+	// What the last query left behind would declare DB twice.
+	old, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		return fmt.Errorf("sqlc: %w", err)
+	}
+	for _, f := range old {
+		err = os.Remove(f)
+		if err != nil {
+			return fmt.Errorf("sqlc: %w", err)
+		}
 	}
 	err = os.WriteFile(filepath.Join(dir, "db.go"), []byte(emptySQLCDB), 0o644) //nolint:gosec // generated source, readable like sqlc's
 	if err != nil {
@@ -483,11 +508,15 @@ func importsPackage(dir, pkg string) (bool, error) {
 
 // command runs name in dir, its output going to ours.
 func command(ctx context.Context, dir, name string, args ...string) error {
-	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // fixed tools with the Backend's own paths
+	return run(exec.CommandContext(ctx, name, args...), dir) //nolint:gosec // fixed tools with the Backend's own paths
+}
+
+func run(cmd *exec.Cmd, dir string) error {
 	cmd.Dir = dir
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	err := cmd.Run()
+	name, args := cmd.Args[0], cmd.Args[1:]
 	runlog.Command(dir, name, args, err)
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 		return fmt.Errorf("%s exited with %d", name, exit.ExitCode())

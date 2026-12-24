@@ -240,7 +240,7 @@ func TestStubAnswers501(t *testing.T) {
 	}
 
 	build := read(t, filepath.Join(backend, "internal", "app", "build.go"))
-	wired := "\tq := sqlc.New(d.DB)\n\tsrv := newServer(\n\t\tgadgets.NewHandlers(gadgets.New(gadgets.Deps{Gadgets: gadgets.NewRepo(q)})),\n\t\twidgets.NewHandlers(widgets.New(widgets.Deps{Widgets: widgets.NewRepo(q)})),\n\t)"
+	wired := "\tdb := sqlc.NewDB(d.DB)\n\tsrv := newServer(\n\t\tgadgets.NewHandlers(gadgets.New(gadgets.Deps{DB: db})),\n\t\twidgets.NewHandlers(widgets.New(widgets.Deps{DB: db})),\n\t)"
 	if !strings.Contains(build, wired) || !strings.Contains(build, `"shopd/internal/features/widgets"`) {
 		t.Errorf("build.go doesn't pass gadgets and widgets to newServer:\n%s", build)
 	}
@@ -377,20 +377,20 @@ type Todo struct {
 	// An indented annotation is named, file and line.
 	queries := read(t, at("db/queries/todos.sql"))
 	write(t, at("db/queries/todos.sql"), queries+"\n  -- name: GetTodo :one\nSELECT * FROM todos WHERE id = @id;\n")
-	wants("ts gen with an indented annotation", tsFails(backend, "gen"), "db/queries/todos.sql:6", "column 1")
+	wants("ts gen with an indented annotation", tsFails(backend, "gen"), "db/queries/todos.sql:10", "column 1")
 	write(t, at("db/queries/todos.sql"), queries)
 
 	// Routes with their queries: ts says they answer 501 until written.
 	wants("ts add route", ts(backend, "add", "route", "todos", "GET", "/todos", "--response", "Todo", "--list", "--add-query", "-y"), "GET /todos answers 501 Not Implemented until you write it")
 	ts(backend, "add", "route", "todos", "POST", "/todos", "--body", "Todo", "--response", "Todo", "--status", "201", "--add-query", "-y")
-	wants("ts gen", ts(backend, "gen"), "2 operations still answer 501", "2 repo methods wait for their query")
+	wants("ts gen", ts(backend, "gen"), "2 operations still answer 501")
 	write(t, at("db/queries/todos.sql"), strings.Replace(read(t, at("db/queries/todos.sql")), "INSERT INTO todos DEFAULT VALUES", "INSERT INTO todos (title) VALUES (@title)", 1))
 
-	// ts gen --fix wires the repo and the operations, and x-problems follows.
+	// ts gen --fix wires the operations to the queries, and x-problems follows.
 	ts(backend, "gen", "--fix", "-y")
 	ops := read(t, at("internal/features/todos/operations.go"))
-	wants("operations.go", ops, "return o.Todos.ListTodos(ctx)", "return o.Todos.CreateTodo(ctx, body)")
-	wants("repo.go", read(t, at("internal/features/todos/repo.go")), "database.Queries(ctx, r.q).CreateTodo(ctx, in.Title)", "func mapTodo(row sqlc.Todo) models.Todo {")
+	wants("operations.go", ops, "return o.DB.ListTodos(ctx)", "return o.DB.CreateTodo(ctx, body.Title)")
+	wants("db.gen.go", read(t, at("internal/sqlc/db.gen.go")), "func (d *DB) CreateTodo(ctx context.Context, title string) (*models.Todo, error)", "errs.ErrTodoNotFound")
 	if spec := read(t, at("internal/features/todos/spec.yml")); strings.Contains(spec, "not-implemented") {
 		t.Errorf("x-problems still lists not-implemented:\n%s", spec)
 	}

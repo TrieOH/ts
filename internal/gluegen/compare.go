@@ -22,7 +22,8 @@ type cmpResult struct {
 
 // compare derives the hand-written handler name from the Operations method
 // it calls and records whether the generated code is the same.
-func (w *world) compare(fp *featPkg, name string) {
+func (w *world) compare(fp *featPkg, op operation) {
+	name := goName(op.id)
 	hand := fp.handWritten[name]
 	r := cmpResult{feature: fp.name, name: name}
 	r.op = calledOp(hand)
@@ -31,7 +32,7 @@ func (w *world) compare(fp *featPkg, name string) {
 		w.cmp = append(w.cmp, r)
 		return
 	}
-	gen, err := w.derive(fp, name, r.op)
+	gen, err := w.derive(fp, op, r.op)
 	if err != nil {
 		r.why = err.Error()
 		w.cmp = append(w.cmp, r)

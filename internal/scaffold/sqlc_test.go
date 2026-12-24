@@ -21,8 +21,10 @@ func TestSQLCOverridesGivePlainTypes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	withoutPlugin, _, _ := strings.Cut(string(cfg), "    # DB: the same queries")
 	for name, body := range map[string]string{
-		"sqlc.yaml": string(cfg),
+		// Without the plugin, which is the ts being tested.
+		"sqlc.yaml": withoutPlugin,
 		"db/migrations/001_create_todos.sql": `-- +goose Up
 CREATE TABLE todos (
     id         UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -52,6 +54,9 @@ DROP TABLE todos;
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("sqlc generate: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(cfg), "codegen:\n      - { plugin: \"ts-db\"") {
+		t.Errorf("sqlc.yaml doesn't run ts's plugin:\n%s", cfg)
 	}
 	models, err := os.ReadFile(filepath.Join(root, "internal", "sqlc", "models.go")) //nolint:gosec // test output
 	if err != nil {

@@ -38,6 +38,26 @@ type Job interface {
 	Kind() string
 }
 
+// New is the job of a kind registered with RegisterFunc. args is what its
+// handler gets, nil for none.
+func New(kind string, args any) Job { //nolint:ireturn // any args make a Job
+	return funcJob{kind: kind, args: args}
+}
+
+type funcJob struct {
+	kind string
+	args any
+}
+
+func (j funcJob) Kind() string { return j.kind }
+
+func (j funcJob) MarshalJSON() ([]byte, error) {
+	if j.args == nil {
+		return []byte("{}"), nil
+	}
+	return json.Marshal(j.args)
+}
+
 // Enqueuer hands a Job to whatever carries background work.
 type Enqueuer interface {
 	Enqueue(ctx context.Context, job Job) error
@@ -105,6 +125,7 @@ type handler func(ctx context.Context, args json.RawMessage) error
 // kind is one registered kind: its work, and the job that records its
 // give-up.
 type kind struct {
+	name   string
 	work   handler
 	giveUp func(args json.RawMessage) (Envelope, error)
 }
@@ -133,15 +154,15 @@ func NewRegistry(opts ...RegistryOption) *Registry {
 }
 
 // Option tunes one kind at Register.
-type Option[T Job] func(*kind)
+type Option[T any] func(*kind)
 
 // GiveUpWith declares the job that records the give-up of a T whose retries
 // ran out: Handle runs giveUp(job) in its place before dropping it. The
 // give-up's kind must be registered too.
-func GiveUpWith[T Job](giveUp func(job T) Job) Option[T] {
+func GiveUpWith[T any](giveUp func(job T) Job) Option[T] {
 	return func(k *kind) {
 		k.giveUp = func(args json.RawMessage) (Envelope, error) {
-			job, err := decode[T](args)
+			job, err := decode[T](k.name, args)
 			if err != nil {
 				return Envelope{}, err
 			}
@@ -154,12 +175,17 @@ func GiveUpWith[T Job](giveUp func(job T) Job) Option[T] {
 // it is a wiring bug, caught at boot.
 func Register[T Job](r *Registry, work func(ctx context.Context, job T) error, opts ...Option[T]) {
 	var zero T
-	name := zero.Kind()
+	RegisterFunc(r, zero.Kind(), work, opts...)
+}
+
+// RegisterFunc is Register for a kind whose args are any type, enqueued as
+// New(name, args).
+func RegisterFunc[T any](r *Registry, name string, work func(ctx context.Context, args T) error, opts ...Option[T]) {
 	if _, dup := r.kinds[name]; dup {
 		panic("jobs: kind registered twice: " + name)
 	}
-	k := &kind{work: func(ctx context.Context, args json.RawMessage) error {
-		job, err := decode[T](args)
+	k := &kind{name: name, work: func(ctx context.Context, args json.RawMessage) error {
+		job, err := decode[T](name, args)
 		if err != nil {
 			return err
 		}
@@ -173,12 +199,12 @@ func Register[T Job](r *Registry, work func(ctx context.Context, job T) error, o
 
 // decode reads a T's args. Args that don't decode never will, so the error
 // is permanent.
-func decode[T Job](args json.RawMessage) (T, error) {
+func decode[T any](kind string, args json.RawMessage) (T, error) {
 	var job T
 	if len(args) > 0 {
 		err := json.Unmarshal(args, &job)
 		if err != nil {
-			return job, Permanent(fmt.Errorf("decode job %s: %w", job.Kind(), err))
+			return job, Permanent(fmt.Errorf("decode job %s: %w", kind, err))
 		}
 	}
 	return job, nil

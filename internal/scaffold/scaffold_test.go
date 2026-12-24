@@ -258,18 +258,18 @@ func TestAddFeatureDBEmptySkeleton(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		withProblems bool
-		wantErr      string
+		wantHeader   []string
 	}{
-		{"no-problems", false, "database.ErrNotFound"},
-		{"with-problems", true, "errs.ErrWidgetNotFound"},
+		{"no-problems", false, nil},
+		{"with-problems", true, []string{"\n-- @not_found ErrWidgetNotFound\n"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			checkFeatureDBEmptySkeleton(t, tc.withProblems, tc.wantErr)
+			checkFeatureDBEmptySkeleton(t, tc.withProblems, tc.wantHeader)
 		})
 	}
 }
 
-func checkFeatureDBEmptySkeleton(t *testing.T, withProblems bool, wantErr string) {
+func checkFeatureDBEmptySkeleton(t *testing.T, withProblems bool, wantHeader []string) {
 	t.Helper()
 	root := t.TempDir()
 	mustWrite := func(rel, content string) {
@@ -305,16 +305,16 @@ func checkFeatureDBEmptySkeleton(t *testing.T, withProblems bool, wantErr string
 	}
 
 	assertContains(t, "models/widgets.go", read("models/widgets.go"), []string{"type Widget struct{}"}, []string{"int64"})
-	assertContains(t, "ports/widgets.go", read("ports/widgets.go"), []string{"type WidgetRepo interface{}"}, []string{"Get(", "import"})
-	assertContains(t, "repo.go", read(filepath.Join(layout.FeaturesDir, "widgets", "repo.go")),
-		[]string{"type Repo struct", "var _ ports.WidgetRepo = (*Repo)(nil)", "func NewRepo(q *sqlc.Queries) *Repo", wantErr},
-		[]string{"func (r *Repo) Get(", "int64", `"context"`, `"example.com/shop/models"`})
+	assertContains(t, "operations.go", read(filepath.Join(layout.FeaturesDir, "widgets", "operations.go")),
+		[]string{"type Deps struct {\n\tDB *sqlc.DB\n}", `"example.com/shop/internal/sqlc"`}, []string{"ports", "Repo"})
+	assertContains(t, "operations_test.go", read(filepath.Join(layout.FeaturesDir, "widgets", "operations_test.go")),
+		[]string{"package widgets_test", "widgets.New(widgets.Deps{DB: db})", "testdb.Postgres(t"}, []string{"fake", "ports"})
 	assertContains(t, "001_create_widgets.sql", read(filepath.Join(layout.MigrationsDir, "001_create_widgets.sql")),
 		[]string{"-- +goose Up", "-- +goose Down"},
 		[]string{"bigserial", "CREATE TABLE"})
 	// An example at column 1, commented out: no query is declared yet.
 	assertContains(t, "queries/widgets.sql", read(filepath.Join(layout.QueriesDir, "widgets.sql")),
-		[]string{"-- -- name: GetWidget :one", "WHERE id = @id;", "column 1"},
+		append([]string{"-- -- name: GetWidget :one", "WHERE id = @id;", "column 1"}, wantHeader...),
 		[]string{"\n-- name:"})
 }
 

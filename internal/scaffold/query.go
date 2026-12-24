@@ -5,17 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
-	"go/format"
-	"go/parser"
-	"go/token"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
-
-	"golang.org/x/tools/go/ast/astutil"
-	"golang.org/x/tools/imports"
 
 	"github.com/TrieOH/ts/internal/layout"
 )
@@ -27,10 +21,7 @@ const (
 	QueryExec = "exec"
 )
 
-const wireMarker = layout.WireMarker
-
-// Query is a query ts add query writes: its skeleton, the port method and
-// a repo method that waits for it.
+// Query is a query ts add query writes the skeleton of.
 type Query struct {
 	Feature string
 	Name    string // GetTodo, ListTodos, CreateTodo…
@@ -79,7 +70,10 @@ func FeatureTable(root, feature string) bool {
 
 var createTableRe = regexp.MustCompile(`(?i)\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"?([a-z_][a-z0-9_]*)"?\s*\(`)
 
-// MigrationTables returns all table names created in db/migrations/*.sql.
+var renameTableRe = regexp.MustCompile(`(?i)\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?"?([a-z_][a-z0-9_]*)"?\s+RENAME\s+TO\s+"?([a-z_][a-z0-9_]*)"?`)
+
+// MigrationTables returns all table names created in db/migrations/*.sql,
+// under the name later migrations gave them.
 func MigrationTables(root string) []string {
 	files, _ := filepath.Glob(filepath.Join(root, layout.MigrationsDir, "*.sql"))
 	seen := map[string]bool{}
@@ -95,6 +89,13 @@ func MigrationTables(root string) []string {
 			if !seen[t] {
 				seen[t] = true
 				out = append(out, t)
+			}
+		}
+		for _, m := range renameTableRe.FindAllStringSubmatch(up, -1) {
+			i := slices.Index(out, strings.ToLower(m[1]))
+			if i >= 0 {
+				out[i] = strings.ToLower(m[2])
+				seen[out[i]] = true
 			}
 		}
 	}
@@ -161,169 +162,40 @@ func HasQuery(root, feature, name string) bool {
 	return regexp.MustCompile(`(?m)^-- name:\s+` + regexp.QuoteMeta(name) + `\b`).Match(src)
 }
 
-// HasPortMethod reports whether ports/<feature>.go already declares method name.
-func HasPortMethod(root, feature, name string) bool {
-	if root == "" || feature == "" || name == "" {
-		return false
-	}
-	path := filepath.Join(root, "ports", feature+".go")
-	file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-	if err != nil {
-		return false
-	}
-	found := false
-	ast.Inspect(file, func(n ast.Node) bool {
-		it, ok := n.(*ast.InterfaceType)
-		if !ok || it.Methods == nil {
-			return true
-		}
-		for _, m := range it.Methods.List {
-			for _, id := range m.Names {
-				if id.Name == name {
-					found = true
-					return false
-				}
-			}
-		}
-		return true
-	})
-	return found
-}
-
-// hasRepoMethod reports whether repoPath already declares (*Repo).name.
-func hasRepoMethod(repoPath, name string) bool {
-	file, err := parser.ParseFile(token.NewFileSet(), repoPath, nil, 0)
-	if err != nil {
-		return false
-	}
-	for _, d := range file.Decls {
-		fn, ok := d.(*ast.FuncDecl)
-		if ok && fn.Recv != nil && fn.Name.Name == name {
-			return true
-		}
-	}
-	return false
-}
-
-// WireExistingQuery adds the port method and waiting repo stub for a query
-// already declared in db/queries/<feature>.sql, skipping whichever already
-// exists. It returns the files it changed.
-func WireExistingQuery(root string, q Query) ([]string, error) {
+// AddQuery writes q's skeleton at the end of db/queries/<feature>.sql, at
+// column 1 and with @name params. ts gen makes it a method of internal/sqlc's
+// DB, which the operations call. It returns the file it changed.
+func AddQuery(root string, q Query) (string, error) {
 	err := CheckQueryName(q.Name)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	db, err := layout.HasDB(root)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	if !db {
-		return nil, errors.New("the db part is off: this backend has no " + layout.DBDir + "/ (ts add db)")
+		return "", errors.New("the db part is off: this backend has no " + layout.DBDir + "/ (ts add db)")
 	}
 	if q.Kind == "" {
 		q.Kind = DefaultQueryKind(q.Name)
 	}
 	if !slices.Contains([]string{QueryOne, QueryMany, QueryExec}, q.Kind) {
-		return nil, fmt.Errorf("query kind %q: one, many or exec", q.Kind)
+		return "", fmt.Errorf("query kind %q: one, many or exec", q.Kind)
 	}
-	module, err := layout.Module(root)
+	path := filepath.Join(root, layout.QueriesDir, q.Feature+".sql")
+	src, err := os.ReadFile(path) //nolint:gosec // the backend's own queries
+	if errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("%s doesn't exist: is %s a feature with the db part?", relTo(root, path), q.Feature)
+	}
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	d := buildFeatureData(q.Feature, module, true, false)
-	ports := filepath.Join(root, "ports", q.Feature+".go")
-	repo := filepath.Join(root, layout.FeaturesDir, q.Feature, "repo.go")
-	for _, p := range []string{ports, repo} {
-		if !exists(p) {
-			return nil, fmt.Errorf("%s doesn't exist: is %s a feature with the db part?", relTo(root, p), q.Feature)
-		}
+	if HasQuery(root, q.Feature, q.Name) {
+		return "", fmt.Errorf("%w: %s already declares %s", ErrExists, relTo(root, path), q.Name)
 	}
-	table := ResolveQueryTable(root, q)
-	modelType := d.Type
-	if table != q.Feature {
-		modelType = ModelType(table)
-	}
-	sig := portSignature(q, modelType)
-	var changed []string
-	if !HasPortMethod(root, q.Feature, q.Name) {
-		err = addPortMethod(ports, d.Type+"Repo", q.Name+sig, module)
-		if err != nil {
-			return nil, err
-		}
-		changed = append(changed, relTo(root, ports))
-	}
-	if !hasRepoMethod(repo, q.Name) {
-		err = addRepoStub(repo, q.Name, sig, module)
-		if err != nil {
-			return nil, err
-		}
-		changed = append(changed, relTo(root, repo))
-	}
-	return changed, nil
-}
-
-// AddQuery writes q's skeleton at the end of db/queries/<feature>.sql (at
-// column 1, with @name params), the port method in ports/<feature>.go and a
-// repo method that answers 501 until ts gen --fix wires it to the query.
-// It returns the files it changed.
-func AddQuery(root string, q Query) ([]string, error) {
-	err := CheckQueryName(q.Name)
-	if err != nil {
-		return nil, err
-	}
-	db, err := layout.HasDB(root)
-	if err != nil {
-		return nil, err
-	}
-	if !db {
-		return nil, errors.New("the db part is off: this backend has no " + layout.DBDir + "/ (ts add db)")
-	}
-	if q.Kind == "" {
-		q.Kind = DefaultQueryKind(q.Name)
-	}
-	if !slices.Contains([]string{QueryOne, QueryMany, QueryExec}, q.Kind) {
-		return nil, fmt.Errorf("query kind %q: one, many or exec", q.Kind)
-	}
-	module, err := layout.Module(root)
-	if err != nil {
-		return nil, err
-	}
-	d := buildFeatureData(q.Feature, module, true, false)
-	queries := filepath.Join(root, layout.QueriesDir, q.Feature+".sql")
-	ports := filepath.Join(root, "ports", q.Feature+".go")
-	repo := filepath.Join(root, layout.FeaturesDir, q.Feature, "repo.go")
-	for _, p := range []string{queries, ports, repo} {
-		if !exists(p) {
-			return nil, fmt.Errorf("%s doesn't exist: is %s a feature with the db part?", relTo(root, p), q.Feature)
-		}
-	}
-	src, err := os.ReadFile(queries) //nolint:gosec // the backend's own queries
-	if err != nil {
-		return nil, err
-	}
-	if regexp.MustCompile(`(?m)^-- name: ` + q.Name + `\b`).Match(src) {
-		return nil, fmt.Errorf("%w: %s already declares %s", ErrExists, relTo(root, queries), q.Name)
-	}
-	table := ResolveQueryTable(root, q)
-	modelType := d.Type
-	if table != q.Feature {
-		modelType = ModelType(table)
-	}
-	sig := portSignature(q, modelType)
-	src = append(bytes.TrimRight(src, "\n"), []byte("\n\n"+querySkeleton(q, table))...)
-	err = os.WriteFile(queries, src, 0o644) //nolint:gosec // source, readable like the rest of the tree
-	if err != nil {
-		return nil, err
-	}
-	err = addPortMethod(ports, d.Type+"Repo", q.Name+sig, module)
-	if err != nil {
-		return nil, err
-	}
-	err = addRepoStub(repo, q.Name, sig, module)
-	if err != nil {
-		return nil, err
-	}
-	return []string{relTo(root, queries), relTo(root, ports), relTo(root, repo)}, nil
+	src = append(bytes.TrimRight(src, "\n"), []byte("\n\n"+querySkeleton(q, ResolveQueryTable(root, q)))...)
+	return relTo(root, path), os.WriteFile(path, src, 0o644) //nolint:gosec // source, readable like the rest of the tree
 }
 
 // querySkeleton is q's annotated query: SQL that sqlc accepts as is, with
@@ -349,103 +221,6 @@ func querySkeleton(q Query, table string) string {
 		return head + "SELECT * FROM " + table + " LIMIT 1;\n"
 	}
 	return "-- TODO: the statement\n" + head + "SELECT 1;\n"
-}
-
-// portSignature is the port method's parameters and results, in model
-// types only (never sqlc's): what the query takes and gives, as the
-// operation sees it.
-func portSignature(q Query, modelType string) string {
-	model := "models." + modelType
-	switch QueryVerb(q.Name) {
-	case "get":
-		return "(ctx context.Context, id uuid.UUID) (*" + model + ", error)"
-	case "list":
-		return "(ctx context.Context) ([]" + model + ", error)"
-	case "create":
-		return "(ctx context.Context, in " + model + ") (*" + model + ", error)"
-	case "update":
-		return "(ctx context.Context, id uuid.UUID, in " + model + ") (*" + model + ", error)"
-	case "delete":
-		return "(ctx context.Context, id uuid.UUID) error"
-	}
-	switch q.Kind {
-	case QueryMany:
-		return "(ctx context.Context) ([]" + model + ", error)"
-	case QueryOne:
-		return "(ctx context.Context) (*" + model + ", error)"
-	}
-	return "(ctx context.Context) error"
-}
-
-// addPortMethod adds method (name and signature) to the interface iface
-// in the ports file.
-func addPortMethod(path, iface, method, module string) error {
-	src, err := os.ReadFile(path) //nolint:gosec // the backend's own port
-	if err != nil {
-		return err
-	}
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, path, src, parser.ParseComments)
-	if err != nil {
-		return err
-	}
-	var it *ast.InterfaceType
-	ast.Inspect(file, func(n ast.Node) bool {
-		ts, ok := n.(*ast.TypeSpec)
-		if ok && ts.Name.Name == iface {
-			it, _ = ts.Type.(*ast.InterfaceType)
-		}
-		return it == nil
-	})
-	if it == nil {
-		return fmt.Errorf("%s: no interface %s to add %s to", path, iface, method)
-	}
-	at := fset.Position(it.Methods.Closing).Offset
-	add := "\t" + method + "\n"
-	if at == 0 || src[at-1] != '\n' {
-		add = "\n" + add
-	}
-	out := slices.Concat(src[:at], []byte(add), src[at:])
-	return writeGo(path, out, []string{"context", "uuid", module + "/models"})
-}
-
-// addRepoStub appends the repo method that waits for the query.
-func addRepoStub(path, name, sig, module string) error {
-	src, err := os.ReadFile(path) //nolint:gosec // the backend's own repo
-	if err != nil {
-		return err
-	}
-	zero := "nil, "
-	if strings.HasSuffix(sig, ") error") {
-		zero = ""
-	}
-	stub := fmt.Sprintf("\n// %s runs the %s query.\nfunc (r *Repo) %s%s {\n\treturn %sfmt.Errorf(\"repo.%s: %%w\", httpserver.ErrNotImplemented) %s\n}\n", name, name, name, sig, zero, name, wireMarker)
-	return writeGo(path, append(bytes.TrimRight(src, "\n"), []byte("\n"+stub)...), []string{"context", "fmt", "uuid", module + "/models", "github.com/TrieOH/ts/kit/httpserver"})
-}
-
-// writeGo adds the imports src may use, drops the unused ones, formats it
-// and writes it.
-func writeGo(path string, src []byte, maybe []string) error {
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, path, src, parser.ParseComments)
-	if err != nil {
-		return fmt.Errorf("%s: %w\n%s", path, err, src)
-	}
-	for _, p := range maybe {
-		if usesPackage(file, filepath.Base(p)) {
-			astutil.AddImport(fset, file, p)
-		}
-	}
-	var b bytes.Buffer
-	err = format.Node(&b, fset, file)
-	if err != nil {
-		return err
-	}
-	out, err := imports.Process(path, b.Bytes(), nil)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(path, out, 0o644) //nolint:gosec // source, readable like the rest of the tree
 }
 
 // relTo is path relative to root, or path when it isn't below it.

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -18,10 +18,26 @@ import (
 type feat struct {
 	name string
 	dir  string
-	ops  []string // operationIds, in spec order
+	ops  []operation // sorted by id
 }
 
-func readFeatures(dir string) ([]feat, error) {
+// operation is what gluegen reads of one operation in a spec.yml.
+type operation struct {
+	id string
+	// secured is whether it needs a caller: the security it declares, or
+	// else the Backend's default.
+	secured bool
+	// tags and purges are its x-cache-tags and x-cache-purge: what its
+	// response holds, and what its write changes (see cache.go).
+	tags, purges []string
+}
+
+func readFeatures(root string) ([]feat, error) {
+	dir := filepath.Join(root, layout.FeaturesDir)
+	secured, err := securedByDefault(root)
+	if err != nil {
+		return nil, err
+	}
 	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
 		return nil, nil // a new Backend, no feature yet
@@ -45,7 +61,10 @@ func readFeatures(dir string) ([]feat, error) {
 		}
 		var spec struct {
 			Paths map[string]map[string]struct {
-				OperationID string `yaml:"operationId"`
+				OperationID string            `yaml:"operationId"`
+				Security    *[]map[string]any `yaml:"security"`
+				Tags        []string          `yaml:"x-cache-tags"`
+				Purges      []string          `yaml:"x-cache-purge"`
 			} `yaml:"paths"`
 		}
 		err = yaml.Unmarshal(raw, &spec)
@@ -54,15 +73,34 @@ func readFeatures(dir string) ([]feat, error) {
 		}
 		for _, item := range spec.Paths {
 			for _, op := range item {
-				if op.OperationID != "" {
-					f.ops = append(f.ops, op.OperationID)
+				if op.OperationID == "" {
+					continue
 				}
+				o := operation{id: op.OperationID, secured: secured, tags: op.Tags, purges: op.Purges}
+				if op.Security != nil {
+					o.secured = len(*op.Security) > 0
+				}
+				f.ops = append(f.ops, o)
 			}
 		}
-		sort.Strings(f.ops)
+		slices.SortFunc(f.ops, func(a, b operation) int { return strings.Compare(a.id, b.id) })
 		out = append(out, f)
 	}
 	return out, nil
+}
+
+// securedByDefault reports whether the Backend's spec asks for a caller on
+// the operations that don't say.
+func securedByDefault(root string) (bool, error) {
+	raw, err := os.ReadFile(filepath.Join(root, layout.SpecFile)) //nolint:gosec // the backend's own spec
+	if err != nil {
+		return false, err
+	}
+	var spec struct {
+		Security []map[string]any `yaml:"security"`
+	}
+	err = yaml.Unmarshal(raw, &spec)
+	return len(spec.Security) > 0, err
 }
 
 // goName is oapi-codegen's method name for an operationId.

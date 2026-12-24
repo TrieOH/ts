@@ -20,12 +20,11 @@
 package gluegen
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
-
-	"github.com/TrieOH/ts/internal/layout"
 )
 
 // Prune deletes the hand-written handlers of the Backend at root that the
@@ -38,16 +37,13 @@ func Prune(root string) (int, error) { return pruneHandlers(root) }
 func Run(root string, compare bool) error { return run(root, compare) }
 
 func run(dir string, compare bool) error {
-	feats, err := readFeatures(filepath.Join(dir, layout.FeaturesDir))
+	feats, err := readFeatures(dir)
 	if err != nil {
 		return err
 	}
-	// Stale output would count as hand-written; start from none.
-	for _, f := range feats {
-		err := os.Remove(filepath.Join(f.dir, genFile))
-		if err != nil && !os.IsNotExist(err) {
-			return err
-		}
+	err = removeStale(feats)
+	if err != nil {
+		return err
 	}
 	w, err := load(dir)
 	if err != nil {
@@ -66,15 +62,21 @@ func run(dir string, compare bool) error {
 		}
 		var gens []*handler
 		for _, op := range f.ops {
-			name := goName(op)
+			name := goName(op.id)
 			if fp.handWritten[name] != nil {
+				if len(op.tags)+len(op.purges) > 0 {
+					return fmt.Errorf("%s.%s: x-cache-tags and x-cache-purge only work on a generated handler, and this one is hand-written", f.name, name)
+				}
 				kept++
 				if compare {
-					w.compare(fp, name)
+					w.compare(fp, op)
 				}
 				continue
 			}
-			h, err := w.derive(fp, name, name)
+			h, err := w.derive(fp, op, name)
+			if errors.Is(err, errTag) {
+				return fmt.Errorf("%s.%s: %w", f.name, name, err)
+			}
 			if err != nil {
 				missing = append(missing, fmt.Sprintf("%s.%s: %v", f.name, name, err))
 				continue
@@ -106,6 +108,18 @@ func run(dir string, compare bool) error {
 		fmt.Fprintln(os.Stderr, "gluegen: no handler for these yet (write the operation, or the handler by hand):")
 		for _, m := range missing {
 			fmt.Fprintln(os.Stderr, "  "+m)
+		}
+	}
+	return nil
+}
+
+// removeStale deletes the last run's output, which would count as
+// hand-written.
+func removeStale(feats []feat) error {
+	for _, f := range feats {
+		err := os.Remove(filepath.Join(f.dir, genFile))
+		if err != nil && !os.IsNotExist(err) {
+			return err
 		}
 	}
 	return nil

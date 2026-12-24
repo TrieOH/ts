@@ -12,7 +12,7 @@ There is no manifest. A backend is the folder that holds `api-spec.yml`; the too
 | --- | --- |
 | `api-spec.yml` | You: info, shared components, `/health` and `/docs/openapi.yml`. Feature paths are not listed here. |
 | `internal/features/<name>/spec.yml` | You: the feature's paths, the components only it uses, the problems only it answers. |
-| `internal/features/<name>/operations.go`, `repo.go` | You: the feature's code. |
+| `internal/features/<name>/operations.go` | You: the feature's code. It calls the queries on `internal/sqlc`'s `DB`. |
 | `internal/features/<name>/handlers.go` | You, only for a handler the generator can't write. A hand-written handler always wins. |
 | `internal/features/<name>/handlers.gen.go` | Generated (gluegen): handlers that only translate between the request and the operation. |
 | `internal/app/build.go` | You: the wiring, in plain Go. |
@@ -23,7 +23,8 @@ There is no manifest. A backend is the folder that holds `api-spec.yml`; the too
 | `internal/problems/problems.gen.go`, `errs/errs.gen.go` | Generated (problemgen): problem constructors, docs, the error mapper, the named errors. |
 | `db/migrations`, `db/queries` | You: the schema and the queries. Their presence turns the db part on. |
 | `sqlc.yaml` | You: sqlc's config, needed with `db/`. `ts gen` runs `sqlc generate` with it (sqlc must be on `PATH`). |
-| `internal/sqlc` | Generated (sqlc). |
+| `internal/sqlc` | Generated: sqlc's `Queries`, and `db.gen.go`, the `DB` that ts's sqlc plugin writes over them (`ts sqlc-plugin`). |
+| `internal/cachetags` | You: the names of what the edge-cached reads hold, for `x-cache-tags` and `x-cache-purge`. |
 | `cloudflare/` | You: the Worker in front of the container. Its presence turns the cloudflare part on, and problemgen writes `cloudflare/src/routes.ts` (committed). |
 
 Generated files are not committed, except `routes.ts`.
@@ -34,12 +35,35 @@ Generated files are not committed, except `routes.ts`.
 | --- | --- | --- |
 | core | always | the layout above without the optional rows |
 | problems | `problems.yml` exists (a shared `../problems.yml` is read too when it exists) | problem constructors, the mapper, `x-problems` on operations and their check |
-| db | `db/` exists | sqlc, the postgres module, repos |
+| db | `db/` exists | sqlc and its `DB`, the postgres module |
 | auth | the spec declares a security scheme | the IdentityX module and its error cases in the mapper |
 | jobs, email | the module is listed in `main.go` | the jobs and email modules |
 | cloudflare | `cloudflare/` exists | the Worker and its route list |
 
 With problems off, a spec that lists `x-problems` or `x-before-handler` is refused, and every error is answered as a generic 500.
+
+## Queries
+
+Each query in `db/queries` becomes a method of `sqlc.DB`, a concrete type that an operation gets in its `Deps`. There is no repo and no `ports` package between them.
+
+- It runs in the transaction its context carries (`database.TxRunner`), or on the pool.
+- It fails with a named error: the one of `-- @not_found` when no row matches, and the one of the violated constraint (its problem's `constraints`, or `-- @conflict constraint=ErrX`).
+- A table's whole row comes back as the model of the same name, `-- @returns` names another one.
+- `ts gen` refuses an annotation that names an error no problem declares, or a constraint no migration does.
+
+An interface is for what is outside the backend, and lives next to the code that calls it.
+
+`ts help queries` has every annotation.
+
+## Handlers
+
+gluegen calls the operation named after the `operationId`, and fills its parameters by name from the request. A parameter called `caller` is who is signed in: the generated handler reads it with the one `func(context.Context) (T, error)` of its type's package, on an operation whose `security` asks for someone.
+
+`x-cache-tags: [Todo(res.id), Todos]` names what a cached response holds and `x-cache-purge` what a write changed, with the names of `internal/cachetags`. The argument is an input of the request or a field of the result.
+
+## Dead code
+
+`ts doctor` type-checks the generated backend and fails when it declares something nothing uses: a config field, a `Deps` field, an interface method, a query. It also finds `internal/openapi` in hand-written code, and operations that only call another one.
 
 ## Escape hatches
 
@@ -52,4 +76,4 @@ With problems off, a spec that lists `x-problems` or `x-before-handler` is refus
 
 ## What the tools never touch
 
-Once written, `operations.go`, `repo.go`, models and hand-written handlers belong to you. The tools only add new files and, at known spots, lines of wiring.
+Once written, `operations.go`, models and hand-written handlers belong to you. The tools only add new files and, at known spots, lines of wiring.

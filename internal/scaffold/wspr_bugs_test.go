@@ -126,10 +126,6 @@ DROP TABLE projects;
 	if !strings.Contains(string(sqlBytes), "SELECT * FROM environments ORDER BY id;") {
 		t.Fatalf("expected query on environments table, got:\n%s", string(sqlBytes))
 	}
-	portBytes, _ := os.ReadFile(filepath.Join(root, "ports", "projects.go")) //nolint:gosec // test fixture
-	if !strings.Contains(string(portBytes), "ListEnvironments(ctx context.Context) ([]models.Environment, error)") {
-		t.Fatalf("expected port method returning []models.Environment, got:\n%s", string(portBytes))
-	}
 
 	// Explicit --table override
 	_, err = AddQuery(root, Query{Feature: "projects", Name: "ListCustomRows", Table: "environments"})

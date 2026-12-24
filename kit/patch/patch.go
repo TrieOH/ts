@@ -1,0 +1,36 @@
+// Package patch is the fields of a PATCH body.
+package patch
+
+import "encoding/json"
+
+// Field is an optional, nullable field of a PATCH body. It tells a field the
+// request leaves out, which keeps its value, from one sent as null, which is
+// cleared; a plain pointer is nil for both.
+//
+// In the spec, give the property `x-go-type: patch.Field[string]` and
+// `x-go-type-skip-optional-pointer: true`: behind a pointer, null would never
+// reach UnmarshalJSON. In SQL, one round trip updates it:
+//
+//	SET description = CASE WHEN @set_description::bool THEN @description ELSE description END
+type Field[T any] struct {
+	// Set is whether the request has the field.
+	Set bool
+	// Value is what it sent, nil for null.
+	Value *T
+}
+
+// To is a field sent as v, nil to clear it.
+func To[T any](v *T) Field[T] { return Field[T]{Set: true, Value: v} }
+
+func (f *Field[T]) UnmarshalJSON(data []byte) error {
+	f.Set, f.Value = true, nil
+	return json.Unmarshal(data, &f.Value)
+}
+
+// Or is the field's value after the PATCH, given the current one.
+func (f Field[T]) Or(current *T) *T {
+	if !f.Set {
+		return current
+	}
+	return f.Value
+}

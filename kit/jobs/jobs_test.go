@@ -3,6 +3,7 @@ package jobs_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/TrieOH/ts/kit/jobs"
@@ -36,6 +37,44 @@ func TestDispatchRoundTrip(t *testing.T) {
 	}
 	if got != "ada" {
 		t.Fatalf("handler got %q, want ada", got)
+	}
+}
+
+func TestRegisterFuncRunsArgsWithNoKindOfTheirOwn(t *testing.T) {
+	type args struct {
+		To string `json:"to"`
+	}
+	reg := jobs.NewRegistry()
+	var got []string
+	jobs.RegisterFunc(reg, "send", func(_ context.Context, a args) error {
+		got = append(got, a.To)
+		return nil
+	})
+	jobs.RegisterFunc(reg, "sweep", func(context.Context, struct{}) error {
+		got = append(got, "swept")
+		return nil
+	})
+	for _, job := range []jobs.Job{jobs.New("send", args{To: "ada"}), jobs.New("sweep", nil)} {
+		env, err := jobs.Encode(t.Context(), job)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = reg.Dispatch(t.Context(), env)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(got) != 2 || got[0] != "ada" || got[1] != "swept" {
+		t.Errorf("handlers got %v, want ada and swept", got)
+	}
+}
+
+func TestArgsThatDontDecodeArePermanentAndNameTheKind(t *testing.T) {
+	reg := jobs.NewRegistry()
+	jobs.RegisterFunc(reg, "send", func(context.Context, struct{ N int }) error { return nil })
+	err := reg.Dispatch(t.Context(), jobs.Envelope{Kind: "send", Args: []byte(`{"N":"x"}`)})
+	if err == nil || !strings.Contains(err.Error(), "decode job send") {
+		t.Errorf("err = %v, want it to name the kind", err)
 	}
 }
 

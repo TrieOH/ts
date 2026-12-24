@@ -158,3 +158,23 @@ func TestDSNDirectTLSOnlyWhenTLSIsRequired(t *testing.T) {
 		t.Error("the default DSN changed")
 	}
 }
+
+type status string
+
+// A model's enums are strings by another name.
+func TestBatchOnceSendsEnums(t *testing.T) {
+	pool, _ := countedPool(t)
+	open := status("open")
+	var got, pointed, none *string
+	b := &pgx.Batch{}
+	b.Queue(`SELECT $1::text, $2::text, $3::text`, open, &open, (*status)(nil)).QueryRow(func(r pgx.Row) error {
+		return r.Scan(&got, &pointed, &none)
+	})
+	err := database.BatchOnce(t.Context(), pool, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || *got != "open" || pointed == nil || *pointed != "open" || none != nil {
+		t.Errorf("got %v, %v, %v; want open twice, null", got, pointed, none)
+	}
+}

@@ -119,7 +119,7 @@ func dbFindings(ctx context.Context, root string, o Options, b *Backend) {
 		b.Skipped = append(b.Skipped, "queries: "+err.Error())
 	}
 	for _, q := range unused {
-		add("queries", q+" is never called", "call it from a repo method (ts help repo)")
+		add("queries", q+" is never called", "call it from an operation, or delete it (ts help queries)")
 	}
 	if exists(filepath.Join(root, layout.ProblemsFile)) {
 		for _, c := range unmappedConstraints(root) {

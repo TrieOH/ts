@@ -65,12 +65,12 @@ var commands = []command{
 		writes: []string{
 			"internal/features/<name>/spec.yml, operations.go",
 			"models/<name>.go: the feature's model, empty",
-			"with db: db/migrations/NNN_create_<name>.sql, db/queries/<name>.sql, ports/<name>.go, internal/features/<name>/repo.go, operations_test.go (testing against a fake port)",
+			"with db: db/migrations/NNN_create_<name>.sql, db/queries/<name>.sql, operations_test.go (testing on a real Postgres)",
 			"with problems: x-shared-errors gets Err<Model>NotFound → not-found",
 		},
 		you: []string{
 			"the model's fields (ts help models)",
-			"with db: the table in the migration, then queries, port and repo methods (ts help workflow)",
+			"with db: the table in the migration, then its queries (ts help workflow)",
 			"ts add route <name>",
 		},
 		examples: []string{"ts add feature todos"},
@@ -89,7 +89,7 @@ var commands = []command{
 			"--param name=type[@import]    a path param's type ({x_id} defaults to uuid.UUID)",
 			"--query name=type[,required]  a query param (repeatable)",
 			"--security default|public|scheme[,scheme]   --scope S   --cache",
-			"--add-query          with db, also add its query, port and repo methods (ts help add query)",
+			"--add-query          with db, also add its query (ts help add query)",
 			"types: string int int64 int32 float64 bool uuid.UUID time.Time []T, schema:Name, param:SharedParam, or any Go type (with @import)",
 		},
 		writes: []string{
@@ -99,7 +99,7 @@ var commands = []command{
 		},
 		you: []string{
 			"the operation's body in operations.go",
-			"with db: the query, the port method and the repo method it calls (ts help workflow)",
+			"with db: the query it calls (ts help workflow)",
 			"then ts gen --fix takes not-implemented out of x-problems, and ts clean strips the stub markers",
 		},
 		examples: []string{
@@ -139,7 +139,7 @@ var commands = []command{
 		examples: []string{"ts add migration add_todo_due_at"},
 	},
 	{
-		path: "add query", args: "[feature] [Name]", summary: "a query skeleton, its port method and a repo method waiting for it",
+		path: "add query", args: "[feature] [Name]", summary: "a query skeleton",
 		flags: []string{
 			"--kind one|many|exec   what it returns (default: from the name)",
 			"--table T              target SQL table (default: inferred from Name against migrations, else feature)",
@@ -147,12 +147,10 @@ var commands = []command{
 		},
 		writes: []string{
 			"the query's skeleton at the end of db/queries/<feature>.sql: at column 1, with @name params, SQL sqlc accepts as is",
-			"the port method in ports/<feature>.go, with model types only",
-			"a repo method in repo.go that answers 501 until it's wired",
 		},
 		you: []string{
 			"the query's SQL (the feature's table has to exist first)",
-			"ts gen --fix then wires the repo method to the query (and writes mapX), and the operation of the same name to the port",
+			"ts gen --fix then makes it a method of internal/sqlc's DB, and the operation of the same name call it (ts help queries)",
 		},
 		examples: []string{"ts add query todos ListTodos --route", "ts add query todos GetTodo"},
 	},
@@ -169,7 +167,7 @@ var commands = []command{
 		path: "gen", args: "[dir...]", summary: "generate each backend: the one you're in, every one below, or the ones named",
 		flags: []string{
 			"--spec-only   only bundle the spec and the problems package",
-			"--fix         propose the mechanical fixes (x-problems drift, a string enum with no Go type, wiring a query's repo method and operation); shows a diff and asks first (-y applies)",
+			"--fix         propose the mechanical fixes (x-problems drift, a string enum with no Go type, a column whose model has a type of its own, an operation with a query of its name); shows a diff and asks first (-y applies)",
 		},
 		writes: []string{"internal/sqlc, api-spec.gen.yml, internal/problems, errs/*.gen.go, internal/openapi, handlers.gen.go, internal/app/server.gen.go"},
 		you:    []string{"nothing: run it after changing a spec, a problems file, a migration or a query"},
@@ -188,6 +186,21 @@ var commands = []command{
 		flags:    []string{"--json   the report as JSON, for CI"},
 		writes:   []string{"nothing. It reports operations that still answer 501, stub markers left, queries nothing calls, constraints no problem maps (a violation answers 500), migrations the database hasn't applied (when it's reachable), empty models, migrations and query files, a .env missing variables, missing tools or ones off their tools.versions pin, and a running ts other than the one the backend pins; with the command that fixes each"},
 		examples: []string{"ts status", "ts status --json"},
+	},
+	{
+		path: "doctor", args: "[dir...]", summary: "what each backend declares and nothing uses; it fails when there is any, for CI (ts check is the same)",
+		flags: []string{"--json   the findings as JSON"},
+		writes: []string{
+			"nothing. It type-checks the generated backends, so run ts gen first, and it finds:",
+			"DEAD_CONFIG: a config.Config field nothing reads",
+			"DEAD_DEPS: a Deps field its feature never uses",
+			"DEAD_PORT: an interface method nobody calls",
+			"DEAD_SQL: a query nothing outside tests runs",
+			"LEAKED_OPENAPI: internal/openapi imported outside Build and a feature's handlers.go",
+			"DOUBLE_HOP: an operation that only calls another one",
+		},
+		you:      []string{"delete what it names"},
+		examples: []string{"ts doctor", "ts doctor --json api/billing"},
 	},
 	{
 		path: "log", summary: "ts's own log of the latest run in this app (or the last N)",

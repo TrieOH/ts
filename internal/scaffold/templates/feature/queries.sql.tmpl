@@ -1,4 +1,10 @@
--- The {{.Name}} feature's queries; ts gen runs sqlc on them into internal/sqlc.
--- Annotations must start at column 1, and params are @name. Example:
+-- The {{.Name}} feature's queries. ts gen makes each one a method of
+-- internal/sqlc's DB, which the operations call: o.DB.Get{{.Type}}(ctx, id).
+-- They must start at column 1, and params are @name. Example:
 -- -- name: Get{{.Type}} :one
 -- SELECT * FROM {{.Name}} WHERE id = @id;
+{{- if .Problems}}
+
+-- What a query that finds no row answers, unless it says otherwise:
+-- @not_found Err{{.Type}}NotFound
+{{- end}}

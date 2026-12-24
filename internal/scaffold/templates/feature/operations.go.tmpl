@@ -1,11 +1,12 @@
-// Package {{.Pkg}} is the {{.Name}} feature: its operations{{if .DB}} and repo{{end}}.
+// Package {{.Pkg}} is the {{.Name}} feature's operations.
 package {{.Pkg}}
 {{if .DB}}
-import "{{.Module}}/ports"
-{{end}}
-{{if .DB}}type Deps struct {
-	{{.Plural}} ports.{{.Type}}Repo
-}{{else}}type Deps struct{}{{end}}
+import "{{.Module}}/internal/sqlc"
+
+type Deps struct {
+	DB *sqlc.DB
+}{{else}}
+type Deps struct{}{{end}}
 
 type Operations struct{ Deps }
 
