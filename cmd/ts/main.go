@@ -826,7 +826,7 @@ func printFindings(fs []status.Finding) {
 	}
 }
 
-// doctorCmd fails with what each backend declares and nothing uses.
+// doctorCmd fails with what doctor.Check finds in each backend.
 func doctorCmd(args []string, asJSON bool) error {
 	roots, err := backends(args)
 	if err != nil {
@@ -864,7 +864,7 @@ func doctorCmd(args []string, asJSON bool) error {
 		}
 	}
 	if total > 0 {
-		return fmt.Errorf("%d to remove (ts help doctor)", total)
+		return fmt.Errorf("%d to fix (ts help doctor)", total)
 	}
 	return nil
 }

@@ -46,7 +46,7 @@ With problems off, a spec that lists `x-problems` or `x-before-handler` is refus
 
 Each query in `db/queries` becomes a method of `sqlc.DB`, a concrete type that an operation gets in its `Deps`. There is no repo and no `ports` package between them.
 
-- It runs in the transaction its context carries (`database.TxRunner`), or on the pool.
+- It runs in the transaction its context carries (`DB.WithTx`), or on the pool.
 - It fails with a named error: the one of `-- @not_found` when no row matches, and the one of the violated constraint (its problem's `constraints`, or `-- @conflict constraint=ErrX`).
 - A table's whole row comes back as the model of the same name, `-- @returns` names another one.
 - `ts gen` refuses an annotation that names an error no problem declares, or a constraint no migration does.
@@ -59,11 +59,11 @@ An interface is for what is outside the backend, and lives next to the code that
 
 gluegen calls the operation named after the `operationId`, and fills its parameters by name from the request. A parameter called `caller` is who is signed in: the generated handler reads it with the one `func(context.Context) (T, error)` of its type's package, on an operation whose `security` asks for someone.
 
-`x-cache-tags: [Todo(res.id), Todos]` names what a cached response holds and `x-cache-purge` what a write changed, with the names of `internal/cachetags`. The argument is an input of the request or a field of the result.
+`x-cache-tags: [Todo(res.id), Todos]` names what a cached response holds and `x-cache-purge` what a write changed, with the names of `internal/cachetags`. Each argument is an input of the request or a field of the result, and an entry with several goes in quotes: `"Page(list_id, res.kind)"`.
 
 ## Dead code
 
-`ts doctor` type-checks the generated backend and fails when it declares something nothing uses: a config field, a `Deps` field, an interface method, a query. It also finds `internal/openapi` in hand-written code, and operations that only call another one.
+`ts doctor` type-checks the generated backend and fails when it declares something nothing uses: a config field, a `Deps` field, an interface method, a query. It also finds `internal/openapi` in hand-written code, operations that only call another one, and a Worker (`cloudflare/`) whose committed route list no longer matches the spec.
 
 ## Escape hatches
 

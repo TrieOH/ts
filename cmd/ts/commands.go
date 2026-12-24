@@ -198,8 +198,9 @@ var commands = []command{
 			"DEAD_SQL: a query nothing outside tests runs",
 			"LEAKED_OPENAPI: internal/openapi imported outside Build and a feature's handlers.go",
 			"DOUBLE_HOP: an operation that only calls another one",
+			"STALE_ROUTES: a Worker's cloudflare/src/routes.ts that doesn't match the spec",
 		},
-		you:      []string{"delete what it names"},
+		you:      []string{"delete what it names, or run ts gen for stale routes"},
 		examples: []string{"ts doctor", "ts doctor --json api/billing"},
 	},
 	{
