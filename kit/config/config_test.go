@@ -133,3 +133,61 @@ func TestExplainMissingIgnoresOtherErrors(t *testing.T) {
 		t.Errorf("a parse error isn't a missing variable: %q", b.String())
 	}
 }
+
+func TestParseFromTreatsBlankEnvAsUnset(t *testing.T) {
+	type appConfig struct {
+		Server
+
+		Postgres Postgres `envPrefix:"WSPR_"`
+		RootKey  string   `env:"WSPR_ROOT_KEY,required"`
+		Optional string   `env:"OPTIONAL_VAR"`
+	}
+	_, err := parseFrom[appConfig]([]string{
+		"APP_NAME=WSPR",
+		"API_URL=http://localhost:8084",
+		"WSPR_POSTGRES_HOST=wspr-db",
+		"WSPR_POSTGRES_DB=wspr",
+		"WSPR_POSTGRES_USER=wspr",
+		"WSPR_POSTGRES_PASSWORD=",
+		"WSPR_ROOT_KEY=",
+		"OPTIONAL_VAR=",
+	})
+	if err == nil {
+		t.Fatal("want an error for blank required variables")
+	}
+	var b strings.Builder
+	explainMissing(&b, err)
+	want := "config: 2 required variables are not set\n  WSPR_POSTGRES_PASSWORD\n  WSPR_ROOT_KEY\n"
+	if !strings.HasPrefix(b.String(), want) {
+		t.Errorf("got:\n%s\nwant it to start with:\n%s", b.String(), want)
+	}
+}
+
+func TestSharedBlocksRejectBlankValues(t *testing.T) {
+	var cfg struct {
+		Server
+		CORS
+		SMTP
+
+		Postgres Postgres `envPrefix:"WSPR_"`
+	}
+	err := env.ParseWithOptions(&cfg, env.Options{Environment: map[string]string{
+		"APP_NAME":               "",
+		"API_URL":                "",
+		"WSPR_POSTGRES_HOST":     "",
+		"WSPR_POSTGRES_DB":       "",
+		"WSPR_POSTGRES_USER":     "",
+		"WSPR_POSTGRES_PASSWORD": "",
+		"CORS_ALLOWED_ORIGINS":   "",
+		"CORS_ALLOWED_HEADERS":   "",
+		"SMTP_HOST":              "",
+		"SMTP_FROM":              "",
+	}})
+	if err == nil {
+		t.Fatal("want an error for blank shared block fields")
+	}
+	got := missingVars(err)
+	if len(got) != 10 {
+		t.Errorf("missingVars = %v (len %d), want all 10", got, len(got))
+	}
+}

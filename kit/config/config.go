@@ -23,15 +23,15 @@ import (
 // Server is the process-level block, unprefixed in every backend: PORT,
 // APP_NAME, API_URL, DEBUG_MODE, PROFILE_PORT, and the rate limit knobs.
 type Server struct {
-	Port    string `env:"PORT"              envDefault:"8080"`
-	AppName string `env:"APP_NAME,required"`
+	Port    string `env:"PORT"                       envDefault:"8080"`
+	AppName string `env:"APP_NAME,required,notEmpty"`
 	// APIURL is the backend's own public base URL; problem type URIs are
 	// {APIURL}/problems/{slug}.
-	APIURL           string  `env:"API_URL,required"`
+	APIURL           string  `env:"API_URL,required,notEmpty"`
 	DebugMode        bool    `env:"DEBUG_MODE"`
 	DisableRateLimit bool    `env:"DISABLE_RATE_LIMIT"`
-	RateLimitRPS     float64 `env:"RATE_LIMIT_RPS"     envDefault:"400"`
-	RateLimitBurst   int     `env:"RATE_LIMIT_BURST"   envDefault:"20"`
+	RateLimitRPS     float64 `env:"RATE_LIMIT_RPS"            envDefault:"400"`
+	RateLimitBurst   int     `env:"RATE_LIMIT_BURST"          envDefault:"20"`
 	// The limit on all of one project's users together, when its server names
 	// them with an API key (X-Client-IP-Key).
 	RateLimitProjectRPS   float64 `env:"RATE_LIMIT_PROJECT_RPS"   envDefault:"1000"`
@@ -49,13 +49,13 @@ type Server struct {
 // Postgres is the backend's own database, configured by POSTGRES_* in the
 // service's environment.
 type Postgres struct {
-	Host           string `env:"POSTGRES_HOST,required"`
-	Port           string `env:"POSTGRES_PORT"              envDefault:"5432"`
-	DB             string `env:"POSTGRES_DB,required"`
-	User           string `env:"POSTGRES_USER,required"`
-	Password       string `env:"POSTGRES_PASSWORD,required"`
-	SSLMode        string `env:"POSTGRES_SSLMODE"           envDefault:"require"`
-	ChannelBinding string `env:"POSTGRES_CHANNEL_BINDING"   envDefault:"require"`
+	Host           string `env:"POSTGRES_HOST,required,notEmpty"`
+	Port           string `env:"POSTGRES_PORT"                       envDefault:"5432"`
+	DB             string `env:"POSTGRES_DB,required,notEmpty"`
+	User           string `env:"POSTGRES_USER,required,notEmpty"`
+	Password       string `env:"POSTGRES_PASSWORD,required,notEmpty"`
+	SSLMode        string `env:"POSTGRES_SSLMODE"                    envDefault:"require"`
+	ChannelBinding string `env:"POSTGRES_CHANNEL_BINDING"            envDefault:"require"`
 	// SSLNegotiation "direct" starts TLS right away instead of first asking
 	// the server whether it speaks it: one round trip less per connection.
 	// Neon and Postgres 17 or newer take it; pgbouncer may not.
@@ -68,8 +68,8 @@ type Postgres struct {
 
 // CORS is the CORS pair, unprefixed. Both are comma-separated.
 type CORS struct {
-	AllowedOrigins string `env:"CORS_ALLOWED_ORIGINS,required"`
-	AllowedHeaders string `env:"CORS_ALLOWED_HEADERS,required"`
+	AllowedOrigins string `env:"CORS_ALLOWED_ORIGINS,required,notEmpty"`
+	AllowedHeaders string `env:"CORS_ALLOWED_HEADERS,required,notEmpty"`
 }
 
 // Jobs is the background jobs block, unprefixed. URL empty runs the jobs
@@ -86,12 +86,12 @@ type Jobs struct {
 // SMTP is the outgoing mail block, unprefixed, for the backends that send
 // email: mailpit locally, any SMTP relay when deployed.
 type SMTP struct {
-	Host     string `env:"SMTP_HOST,required"`
-	Port     int    `env:"SMTP_PORT"          envDefault:"587"`
+	Host     string `env:"SMTP_HOST,required,notEmpty"`
+	Port     int    `env:"SMTP_PORT"                   envDefault:"587"`
 	Username string `env:"SMTP_USERNAME"`
 	Password string `env:"SMTP_PASSWORD"`
-	From     string `env:"SMTP_FROM,required"`
-	TLS      bool   `env:"SMTP_TLS"           envDefault:"true"`
+	From     string `env:"SMTP_FROM,required,notEmpty"`
+	TLS      bool   `env:"SMTP_TLS"                    envDefault:"true"`
 	// MonthlyLimit caps the recipients this service mails per calendar
 	// month; 0 means no cap (local dev). The services' limits together stay
 	// under Cloudflare's included 3,000 a month.
@@ -129,15 +129,34 @@ func DBConnectionConfig(p Postgres) database.Config {
 // Load parses a backend's Config from the environment and ends the process
 // when that fails: it belongs in cmd/main. Secrets arrive as plain
 // environment variables (compose env_file locally, Worker secrets passed
-// into the container on Cloudflare).
+// into the container on Cloudflare). Blank entries like FOO= (as copied from
+// .example.env) are treated as unset so every missing required variable is
+// reported together on boot.
 func Load[T any]() T {
-	var cfg T
-	err := env.Parse(&cfg)
+	cfg, err := parseFrom[T](os.Environ())
 	if err != nil {
 		explainMissing(os.Stderr, err)
 	}
 	errx.Exit(err, "error loading config")
 	return cfg
+}
+
+func parseFrom[T any](environ []string) (T, error) {
+	var cfg T
+	err := env.ParseWithOptions(&cfg, env.Options{Environment: nonEmptyEnviron(environ)})
+	return cfg, err
+}
+
+func nonEmptyEnviron(environ []string) map[string]string {
+	out := make(map[string]string, len(environ))
+	for _, entry := range environ {
+		k, v, ok := strings.Cut(entry, "=")
+		if !ok || v == "" {
+			continue
+		}
+		out[k] = v
+	}
+	return out
 }
 
 // explainMissing writes the required variables err says aren't set as a
