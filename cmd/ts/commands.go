@@ -204,6 +204,15 @@ var commands = []command{
 		examples: []string{"ts doctor", "ts doctor --json api/billing"},
 	},
 	{
+		path: "contract", args: "[dir...]", summary: "what this branch changes in each backend's API, for whoever calls it",
+		flags: []string{"--against REF   the git revision to compare with (default: origin/main)"},
+		writes: []string{
+			"nothing. A schema comes from a Go type, so an edit in models/ can change the API; it lists what a client would notice:",
+			"+ added, - removed, ~ changed: paths, fields, types, limits, and what is required",
+		},
+		examples: []string{"ts contract", "ts contract --against main api/billing"},
+	},
+	{
 		path: "log", summary: "ts's own log of the latest run in this app (or the last N)",
 		flags: []string{
 			"-n N, --n N   the last N runs",

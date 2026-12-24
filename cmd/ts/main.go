@@ -37,6 +37,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TrieOH/ts/internal/contract"
 	"github.com/TrieOH/ts/internal/doctor"
 	"github.com/TrieOH/ts/internal/edits"
 	"github.com/TrieOH/ts/internal/gen"
@@ -69,6 +70,7 @@ answers' defaults; -y takes them without asking.
   ts clean [dir...]                    strip stub markers from written operations
   ts status [--json] [dir...]          what's left or wrong in this app (read-only)
   ts doctor [--json] [dir...]          what the backends declare and nothing uses; fails when there is any
+  ts contract [--against REF] [dir...] what this branch changes for the backends' clients (read-only)
   ts log [-n N] [--path]               ts's log of the latest run here (answers, tools' output, errors)
   ts version                           show ts's version
   ts help [topic|command]              this help, a guide, or a command's page
@@ -179,7 +181,7 @@ type cli struct {
 }
 
 var (
-	valued   = []string{"module", "kit", "backend", "name", "op", "body", "response", "status", "title", "description", "error", "detail", "feature", "scope", "security", "tag", "n", "kind", "table"}
+	valued   = []string{"module", "kit", "backend", "name", "op", "body", "response", "status", "title", "description", "error", "detail", "feature", "scope", "security", "tag", "n", "kind", "table", "against"}
 	repeated = []string{"param", "query", "constraint"}
 	switches = append([]string{"spec-only", "fix", "shared", "one", "list", "optional", "cache", "path", "json", "route", "add-query"}, scaffold.PartNames...)
 )
@@ -319,7 +321,7 @@ func (c *cli) parts() any {
 // status, clean): where gen may run, or on the backends named.
 func backendCmd(c *cli, p *place) (bool, error) {
 	cmd, _ := c.arg(0).(string)
-	if !slices.Contains([]string{"gen", "status", "clean", "doctor", "check"}, cmd) {
+	if !slices.Contains([]string{"gen", "status", "clean", "contract", "doctor", "check"}, cmd) {
 		return false, nil
 	}
 	if len(c.pos) == 1 {
@@ -332,6 +334,8 @@ func backendCmd(c *cli, p *place) (bool, error) {
 	switch {
 	case cmd == "doctor" || cmd == "check":
 		return true, doctorCmd(dirs, c.bools["json"])
+	case cmd == "contract":
+		return true, contractCmd(dirs, c.flags["against"])
 	case cmd == "status":
 		return true, statusCmd(dirs, c.bools["json"], p.app)
 	case cmd == "clean":
@@ -824,6 +828,37 @@ func printFindings(fs []status.Finding) {
 		}
 		fmt.Println(l)
 	}
+}
+
+// contractCmd prints what each backend changes for its clients since the
+// revision against, origin/main by default.
+func contractCmd(args []string, against string) error {
+	roots, err := backends(args)
+	if err != nil {
+		return err
+	}
+	if against == "" {
+		against = "origin/main"
+	}
+	for _, root := range roots {
+		changes, err := contract.Against(context.Background(), root, against)
+		if errors.Is(err, contract.ErrNewBackend) {
+			fmt.Println(prompt.Bold(layout.Name(root)) + prompt.Dim(" is new since "+against))
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", layout.Name(root), err)
+		}
+		if len(changes) == 0 {
+			fmt.Println(prompt.Green("✔") + " " + layout.Name(root) + prompt.Dim(": the same for its clients as "+against))
+			continue
+		}
+		fmt.Println(prompt.Bold(layout.Name(root)) + prompt.Dim(": what changes for its clients since "+against))
+		for _, c := range changes {
+			fmt.Println("  " + c)
+		}
+	}
+	return nil
 }
 
 // doctorCmd fails with what doctor.Check finds in each backend.
