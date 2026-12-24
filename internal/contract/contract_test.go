@@ -62,9 +62,9 @@ func TestCompare(t *testing.T) {
 	want := []string{
 		"+ Todo.due",
 		"- Todo.gone",
+		"- Todo.id required",
 		"~ Todo.state enum: done, open → closed, done",
 		"~ Todo.title maxLength: 100 → 200",
-		"~ Todo required: id, title → title",
 		"~ GET /todos parameters limit schema type: integer → string",
 		"+ POST /todos",
 	}
@@ -82,6 +82,55 @@ func TestCompareIgnoresOrderAndWords(t *testing.T) {
 	}
 	if len(got) > 0 {
 		t.Errorf("got %v, want nothing", got)
+	}
+}
+
+// TestCompareReadsEveryWayOfSayingIt pins that a schema written by hand and
+// the one its Go type gives are the same when they promise the same.
+func TestCompareReadsEveryWayOfSayingIt(t *testing.T) {
+	const shared = `
+    UUID: { type: string, format: uuid }
+    NullableUUID: { type: [string, "null"], format: uuid }
+    Part: { type: object, properties: { a: { type: string } } }
+`
+	byHand := "components:\n  schemas:" + shared + `
+    A:
+      required: [id]
+      properties:
+        id: { $ref: '#/components/schemas/UUID', description: Its id }
+        owner: { $ref: '#/components/schemas/NullableUUID' }
+        part: { allOf: [{ $ref: '#/components/schemas/Part' }] }
+        name: { type: string, nullable: true }
+        data: { type: object, additionalProperties: true }
+    B:
+      allOf:
+        - $ref: '#/components/schemas/Part'
+        - { type: object, required: [b], properties: { b: { type: string } } }
+`
+	fromGo := "components:\n  schemas:" + shared + `
+    A:
+      required: [id]
+      properties:
+        id: { type: string, format: uuid }
+        owner: { type: [string, "null"], format: uuid }
+        part: { $ref: '#/components/schemas/Part' }
+        name: { oneOf: [{ type: string }, { type: "null" }] }
+        data: { type: object }
+    B: { type: object, required: [b], properties: { a: { type: string }, b: { type: string } } }
+`
+	got, err := Compare([]byte(byHand), []byte(fromGo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) > 0 {
+		t.Errorf("got:\n%s\nwant nothing", strings.Join(got, "\n"))
+	}
+	got, err = Compare([]byte(byHand), []byte(strings.Replace(fromGo, `{ type: object }`, `{ type: [object, "null"] }`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"+ A.data can be null"}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }
 
@@ -130,7 +179,7 @@ func TestAgainst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"+ Todo.name", "- Todo.title", "~ Todo required: title → name"}; !slices.Equal(got, want) {
+	if want := []string{"+ Todo.name", "- Todo.title"}; !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 	_, err = Against(t.Context(), root, "empty")

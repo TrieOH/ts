@@ -72,7 +72,11 @@ func (f *filler) oneOf(s schema, values []string) {
 		if m := f.types[t]; m != nil && same(m.values, values) {
 			return
 		}
-		s.Content = dict("type", "string").Content
+		narrowed, err := f.model(t, nil, false)
+		if err != nil {
+			return // Fill reports it
+		}
+		s.Content = narrowed.Content // its description stays true
 	}
 	if text(s.Node, "type") != "integer" {
 		s.put("enum", values)

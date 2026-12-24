@@ -156,7 +156,7 @@ func (f *filler) fields(s schema, st *ast.StructType, a args, request bool) erro
 			return err
 		}
 		omit := slices.Contains(strings.Split(opts, ","), "omitempty") || slices.Contains(strings.Split(opts, ","), "omitzero")
-		if p.null && !omit {
+		if p.null && !omit && (!request || !p.required) { // required refuses null
 			p.schema = p.orNull()
 		}
 		s.sub("properties").put(name, p.Node)
@@ -202,7 +202,7 @@ func (f *filler) field(field *ast.Field, validate string, a args, request bool) 
 		}
 	}
 	p.required, p.optional = f.rules(p.schema, validate)
-	if request && p.required && !null && text(p.Node, "type") == "string" && p.get("minLength") == nil && p.get("enum") == nil {
+	if request && p.required && !null && text(p.Node, "type") == "string" && p.get("minLength") == nil && p.get("enum") == nil && p.get("format") == nil {
 		p.put("minLength", 1) // required refuses ""
 	}
 	d.apply(p.schema)

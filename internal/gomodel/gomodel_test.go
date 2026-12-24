@@ -129,9 +129,7 @@ type CreateInput struct {
       type: string
       format: email
     owner:
-      type:
-        - string
-        - "null"
+      type: string
       format: uuid
     password:
       type: string
@@ -202,6 +200,7 @@ Widget:
       type: string
       enum:
         - closed
+      description: How it goes.
     size:
       type: string
       enum:

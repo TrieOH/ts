@@ -100,37 +100,155 @@ func read(spec []byte) (facts, error) {
 	if err != nil {
 		return nil, err
 	}
-	f := facts{}
+	r := reader{facts: facts{}, schemas: schemas(doc)}
 	for _, section := range []string{"paths", "components", "security"} {
-		f.add(section, doc[section])
+		r.add(section, doc[section])
 	}
-	return f, nil
+	return r.facts, nil
+}
+
+// reader reads a spec's facts, saying the same thing the same way however the
+// spec writes it.
+type reader struct {
+	facts
+
+	schemas map[string]any
+}
+
+func schemas(doc map[string]any) map[string]any {
+	components, _ := doc["components"].(map[string]any)
+	out, _ := components["schemas"].(map[string]any)
+	return out
 }
 
 // words are the keys that promise nothing.
 var words = []string{"description", "summary", "example", "examples", "title", "tags"}
 
-func (f facts) add(at string, v any) {
+func (r reader) add(at string, v any) {
 	switch v := v.(type) {
 	case nil:
 	case map[string]any:
-		f[at] = ""
-		inProperties := strings.HasSuffix(at, sep+"properties") // a property can be called title
+		r.facts[at] = ""
+		names := strings.HasSuffix(at, sep+"properties") || strings.HasSuffix(at, sep+"schemas") // a property can be called title
+		if !names {
+			v = r.plain(v)
+		}
 		for k, c := range v {
-			if inProperties || !slices.Contains(words, k) && !strings.HasPrefix(k, "x-") {
-				f.add(at+sep+k, c)
+			if names || !slices.Contains(words, k) && !strings.HasPrefix(k, "x-") {
+				r.add(at+sep+k, c)
 			}
 		}
 	case []any:
-		f.list(at, v)
+		r.list(at, v)
 	default:
-		f[at] = fmt.Sprint(v)
+		r.facts[at] = fmt.Sprint(v)
 	}
+}
+
+// plain is a schema written the one way that Compare reads: a $ref to a plain
+// value (a UUID, an enum) as that value, X or null as X that can be null, and
+// a required field told on the field.
+func (r reader) plain(s map[string]any) map[string]any {
+	null := s["nullable"] == true
+	for range 8 { // a $ref to a $ref, no deeper
+		ref, _ := s["$ref"].(string)
+		if to, ok := r.schemas[strings.TrimPrefix(ref, "#/components/schemas/")].(map[string]any); ok && to["properties"] == nil && to["allOf"] == nil {
+			s = to
+			continue
+		}
+		only, orNull := one(s)
+		if only == nil {
+			break
+		}
+		s, null = only, null || orNull
+	}
+	out := r.merged(s)
+	if types, ok := s["type"].([]any); ok {
+		types = slices.DeleteFunc(slices.Clone(types), func(t any) bool { return t == "null" })
+		null = null || len(types) < len(s["type"].([]any)) //nolint:forcetypeassert // just checked
+		out["type"] = types
+		if len(types) == 1 {
+			out["type"] = types[0]
+		}
+	}
+	delete(out, "nullable")
+	if null {
+		out["can be null"] = ""
+	}
+	if out["additionalProperties"] == true {
+		delete(out, "additionalProperties") // anything goes without it too
+	}
+	properties, _ := out["properties"].(map[string]any)
+	required, _ := out["required"].([]any)
+	if properties == nil || required == nil {
+		return out
+	}
+	delete(out, "required")
+	properties = maps.Clone(properties)
+	for _, name := range required {
+		p, ok := properties[fmt.Sprint(name)].(map[string]any)
+		if !ok {
+			continue
+		}
+		p = maps.Clone(r.plain(p))
+		p["required"] = ""
+		properties[fmt.Sprint(name)] = p
+	}
+	out["properties"] = properties
+	return out
+}
+
+// merged is a copy of s with the fields of the objects in its allOf.
+func (r reader) merged(s map[string]any) map[string]any {
+	out := maps.Clone(s)
+	parts, _ := s["allOf"].([]any)
+	properties := map[string]any{}
+	var required []any
+	for _, part := range append(slices.Clone(parts), any(s)) {
+		m, _ := part.(map[string]any)
+		ref, _ := m["$ref"].(string)
+		if to, ok := r.schemas[strings.TrimPrefix(ref, "#/components/schemas/")].(map[string]any); ok {
+			m = r.merged(to)
+		}
+		own, _ := m["properties"].(map[string]any)
+		maps.Copy(properties, own)
+		must, _ := m["required"].([]any)
+		required = append(required, must...)
+	}
+	if len(parts) == 0 || len(properties) == 0 {
+		return out
+	}
+	delete(out, "allOf")
+	out["type"], out["properties"], out["required"] = "object", properties, required
+	return out
+}
+
+// one is the only schema in s's oneOf, anyOf or allOf besides null, or nil.
+func one(s map[string]any) (only map[string]any, null bool) {
+	for _, key := range []string{"oneOf", "anyOf", "allOf"} {
+		list, ok := s[key].([]any)
+		if !ok || s["properties"] != nil {
+			continue
+		}
+		for _, item := range list {
+			m, _ := item.(map[string]any)
+			switch {
+			case m["type"] == "null":
+				null = true
+			case only != nil:
+				return nil, false
+			default:
+				only = m
+			}
+		}
+		return only, null
+	}
+	return nil, false
 }
 
 // list adds a list whose order means nothing: scalars and refs as one value,
 // parameters by name, and anything else by its place.
-func (f facts) list(at string, items []any) {
+func (r reader) list(at string, items []any) {
 	var flat []string
 	for i, item := range items {
 		m, ok := item.(map[string]any)
@@ -146,8 +264,8 @@ func (f facts) list(at string, items []any) {
 		if n, ok := m["name"].(string); ok {
 			key = n
 		}
-		f.add(at+sep+key, item)
+		r.add(at+sep+key, item)
 	}
 	slices.Sort(flat)
-	f[at] = strings.Join(flat, ", ")
+	r.facts[at] = strings.Join(flat, ", ")
 }
