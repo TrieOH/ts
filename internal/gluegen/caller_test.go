@@ -108,11 +108,11 @@ func TestCacheTags(t *testing.T) {
 	request := &source{expr: "req.TodoId", name: "TodoId", typ: types.Typ[types.Int]}
 
 	g := newGen(pkg, request)
-	got, err := g.cache("Purge", []string{"Todos", "Todo(todo_id)", "Todo(res.list_id)"}, result)
+	got, err := g.cache("Purge", []string{"Todos", "Todo(todo_id)", "Todo(res.list_id)", "Pair(todo_id, res.id)"}, result)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "httpcache.Purge(ctx, cachetags.Todos, cachetags.Todo(req.TodoId), cachetags.Todo(res.ListID))\n"; got != want {
+	if want := "httpcache.Purge(ctx, cachetags.Todos, cachetags.Todo(req.TodoId), cachetags.Todo(res.ListID), cachetags.Pair(req.TodoId, res.ID))\n"; got != want {
 		t.Errorf("cache = %q, want %q", got, want)
 	}
 	if g.imps[httpcachePkg] != "httpcache" {
@@ -125,11 +125,13 @@ func TestCacheTags(t *testing.T) {
 
 	for entry, want := range map[string]string{
 		"Nope":            "has no Nope",
-		"Todo":            "takes one argument",
+		"Todo":            "takes 1 arguments, and this gives it 0",
 		"Todos(todo_id)":  "takes no argument",
 		"Todo(owner_id)":  "neither the request nor the result has a owner_id",
 		"Todo(res.title)": "title is a string, and Todo takes a int",
-		"Pair(todo_id)":   "takes 2 arguments",
+		"Pair(todo_id)":   "takes 2 arguments, and this gives it 1",
+		"Todo(a b)":       "neither an input nor a res.field",
+		"Pair(todo_id":    "in quotes when it has a comma",
 		"todo:1":          "write it as Name",
 	} {
 		_, err := newGen(pkg, request).cache("Tag", []string{entry}, result)
