@@ -83,10 +83,10 @@ func Handed() error {
 }
 `
 
-func buildFlow(t *testing.T) (*flow, *ssa.Package) {
+func buildFlow(t *testing.T, source string, db *dbModel) (*flow, *ssa.Package) {
 	t.Helper()
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "p.go", flowSource, parser.ParseComments)
+	f, err := parser.ParseFile(fset, "p.go", source, parser.ParseComments)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func buildFlow(t *testing.T) (*flow, *ssa.Package) {
 	prog := pkg.Prog
 	cg := vta.CallGraph(ssautil.AllFunctions(prog), cha.CallGraph(prog))
 	analyzed := func(fn *ssa.Function) bool { return fn.Pkg == pkg || (fn.Parent() != nil && fn.Parent().Pkg == pkg) }
-	fl := newFlow(cg, analyzed, &dbModel{})
+	fl := newFlow(cg, analyzed, db)
 	var roots []*ssa.Function
 	for _, m := range pkg.Members {
 		if fn, ok := m.(*ssa.Function); ok {
@@ -121,7 +121,7 @@ func returned(t *testing.T, fl *flow, pkg *ssa.Package, name string) []string {
 }
 
 func TestFlow(t *testing.T) {
-	fl, pkg := buildFlow(t)
+	fl, pkg := buildFlow(t, flowSource, &dbModel{})
 	a, b, c := "var:p.ErrA", "var:p.ErrB", "var:p.ErrC"
 	cases := map[string][]string{
 		"Logged":   nil,
@@ -135,6 +135,35 @@ func TestFlow(t *testing.T) {
 		if got := returned(t, fl, pkg, name); !slices.Equal(got, want) {
 			t.Errorf("%s returns %v, want %v", name, got, want)
 		}
+	}
+}
+
+// What a transaction's function returns is what WithTx does, like a query's
+// own error.
+func TestFlowThroughTheGeneratedDB(t *testing.T) {
+	fl, pkg := buildFlow(t, `package p
+
+import "errors"
+
+var ErrA = errors.New("a")
+
+type DB struct{}
+
+func (d *DB) WithTx(fn func() error) error { return fn() }
+
+func (d *DB) GetTodo() error { return nil }
+
+func Handed(d *DB, x bool) error {
+	return d.WithTx(func() error {
+		if x {
+			return ErrA
+		}
+		return d.GetTodo()
+	})
+}
+`, &dbModel{sqlcPkg: "p", queries: map[string]query{"GetTodo": {}}})
+	if got, want := returned(t, fl, pkg, "Handed"), []string{"query:GetTodo", "var:p.ErrA"}; !slices.Equal(got, want) {
+		t.Errorf("Handed returns %v, want %v", got, want)
 	}
 }
 

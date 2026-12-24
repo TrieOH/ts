@@ -21,10 +21,22 @@ import (
 %s)
 
 // DB runs the Backend's queries. A query joins the transaction its context
-// carries (kit/database.TxRunner), and fails with a named error (ADR-0016).
-type DB struct{ q *Queries }
+// carries (see WithTx), and fails with a named error (ADR-0016).
+type DB struct {
+	q  *Queries
+	tx *database.Tx
+}
 
-func NewDB(pool *pgxpool.Pool) *DB { return &DB{q: New(database.TxDB(pool))} }
+func NewDB(pool *pgxpool.Pool) *DB {
+	tx := database.TxDB(pool)
+	return &DB{q: New(tx), tx: tx}
+}
+
+// WithTx runs fn in a transaction: every query fn runs with the context it's
+// given is part of it. An error from fn rolls it back.
+func (d *DB) WithTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	return d.tx.WithTx(ctx, fn)
+}
 `
 
 type renderer struct {
