@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/TrieOH/ts/internal/gomodel"
 	"github.com/TrieOH/ts/internal/layout"
 
 	"gopkg.in/yaml.v3"
@@ -606,7 +607,15 @@ func (b *bundler) bundle() ([]byte, error) {
 			set(into, c.name, c.node)
 		}
 	}
-	err := mirrorsCheck(schemas)
+	models, err := gomodel.Read(filepath.Join(filepath.Dir(b.specPath), layout.ModelsDir))
+	if err != nil {
+		return nil, err
+	}
+	err = gomodel.Fill(models, schemas, b.module, b.requests())
+	if err != nil {
+		return nil, err
+	}
+	err = mirrorsCheck(schemas)
 	if err != nil {
 		return nil, err
 	}
@@ -638,6 +647,27 @@ func (b *bundler) bundle() ([]byte, error) {
 		return nil, err
 	}
 	return out.Bytes(), enc.Close()
+}
+
+// requests are the schemas the operations take as a body.
+func (b *bundler) requests() []string {
+	var out []string
+	var walk func(n *yaml.Node, in bool)
+	walk = func(n *yaml.Node, in bool) {
+		for i, c := range n.Content {
+			key := ""
+			if n.Kind == yaml.MappingNode && i%2 == 1 {
+				key = n.Content[i-1].Value
+			}
+			if name, ok := strings.CutPrefix(c.Value, "#/components/schemas/"); ok && in {
+				out = append(out, name)
+			}
+			walk(c, in || key == "requestBody" || key == "requestBodies")
+		}
+	}
+	walk(get(b.root, "paths"), false)
+	walk(get(b.root, "components"), false)
+	return out
 }
 
 var mirrorsRe = regexp.MustCompile("Mirrors `(models\\.\\w+)`")

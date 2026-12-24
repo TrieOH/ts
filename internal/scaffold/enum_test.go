@@ -57,7 +57,7 @@ components:
 		t.Fatalf("%d files, want the spec and the models", len(files))
 	}
 	spec, models := string(files[0].New), string(files[1].New)
-	if !strings.Contains(spec, "    TodoPriority:\n      x-go-type: models.TodoPriority\n      x-go-type-import:\n        path: todo/models\n      type: string\n") {
+	if !strings.Contains(spec, "    TodoPriority: { x-go-type: models.TodoPriority }\n") {
 		t.Errorf("spec:\n%s", spec)
 	}
 	for _, want := range []string{"type TodoPriority string", `TodoPriorityLow    TodoPriority = "low"`, "func (t TodoPriority) Valid() bool", `case "low", "medium", "high":`, "func (TodoPriority) Values() []string", "Priority string"} {

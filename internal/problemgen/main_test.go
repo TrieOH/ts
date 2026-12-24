@@ -488,6 +488,44 @@ func TestFeatureSpec(t *testing.T) {
 	}
 }
 
+// TestSchemasFromGo pins what the bundle does with a schema that only names a
+// Go type: a body's, in a feature, follows a request's rules.
+func TestSchemasFromGo(t *testing.T) {
+	specPath := fixture(t, ownProblems, featureRoot)
+	writeFeature(t, specPath, `paths:
+  /pay:
+    post:
+      operationId: pay
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PayInput' }
+      responses:
+        "200": { description: ok }
+components:
+  schemas:
+    PayInput: { x-go-type: models.PayInput }
+`)
+	dir := filepath.Join(filepath.Dir(specPath), "models")
+	err := os.MkdirAll(dir, 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := "package models\n\ntype PayInput struct {\n\tNote *string `json:\"note\"`\n\tCents int `json:\"cents\"`\n}\n"
+	err = os.WriteFile(filepath.Join(dir, "pay.go"), []byte(src), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundled, _ := generate(t, specPath)
+	body := dig(t, bundled, "components", "schemas", "PayInput")
+	if got := dig(t, body, "required"); !slices.Equal(got.([]any), []any{"cents"}) {
+		t.Errorf("required = %v, want cents: a request may leave note out", got)
+	}
+	if got := dig(t, body, "x-go-type"); got != "models.PayInput" {
+		t.Errorf("x-go-type = %v", got)
+	}
+}
+
 // TestFeaturePathsOrder pins where the bundle's paths come from: the spec's
 // own first, then each feature's in folder order and file order.
 func TestFeaturePathsOrder(t *testing.T) {

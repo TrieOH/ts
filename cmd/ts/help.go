@@ -119,19 +119,36 @@ the mail server), so a test can stand in for it.`,
 Each feature has a models/<feature>.go file defining its Go domain structs
 with json tags.
 
-In internal/features/<feature>/spec.yml, schemas bind directly to those
-structs via x-go-type:
+In internal/features/<feature>/spec.yml, a schema only names its struct, and
+ts gen writes the rest of it from the Go type:
 
-  Task:
-    x-go-type: models.Task
-    x-go-type-import:
-      path: <module>/models
-    type: object
+  Task: { x-go-type: models.Task }
 
-Because of x-go-type, Go codegen uses models/<feature>.go directly — you do
-NOT need to duplicate fields in spec.yml for Go to compile or serialize JSON.
-Add OpenAPI properties: in spec.yml only when you want /docs or generated
-clients (e.g. TypeScript) to describe the fields.
+  the field's type       the schema's type; a pointer can be null
+  json:"title"           its name; omitempty: it may be left out;
+                         json:"-": clients never see it
+  validate:"required"    a request must have it (see below)
+  validate:"min=1,max=9" its limits; email, url, passwd, oneof=a b and the
+                         like are its format or values
+  // @ text              the description clients read, above a type or field
+  // @example Buy milk   an example
+  // @type []string      the JSON type, when Go's doesn't tell it
+                         (json.RawMessage is an object without it)
+  // @format password    a hint that no validate rule gives
+
+Any other comment is private. In a request, a field is required when its tag
+says so, and also when it's no pointer and has no omitempty. Say required in
+the tag only if 0, false and "" are wrong too: the validator refuses them.
+
+A request body can be the input an operation takes. What comes from the path
+is json:"-", and the generated handler fills it by name:
+
+  type CreateTaskInput struct {
+      ListID uuid.UUID ` + "`json:\"-\"`" + `
+      Title  string    ` + "`json:\"title\" validate:\"required\"`" + `
+  }
+
+A schema that says more than its x-go-type is taken as it's written.
 
 Example (models/tasks.go):
 
@@ -317,7 +334,8 @@ schemas, and feature problems in internal/features/<feature>/spec.yml.
 
 Key extensions:
   x-go-type            binds a schema directly to models.<Type> in Go
-                       (add properties: only for /docs or generated clients)
+                       and, on its own, writes the schema from it
+                       (see ts help models)
   x-problems           problem slugs this operation can return (checked by ts gen)
   x-before-handler     auth scopes required before the handler runs
   x-cache-tags         what a cached response holds, by internal/cachetags name

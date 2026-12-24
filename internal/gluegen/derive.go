@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -147,7 +148,8 @@ type gen struct {
 	w     *world
 	fp    *featPkg
 	srcs  []*source
-	whole *source // the body as a whole, when there is a JSON body
+	whole *source  // the body as a whole, when there is a JSON body
+	pre   []string // statements before the call: what fromPath fills
 	imps  map[string]string
 }
 
@@ -216,6 +218,9 @@ func (w *world) derive(fp *featPkg, spec operation, op string) (*handler, error)
 	fmt.Fprintf(&b, "func (h *Handlers) %s(ctx context.Context, %s %s.%sRequestObject) (%s.%sResponseObject, error) {\n", name, reqName, api, name, api, name)
 	if caller != "" {
 		fmt.Fprintf(&b, "%s, err := %s\nif err != nil {\nreturn nil, err\n}\n", callerParam, caller)
+	}
+	for _, p := range g.pre {
+		b.WriteString(p + "\n")
 	}
 	if sig.Results().Len() == 1 {
 		assign := ":="
@@ -314,7 +319,11 @@ func (g *gen) inputs(name string) error {
 				g.srcs = append(g.srcs, g.whole)
 				continue
 			}
-			for b := range body.Fields() {
+			for i := range body.NumFields() {
+				b := body.Field(i)
+				if reflect.StructTag(body.Tag(i)).Get("json") == "-" {
+					continue // not the request's: fromPath fills it
+				}
 				g.srcs = append(g.srcs, &source{expr: "req.Body." + b.Name(), name: b.Name(), typ: b.Type()})
 			}
 		case "Params":
@@ -349,6 +358,7 @@ func (g *gen) args(sig *types.Signature, secured bool) (args []string, caller st
 					s.used = true
 				}
 			}
+			g.fromPath(t)
 			args = append(args, g.whole.expr)
 		case g.w.isInput(t):
 			var fields []string
@@ -373,6 +383,24 @@ func (g *gen) args(sig *types.Signature, secured bool) (args []string, caller st
 		}
 	}
 	return args, caller, nil
+}
+
+// fromPath fills the body's fields that no client sends (json:"-") from the
+// request's path and query, like the FormID of a CreateStepInput.
+func (g *gen) fromPath(t types.Type) {
+	st, ok := t.Underlying().(*types.Struct)
+	if !ok {
+		return
+	}
+	for i := range st.NumFields() {
+		f := st.Field(i)
+		if !f.Exported() || reflect.StructTag(st.Tag(i)).Get("json") != "-" {
+			continue
+		}
+		if e, ok := g.take(f.Name(), f.Type()); ok {
+			g.pre = append(g.pre, "req.Body."+f.Name()+" = "+e)
+		}
+	}
 }
 
 // take uses the one unused input named name that fits t: as it is, by

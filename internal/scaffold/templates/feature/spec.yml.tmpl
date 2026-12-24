@@ -5,9 +5,4 @@ paths: {}
 
 components:
   schemas:
-    {{.Type}}:
-      x-go-type: models.{{.Type}}
-      x-go-type-import:
-        path: {{.Module}}/models
-      type: object
-      description: {{.Article}} {{.Words}}. Mirrors `models.{{.Type}}`.
+    {{.Type}}: { x-go-type: models.{{.Type}} }

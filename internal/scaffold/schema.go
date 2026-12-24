@@ -20,11 +20,10 @@ import (
 
 var schemaName = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
 
-// AddSchema declares an object schema, with no properties yet, in the
-// feature's spec.yml, for a route's body or response, and its Go type in
-// models/<feature>.go, which the schema names with x-go-type (as the
-// feature's model is), so Operations keeps its signature as fields are
-// added. It returns the files it wrote to.
+// AddSchema adds a Go type with no fields yet to models/<feature>.go, for a
+// route's body or response, and the schema that names it to the feature's
+// spec.yml. ts gen writes the schema from the type. It returns the files it
+// wrote to.
 func AddSchema(root, feature, name, description string) ([]string, error) {
 	if !schemaName.MatchString(name) {
 		return nil, fmt.Errorf("schema %q: PascalCase, like NewWidget", name)
@@ -36,10 +35,6 @@ func AddSchema(root, feature, name, description string) ([]string, error) {
 	if slices.Contains(taken.Local, name) || slices.Contains(taken.Shared, name) {
 		return nil, fmt.Errorf("schema %s: %w", name, ErrExists)
 	}
-	module, err := layout.Module(root)
-	if err != nil {
-		return nil, err
-	}
 	path := filepath.Join(root, layout.FeaturesDir, feature, layout.FeatureSpec)
 	f, err := readYAML(path)
 	if err != nil {
@@ -48,7 +43,7 @@ func AddSchema(root, feature, name, description string) ([]string, error) {
 	if description == "" {
 		description = summary(name) + "."
 	}
-	err = f.addSchema(name, description, module+"/models")
+	err = f.addSchema(name)
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +62,7 @@ func AddSchema(root, feature, name, description string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	src = fmt.Appendf(bytes.TrimRight(src, "\n"), "\n\n// %s is %s Add its fields here and in the schema's properties.\ntype %s struct{}\n", name, lowerFirst(description), name)
+	src = fmt.Appendf(bytes.TrimRight(src, "\n"), "\n\n// @ %s\ntype %s struct{}\n", strings.ReplaceAll(description, "\n", "\n// @ "), name)
 	return []string{path, models}, os.WriteFile(models, src, 0o644) //nolint:gosec // source, readable like the rest of the tree
 }
 
@@ -95,18 +90,14 @@ func modelTypeExists(root, name string) bool {
 	return false
 }
 
-func lowerFirst(s string) string {
-	if s == "" {
-		return s
-	}
-	return strings.ToLower(s[:1]) + s[1:]
-}
+// stub is the schema of a models type, which ts gen writes from the type.
+func stub(name string) string { return name + ": { x-go-type: models." + name + " }" }
 
-func (f *yamlFile) addSchema(name, description, models string) error {
+func (f *yamlFile) addSchema(name string) error {
 	components, componentsKey := child(f.root, "components")
 	if components == nil {
 		f.lines = append(f.lines, "", "components:")
-		return f.reparseThen(func() error { return f.addSchema(name, description, models) })
+		return f.reparseThen(func() error { return f.addSchema(name) })
 	}
 	schemas, schemasKey := child(components, "schemas")
 	if schemas == nil {
@@ -115,18 +106,10 @@ func (f *yamlFile) addSchema(name, description, models string) error {
 		if err != nil {
 			return err
 		}
-		return f.reparseThen(func() error { return f.addSchema(name, description, models) })
+		return f.reparseThen(func() error { return f.addSchema(name) })
 	}
 	in := indentOf(schemasKey, schemas)
-	return f.appendToMapping(schemasKey, schemas, false, []string{
-		pad(in) + name + ":",
-		pad(in+2) + "x-go-type: models." + name,
-		pad(in+2) + "x-go-type-import:",
-		pad(in+4) + "path: " + models,
-		pad(in+2) + "type: object",
-		pad(in+2) + "description: " + scalar(description),
-		pad(in+2) + "properties: {}",
-	})
+	return f.appendToMapping(schemasKey, schemas, false, []string{pad(in) + stub(name)})
 }
 
 func pad(n int) string { return strings.Repeat(" ", n) }

@@ -117,7 +117,7 @@ ts help workflow     # a feature end to end: migration, query, route, run
 ts help env          # .env, compose, just run / migrate
 ts help routes       # spec shape, the list envelope, status codes, the 501 stub
 ts help features     # the vertical slice layout
-ts help models       # domain structs, JSON tags, and x-go-type binding
+ts help models       # domain structs, and the schemas ts gen writes from them
 ts help migrations   # goose Up/Down SQL migrations
 ts help queries      # queries, their annotations (named errors, models) & type overrides
 ts help operations   # implementing route handlers & returning domain errors
@@ -140,7 +140,7 @@ api/<name>/
 ├── db/
 │   ├── migrations/         # goose SQL migrations (with --db)
 │   └── queries/            # sqlc SQL queries (with --db)
-├── models/                 # domain structs (bound via x-go-type)
+├── models/                 # domain structs, which the spec's schemas come from
 ├── errs/                   # named domain errors (with --problems)
 └── internal/
     ├── app/                # dependency wiring (build.go)

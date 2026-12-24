@@ -183,3 +183,37 @@ func writeFile(t *testing.T, root, name, src string) {
 		t.Fatal(err)
 	}
 }
+
+// TestBodyFieldsFromPath pins how a body that is the operation's input gets
+// what no client sends: from the path, by name, and never from the body.
+func TestBodyFieldsFromPath(t *testing.T) {
+	pkg := checked(t, "models", `package models
+
+type Input struct {
+	ListID int    `+"`json:\"-\"`"+`
+	Other  int    `+"`json:\"-\"`"+`
+	Title  string `+"`json:\"title\"`"+`
+}
+
+func Create(ctx int, in Input) {}
+`)
+	input := typeOf(t, pkg, "Input")
+	path := &source{expr: "req.ListId", name: "ListId", typ: types.Typ[types.Int]}
+	title := &source{expr: "req.Body.Title", name: "Title", typ: types.Typ[types.String]}
+	g := newGen(nil, path, title)
+	g.whole = &source{expr: "*req.Body", typ: input}
+
+	args, _, err := g.args(typeOf(t, pkg, "Create").(*types.Signature), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(args, []string{"ctx", "*req.Body"}) {
+		t.Errorf("args = %v", args)
+	}
+	if !slices.Equal(g.pre, []string{"req.Body.ListID = req.ListId"}) {
+		t.Errorf("before the call = %v", g.pre)
+	}
+	if !path.used || !title.used {
+		t.Error("an input of the request counts as not passed")
+	}
+}
