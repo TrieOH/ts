@@ -16,6 +16,9 @@ import (
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/ssa"
 	"golang.org/x/tools/go/ssa/ssautil"
+
+	"github.com/TrieOH/ts/internal/layout"
+	"github.com/TrieOH/ts/internal/queries"
 )
 
 // dbModel is what a Backend's database can answer, read from its code and
@@ -27,6 +30,10 @@ import (
 type dbModel struct {
 	sqlcPkg string           // the Backend's sqlc package
 	queries map[string]query // by sqlc method name
+	// annotations are each query's, which name the errors of the generated
+	// DB's method for it.
+	annotations map[string]queries.Query
+	errsPkg     string
 	// guards are the registered constraints a write to a table can
 	// violate; "-table" are the foreign keys a delete from it can.
 	guards map[string][]guard
@@ -45,11 +52,12 @@ type query struct {
 	deletes []string // tables it deletes from
 }
 
-// guard is a registered constraint: its named error and the words of its
-// definition, which name the columns it reads. only is a partial unique
+// guard is a registered constraint: its name, its named error and the words
+// of its definition, which name the columns it reads. only is a partial unique
 // index's predicate (column -> the literal it must equal), when it is a
 // plain conjunction of such equalities.
 type guard struct {
+	name  string
 	named string
 	words map[string]bool
 	only  map[string]string
@@ -101,6 +109,7 @@ const (
 	notFoundType = "type:" + databasePkg + ".NotFoundError"
 	violationTyp = "type:" + databasePkg + ".ViolationError"
 	errNotFound  = "var:" + databasePkg + ".ErrNotFound"
+	batchFailed  = "type:" + databasePkg + ".BatchError"
 )
 
 var (
@@ -114,10 +123,12 @@ var (
 
 func newDBModel(module, dir string, pkgs []*packages.Package, prog *ssa.Program) (*dbModel, error) {
 	m := &dbModel{
-		sqlcPkg:  module + "/internal/sqlc",
-		queries:  map[string]query{},
-		guards:   map[string][]guard{},
-		notFound: map[fieldKey][]string{},
+		sqlcPkg:     module + "/internal/sqlc",
+		errsPkg:     module + "/" + layout.ErrsDir,
+		annotations: map[string]queries.Query{},
+		queries:     map[string]query{},
+		guards:      map[string][]guard{},
+		notFound:    map[fieldKey][]string{},
 	}
 	var sqlcPkg, problemsPkg *packages.Package
 	packages.Visit(pkgs, nil, func(p *packages.Package) {
@@ -132,6 +143,13 @@ func newDBModel(module, dir string, pkgs []*packages.Package, prog *ssa.Program)
 		return m, nil
 	}
 	m.readQueries(sqlcPkg)
+	annotated, err := queries.Read(dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, q := range annotated {
+		m.annotations[q.Name] = q
+	}
 
 	registry := registeredConstraints(problemsPkg)
 	schema, err := readSchema(filepath.Join(dir, "db", "migrations"))
@@ -143,7 +161,7 @@ func newDBModel(module, dir string, pkgs []*packages.Package, prog *ssa.Program)
 		if !ok {
 			return nil, fmt.Errorf("the spec declares constraint %s, which no migration declares", name)
 		}
-		g := guard{named: named, words: words(c.text), only: partialPredicate(c.text)}
+		g := guard{name: name, named: named, words: words(c.text), only: partialPredicate(c.text)}
 		m.guards[c.table] = append(m.guards[c.table], g)
 		for _, ref := range c.references {
 			// Deleting a row another table still references violates
@@ -282,12 +300,17 @@ func words(text string) map[string]bool {
 
 // violations are the named errors q's writes can violate: every
 // constraint on a table it inserts into, those reading a column it updates,
-// and the foreign keys into a table it deletes from.
-func (m *dbModel) violations(q query) []string {
+// and the foreign keys into a table it deletes from. renamed are the ones
+// the query gives an error of its own (@conflict), by constraint.
+func (m *dbModel) violations(q query, renamed map[string]string) []string {
 	var out []string
 	add := func(g guard) {
-		if !slices.Contains(out, g.named) {
-			out = append(out, g.named)
+		named := g.named
+		if own, ok := renamed[g.name]; ok {
+			named = m.errID(own)
+		}
+		if !slices.Contains(out, named) {
+			out = append(out, named)
 		}
 	}
 	for _, t := range q.inserts {
@@ -483,10 +506,14 @@ func newErrorHandlerArgs(call *ssa.Call) []string {
 // error into the not-found and constraint errors it can be.
 func (m *dbModel) call(f *flow, fn *ssa.Function, c *ssa.CallCommon) (errValue, bool) {
 	if callee := c.StaticCallee(); callee != nil && callee.Pkg != nil && callee.Pkg.Pkg.Path() == m.sqlcPkg {
-		if _, ok := m.queries[callee.Name()]; ok && callee.Signature.Recv() != nil {
-			return single(queryID(callee.Name())), true
+		_, ok := m.queries[callee.Name()]
+		if !ok || callee.Signature.Recv() == nil {
+			return errValue{}, true
 		}
-		return errValue{}, true
+		if typeID(callee.Signature.Recv().Type()) == "type:"+m.sqlcPkg+".DB" {
+			return m.named(callee.Name()), true
+		}
+		return single(queryID(callee.Name())), true
 	}
 	if !isErrorHandler(c.Value.Type()) || c.IsInvoke() {
 		return nil, false
@@ -517,6 +544,30 @@ func (m *dbModel) call(f *flow, fn *ssa.Function, c *ssa.CallCommon) (errValue, 
 	return out, true
 }
 
+// named is what the generated DB's method for a query returns: the errors
+// its annotations name, on top of the registered constraints'.
+func (m *dbModel) named(name string) errValue {
+	q, a := m.queries[name], m.annotations[name]
+	if a.Kind == "batchexec" {
+		return single(batchFailed) // its items' errors are inside
+	}
+	out := single(queryID(name))
+	switch {
+	case a.Optional, a.Always:
+	case a.NotFound != "":
+		out.add(alt(nil).with(notFoundType, errNotFound, m.errID(a.NotFound)))
+	case q.one:
+		out.add(alt(nil).with(notFoundType, errNotFound))
+	}
+	for _, named := range m.violations(q, a.Conflicts) {
+		out.add(alt(nil).with(violationTyp, named))
+	}
+	return out
+}
+
+// errID is the identity of a named error of the Backend's own.
+func (m *dbModel) errID(name string) string { return "var:" + m.errsPkg + "." + name }
+
 // handle is what an ErrorHandler makes of one error: the error as it is
 // (anything it doesn't know), and, for a query's error, the not-found
 // error when the query finds one row and the named error of every
@@ -535,7 +586,7 @@ func (m *dbModel) handle(a alt, notFound []string) errValue {
 				out.add(alt(nil).with(notFoundType, errNotFound, nf))
 			}
 		}
-		for _, named := range m.violations(q) {
+		for _, named := range m.violations(q, nil) {
 			out.add(alt(nil).with(violationTyp, named))
 		}
 	}

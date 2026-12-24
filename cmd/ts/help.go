@@ -23,27 +23,25 @@ With the db part, one feature end to end (ts writes the files in brackets,
 you write the rest; scripts and agents should pass -y):
 
   1. ts add feature todos -y    [spec.yml, operations.go, models/todos.go,
-                                 001_create_todos.sql, db/queries/todos.sql,
-                                 ports/todos.go, repo.go]
+                                 001_create_todos.sql, db/queries/todos.sql]
   2. the table in db/migrations/001_create_todos.sql, the fields in
      models/todos.go
   3. ts gen                     [checks the migrations with sqlc]
   4. ts add route todos GET /todos --response Todo --list --add-query
                                 [the operation, a stub answering 501, the
-                                 handler; the ListTodos query's skeleton,
-                                 its port method and a repo method]
+                                 handler; the ListTodos query's skeleton]
   5. the query's SQL in db/queries/todos.sql (-- name: at column 1, @name
      params), or ts add query todos ListTodos for one without a route
-  6. ts gen --fix -y            [sqlc; the repo method calls the query
-                                 (with mapTodo), the operation calls the
-                                 port, and x-problems follows]
+  6. ts gen --fix -y            [sqlc and DB.ListTodos, which gives
+                                 models.Todo; the operation calls it, and
+                                 x-problems follows]
   7. anything the fix left as a TODO, and the operation's own logic:
-     ts help ports, repo, operations
+     ts help queries, operations
   8. ts clean -y                [strips the stub markers]
   9. just db todo               [starts the database and applies the migration]
  10. just run todo              [the backend in compose, on 127.0.0.1:8080]
 
-Without the db part, skip the migration, the query, the port and the repo.`,
+Without the db part, skip the migration and the query.`,
 	},
 	{
 		name:    "env",
@@ -94,7 +92,7 @@ ts help operations.`,
 	},
 	{
 		name:    "features",
-		aliases: []string{"feature", "slice"},
+		aliases: []string{"feature", "slice", "port", "ports"},
 		body: `Features — vertical slices in internal/features/<feature>/
 
 A feature keeps everything for one resource together:
@@ -102,14 +100,16 @@ A feature keeps everything for one resource together:
   internal/features/todos/spec.yml        its operations, schemas, problems
   internal/features/todos/operations.go   the business logic (you write it)
   internal/features/todos/handlers.gen.go the handlers (ts gen writes them)
-  internal/features/todos/repo.go         Postgres, behind ports.TodoRepo
   models/todos.go                         the model the spec binds to
-  ports/todos.go                          what operations need from storage
   db/migrations/, db/queries/todos.sql    its tables and queries
 
 internal/app/build.go passes each feature with routes to the server. Code
-you edit never imports internal/openapi or internal/sqlc: operations take
-and return models, and repos map sqlc rows to them.`,
+you edit never imports internal/openapi: operations take and return models,
+and call the queries on internal/sqlc's DB, which gives them back.
+
+There is no repo and no ports folder. An interface belongs next to the code
+that calls it, and only for something outside the backend (another service,
+the mail server), so a test can stand in for it.`,
 	},
 	{
 		name:    "models",
@@ -190,99 +190,71 @@ the new schema.`,
 	},
 	{
 		name:    "queries",
-		aliases: []string{"query"},
+		aliases: []string{"query", "repo", "repos", "db"},
 		body: `Queries — sqlc SQL files in db/queries/
 
 Write Postgres queries in db/queries/<feature>.sql with sqlc annotations
-(:one, :many, :exec), then run ts gen to generate typed Go code in
-internal/sqlc/. The -- name: line must start at column 1, or sqlc doesn't
-see it (ts gen says which line).
+(:one, :many, :exec, :execrows, :batchexec), then run ts gen. Each one
+becomes a method of internal/sqlc's DB, which the operations call:
+
+  todo, err := o.DB.GetTodo(ctx, id)      // *models.Todo, error
+
+A query runs in the transaction its context carries (Tx.WithinTx), and on
+the pool without one. The -- name: line must start at column 1, or sqlc
+doesn't see it (ts gen says which line).
 
 Params are named with @name, never $1 (don't mix the two in one query); cast
 where Postgres can't tell the type, like ANY(@ids::uuid[]). A nullable
 column already comes out as a pointer; sqlc.narg(name) makes a param
-nullable, which is rarely needed.
+nullable.
+
+A whole row of todos comes out as models.Todo, field by field by name; any
+other row as the struct sqlc makes. ts's own annotations go right under the
+query's -- name line, and above the first query they are the file's default:
+
+  -- @not_found ErrTodoNotFound     no row is that error (:one), or none
+                                    affected (:execrows)
+  -- @optional                      no row is nil, and no error (:one)
+  -- @conflict todos_title_key=ErrTitleTaken
+                                    a constraint's error, when it isn't the
+                                    one its problem declares
+  -- @returns models.TodoWithOwner  another model for its rows, or row for
+                                    sqlc's own
+  -- @item todo_id                  the param that names a failed item
+                                    (:batchexec)
+  -- @queue                         also write QueueX, to send it in a batch
+
+ts gen refuses an error no problem declares and a constraint no migration
+does. In a model, db:"column" names a field's column when they differ, and
+db:",optional" lets some queries leave it out; a method Derive() on the
+model runs on each row.
 
 Example (db/queries/tasks.sql):
+
+  -- @not_found ErrTaskNotFound
 
   -- name: GetTask :one
   SELECT * FROM tasks WHERE id = @id;
 
-  -- name: ListTasks :many
-  SELECT * FROM tasks ORDER BY created_at DESC;
-
   -- name: ListTasksByIDs :many
   SELECT * FROM tasks WHERE id = ANY(@ids::uuid[]);
 
-  -- name: CreateTask :one
-  INSERT INTO tasks (title) VALUES (@title)
+  -- name: ClaimTask :one
+  -- @optional
+  UPDATE tasks SET owner_id = @owner_id
+  WHERE id = @id AND owner_id IS NULL
   RETURNING *;
 
-sqlc.yaml already maps Postgres types to plain Go ones, so rows map to
-models field by field: uuid → uuid.UUID (the standard library's), int4 →
-int, timestamptz → time.Time, jsonb → json.RawMessage, and a nullable
-column → a pointer (*time.Time). Add an override there for any other type.`,
-	},
-	{
-		name:    "ports",
-		aliases: []string{"port"},
-		body: `Ports — storage and adapter interfaces in ports/
+A PATCH that keeps what it leaves out (kit/patch.Field) reads one flag for
+each field null can clear:
 
-ports/<feature>.go defines the interfaces a feature's Operations depend on.
-Because Operations.Deps holds ports.<Type>Repo rather than *sqlc.Queries,
-you can unit-test internal/features/<feature>/operations_test.go with simple
-in-memory fakes — no Postgres required.
+  SET description = CASE WHEN @set_description::bool
+                    THEN sqlc.narg('description')::text ELSE description END
 
-Example (ports/tasks.go):
-
-  package ports
-
-  import (
-      "context"
-      "uuid"
-
-      "<module>/models"
-  )
-
-  type TaskRepo interface {
-      Get(ctx context.Context, id uuid.UUID) (*models.Task, error)
-      List(ctx context.Context) ([]models.Task, error)
-      Create(ctx context.Context, title string) (*models.Task, error)
-  }
-
-In internal/features/tasks/repo.go, a compile-time assertion keeps the
-implementation in sync:
-
-  var _ ports.TaskRepo = (*Repo)(nil)`,
-	},
-	{
-		name:    "repo",
-		aliases: []string{"repos", "repository", "repositories"},
-		body: `Repo — Postgres adapter in internal/features/<feature>/repo.go
-
-Repo implements ports.<Type>Repo by wrapping *sqlc.Queries and a
-database.ErrorHandler (dbe). dbe turns pgx.ErrNoRows into your feature's
-not-found error and maps registered Postgres unique/FK/check constraints
-into named domain errors.
-
-Use database.Queries(ctx, r.q) so calls automatically join an active
-transaction, and database.One / database.Many to map rows to models.
-
-Example (internal/features/tasks/repo.go):
-
-  func (r *Repo) Get(ctx context.Context, id uuid.UUID) (*models.Task, error) {
-      row, err := database.Queries(ctx, r.q).GetTask(ctx, id)
-      return database.One(row, err, r.dbe, mapTask)
-  }
-
-  func mapTask(row sqlc.Task) models.Task {
-      return models.Task{
-          ID:        row.ID,
-          Title:     row.Title,
-          Done:      row.Done,
-          CreatedAt: row.CreatedAt,
-      }
-  }`,
+sqlc.yaml already maps Postgres types to plain Go ones: uuid → uuid.UUID (the
+standard library's), int4 → int, timestamptz → time.Time, jsonb →
+json.RawMessage, and a nullable column → a pointer (*time.Time). ts gen --fix
+adds the columns whose model has a type of its own, like an enum.`,
 	},
 	{
 		name:    "operations",
@@ -296,28 +268,38 @@ still does. Once it's written, ts gen --fix takes not-implemented out of
 its x-problems, and ts clean strips the stub's doc line and nolint
 directive.
 
-Deps holds the feature's ports (wired in internal/app/build.go). Return
-named domain errors from errs/ — the generated handler translates them to
-RFC 9457 problem responses. Any other error becomes HTTP 500.
+An operation is named after its operationId, and the generated handler calls
+it with what the request carries, by name. A param called caller gets who is
+signed in, on a route that asks for it (security: in the spec):
+
+  func (o *Operations) ListMyTasks(ctx context.Context, caller *idx.Identity) ([]models.Task, error)
+
+Deps holds what the feature needs (filled in internal/app/build.go): the DB,
+and an interface for each thing outside the backend. Return named domain
+errors from errs/ — the generated handler translates them to RFC 9457
+problem responses. Any other error becomes HTTP 500.
 
 Example (internal/features/tasks/operations.go):
 
   type Deps struct {
-      Tasks ports.TaskRepo
+      DB *sqlc.DB
   }
 
   type Operations struct{ Deps }
 
-  func (o *Operations) GetTask(ctx context.Context, id uuid.UUID) (*models.Task, error) {
-      return o.Tasks.Get(ctx, id)
+  func (o *Operations) GetTask(ctx context.Context, taskID uuid.UUID) (*models.Task, error) {
+      return o.DB.GetTask(ctx, taskID)
   }
 
   func (o *Operations) CreateTask(ctx context.Context, body models.NewTask) (*models.Task, error) {
       if strings.TrimSpace(body.Title) == "" {
           return nil, errs.ErrInvalidTaskTitle
       }
-      return o.Tasks.Create(ctx, body.Title)
-  }`,
+      return o.DB.CreateTask(ctx, body.Title)
+  }
+
+Test it on a real Postgres (kit/testdb), so the query is tested with it:
+operations_test.go starts one.`,
 	},
 	{
 		name:    "spec",
@@ -333,6 +315,9 @@ Key extensions:
                        (add properties: only for /docs or generated clients)
   x-problems           problem slugs this operation can return (checked by ts gen)
   x-before-handler     auth scopes required before the handler runs
+  x-cache-tags         what a cached response holds, by internal/cachetags name
+  x-cache-purge        what a write changed: [Task(res.id), Tasks]
+                       (Name, Name(input) or Name(res.field))
 
 Example (internal/features/tasks/spec.yml):
 

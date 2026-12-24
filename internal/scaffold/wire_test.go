@@ -43,8 +43,7 @@ func wireRoot(t *testing.T, build string) string {
 	}
 	put(filepath.Join(layout.AppDir, "server.gen.go"), serverGen)
 	put(filepath.Join(layout.AppDir, "build.go"), build)
-	put(filepath.Join(layout.FeaturesDir, "beta", "operations.go"), "package beta\n\ntype Deps struct {\n\tBetas ports.BetaRepo\n}\n")
-	put(filepath.Join(layout.FeaturesDir, "beta", "repo.go"), "package beta\n\nfunc NewRepo(q *sqlc.Queries) *Repo { return nil }\n")
+	put(filepath.Join(layout.FeaturesDir, "beta", "operations.go"), "package beta\n\ntype Deps struct {\n\tDB *sqlc.DB\n}\n")
 	return root
 }
 
@@ -58,7 +57,7 @@ import (
 )
 
 func Build() {
-	q := sqlc.New(nil)
+	db := sqlc.NewDB(nil)
 	srv := newServer(
 		alpha.NewHandlers(alpha.New(alpha.Deps{})),
 		gam.NewHandlers(gam.New(gam.Deps{})),
@@ -78,7 +77,7 @@ func Build() {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"\t\talpha.NewHandlers(alpha.New(alpha.Deps{})),\n\t\tbeta.NewHandlers(beta.New(beta.Deps{Betas: beta.NewRepo(q)})),\n\t\tgam.NewHandlers(",
+		"\t\talpha.NewHandlers(alpha.New(alpha.Deps{})),\n\t\tbeta.NewHandlers(beta.New(beta.Deps{DB: db})),\n\t\tgam.NewHandlers(",
 		"\t\"Svc/internal/features/beta\"\n",
 	} {
 		if !strings.Contains(string(got), want) {
@@ -97,7 +96,7 @@ func TestWireByHandWhenTheCallIsOnOneLine(t *testing.T) {
 func Build() { _ = newServer(alpha.NewHandlers(nil), gam.NewHandlers(nil)) }
 `)
 	_, err := Wire(root)
-	if !errors.Is(err, ErrWireByHand) || !strings.Contains(err.Error(), "beta.NewHandlers(beta.New(beta.Deps{}))") {
+	if !errors.Is(err, ErrWireByHand) || !strings.Contains(err.Error(), "beta.NewHandlers(beta.New(beta.Deps{DB: db}))") {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -113,7 +112,7 @@ func TestAddFeatureWithoutParts(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(files) != 3 {
-		t.Errorf("wrote %v, want spec, operations and model (the fake-port test comes with db)", files)
+		t.Errorf("wrote %v, want spec, operations and model (the test comes with db)", files)
 	}
 	ops, err := os.ReadFile(filepath.Join(root, layout.FeaturesDir, "api_keys", "operations.go")) //nolint:gosec // the test's own file
 	if err != nil {
@@ -135,9 +134,9 @@ func TestAddFeatureWithoutParts(t *testing.T) {
 	}
 }
 
-// A new Backend's Build calls newServer() and has no q: the first feature
-// with a repo opens the call and brings q along.
-func TestWireOpensAnEmptyCallAndAddsQ(t *testing.T) {
+// A new Backend's Build calls newServer() and has no db: the first feature
+// with one opens the call and brings it along.
+func TestWireOpensAnEmptyCallAndAddsDB(t *testing.T) {
 	root := wireRoot(t, `package app
 
 import "Svc/internal/openapi"
@@ -167,7 +166,7 @@ func Build(d *backend.Deps) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"\tq := sqlc.New(d.DB)\n\tsrv := newServer(\n\t\talpha.NewHandlers(alpha.New(alpha.Deps{})),\n\t\tbeta.NewHandlers(beta.New(beta.Deps{Betas: beta.NewRepo(q)})),\n\t\tgam.NewHandlers(gam.New(gam.Deps{})),\n\t)\n\topenapi.Mount(srv)",
+		"\tdb := sqlc.NewDB(d.DB)\n\tsrv := newServer(\n\t\talpha.NewHandlers(alpha.New(alpha.Deps{})),\n\t\tbeta.NewHandlers(beta.New(beta.Deps{DB: db})),\n\t\tgam.NewHandlers(gam.New(gam.Deps{})),\n\t)\n\topenapi.Mount(srv)",
 		"\t\"Svc/internal/sqlc\"\n",
 	} {
 		if !strings.Contains(string(got), want) {

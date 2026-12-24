@@ -7,10 +7,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
-	"path/filepath"
 	"sort"
-
-	"github.com/TrieOH/ts/internal/layout"
 
 	"golang.org/x/tools/imports"
 )
@@ -37,7 +34,7 @@ func pruneHandlers(dir string) (int, error) {
 // reproduced maps each handlers file to the byte ranges of the
 // hand-written handlers the generator reproduces exactly.
 func reproduced(dir string) (map[string][][2]int, error) {
-	feats, err := readFeatures(filepath.Join(dir, layout.FeaturesDir))
+	feats, err := readFeatures(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -55,12 +52,12 @@ func reproduced(dir string) (map[string][][2]int, error) {
 			return nil, err
 		}
 		for _, op := range f.ops {
-			name := goName(op)
+			name := goName(op.id)
 			hand := fp.handWritten[name]
 			if hand == nil || calledOp(hand) != name {
 				continue
 			}
-			gen, err := w.derive(fp, name, name)
+			gen, err := w.derive(fp, op, name)
 			if err != nil || canon(w.fset, hand) != canonSrc(gen.src) {
 				continue
 			}

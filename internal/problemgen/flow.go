@@ -483,7 +483,11 @@ func (f *flow) call(fn *ssa.Function, site *ssa.Call, index int) errValue {
 	return out
 }
 
-// stdlib models the standard library calls that carry errors through.
+// kitCachePkg is the kit's in-memory cache.
+const kitCachePkg = "github.com/TrieOH/ts/kit/cache"
+
+// stdlib models the calls of other modules that carry errors through: the
+// standard library's, and the kit's.
 func (f *flow) stdlib(fn *ssa.Function, callee *ssa.Function, args []ssa.Value) (errValue, bool) {
 	if callee.Pkg == nil {
 		// An instantiation's origin is in a package.
@@ -502,6 +506,9 @@ func (f *flow) stdlib(fn *ssa.Function, callee *ssa.Function, args []ssa.Value) 
 			}
 		}
 		return out, true
+	case kitCachePkg + ".Get":
+		// The cache's own error is its loader's.
+		return f.callArg(fn, args[len(args)-1]), true
 	}
 	return nil, false
 }

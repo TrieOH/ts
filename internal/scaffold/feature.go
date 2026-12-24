@@ -61,7 +61,6 @@ type featureData struct {
 	Name     string // folder and package: api_keys
 	Pkg      string
 	Type     string // the model: ApiKey
-	Plural   string // the Deps field: ApiKeys
 	Words    string // in prose: api key
 	Article  string // A or An, before Words
 	Module   string
@@ -69,14 +68,7 @@ type featureData struct {
 	Problems bool
 }
 
-// AddFeature writes a feature with no routes yet: its spec.yml (with a
-// component for its model), Operations and a test, models/<name>.go, and
-// with the db part its migration skeleton, empty repo, port and queries
-// file; with problems too, its not-found error. It returns the files it
-// wrote. Build wires the feature once it has a route (ts add route runs
-// Wire).
 func buildFeatureData(name, module string, db, problems bool) featureData {
-	plural := pascal(strings.ReplaceAll(name, "_", "-"))
 	singular := Singular(name)
 	single := pascal(strings.ReplaceAll(singular, "_", "-"))
 	words := strings.ToLower(strings.ReplaceAll(singular, "_", " "))
@@ -88,7 +80,6 @@ func buildFeatureData(name, module string, db, problems bool) featureData {
 		Name:     name,
 		Pkg:      name,
 		Type:     single,
-		Plural:   plural,
 		Words:    words,
 		Article:  article,
 		Module:   module,
@@ -97,6 +88,11 @@ func buildFeatureData(name, module string, db, problems bool) featureData {
 	}
 }
 
+// AddFeature writes a feature with no routes yet: its spec.yml (with a
+// component for its model), Operations and models/<name>.go, and with the db
+// part a test, its migration skeleton and queries file; with problems too, its
+// not-found error. It returns the files it wrote. Build wires the feature
+// once it has a route (ts add route runs Wire).
 func AddFeature(root, name string) ([]string, error) {
 	err := CheckFeatureName(name)
 	if err != nil {
@@ -123,10 +119,8 @@ func AddFeature(root, name string) ([]string, error) {
 		filepath.Join("models", name+".go"):    "models.go.tmpl",
 	}
 	if db {
-		// An example of testing operations against a fake port, no Postgres.
+		// An example of testing operations on a real Postgres.
 		files[filepath.Join(dir, "operations_test.go")] = "operations_test.go.tmpl"
-		files[filepath.Join(dir, "repo.go")] = "repo.go.tmpl"
-		files[filepath.Join("ports", name+".go")] = "ports.go.tmpl"
 		files[filepath.Join(layout.QueriesDir, name+".sql")] = "queries.sql.tmpl"
 	}
 	for rel := range files {

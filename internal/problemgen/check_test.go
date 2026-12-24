@@ -251,7 +251,7 @@ func TestViolations(t *testing.T) {
 		{query{updates: map[string][]string{"keys": {"status", "rotated_at"}}, sets: map[string]map[string]string{"keys": {"status": "retiring"}}}, nil},
 	}
 	for _, c := range cases {
-		if got := m.violations(c.q); !slices.Equal(got, c.want) {
+		if got := m.violations(c.q, nil); !slices.Equal(got, c.want) {
 			t.Errorf("violations(%+v) = %v, want %v", c.q, got, c.want)
 		}
 	}

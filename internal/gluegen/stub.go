@@ -27,7 +27,7 @@ import (
 // goes at the end of the file that declares Operations, and Stub returns
 // "<feature>.<Method>" for each one written.
 func Stub(root string) ([]string, error) {
-	feats, err := readFeatures(filepath.Join(root, layout.FeaturesDir))
+	feats, err := readFeatures(root)
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +46,7 @@ func Stub(root string) ([]string, error) {
 		}
 		var stubs []stub
 		for _, op := range f.ops {
-			name := goName(op)
+			name := goName(op.id)
 			if fp.handWritten[name] != nil || hasMethod(fp, name) {
 				continue
 			}

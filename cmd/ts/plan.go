@@ -299,8 +299,6 @@ func featureOp(root, name string, info *scaffold.Info) op {
 	specPath := filepath.Join(dir, layout.FeatureSpec)
 	modelsPath := filepath.Join(root, "models", name+".go")
 	migPath := filepath.Join(root, layout.MigrationsDir, fmt.Sprintf("%03d_create_%s.sql", info.Migrations+1, name))
-	repoPath := filepath.Join(dir, "repo.go")
-	portsPath := filepath.Join(root, "ports", name+".go")
 	queriesPath := filepath.Join(root, layout.QueriesDir, name+".sql")
 
 	changes := []change{
@@ -310,10 +308,8 @@ func featureOp(root, name string, info *scaffold.Info) op {
 	}
 	if info.Parts.DB {
 		changes = append(changes,
-			change{"+", filepath.Join(dir, "operations_test.go"), "testing against a fake port"},
+			change{"+", filepath.Join(dir, "operations_test.go"), "testing on a real Postgres"},
 			change{"+", migPath, ""},
-			change{"+", repoPath, ""},
-			change{"+", portsPath, ""},
 			change{"+", queriesPath, ""})
 		if info.Parts.Problems {
 			changes = append(changes, change{"~", filepath.Join(root, layout.ProblemsFile), "x-shared-errors: Err" + modelType + "NotFound → not-found"})
@@ -361,7 +357,7 @@ func featureOp(root, name string, info *scaffold.Info) op {
 }
 
 func routeQueryOp(root string, a *prompt.Answers) (op, bool) {
-	if a.Str("rQuery") != "yes" && a.Str("rQueryAlt") == "" {
+	if a.Str("rQuery") != "yes" {
 		return op{}, false
 	}
 	kind := scaffold.QueryOne
@@ -372,53 +368,20 @@ func routeQueryOp(root string, a *prompt.Answers) (op, bool) {
 		kind = scaffold.QueryExec
 	}
 	feat := featureOf(a)
-	switch {
-	case a.Str("rQueryAlt") != "":
-		return queryOp(root, scaffold.Query{Feature: feat, Name: a.Str("rQueryAlt"), Kind: kind}), true
-	case scaffold.HasQuery(root, feat, exported(a.Str("rOp"))):
-		return wireQueryOp(root, scaffold.Query{Feature: feat, Name: exported(a.Str("rOp")), Kind: kind}), true
-	default:
-		return queryOp(root, scaffold.Query{Feature: feat, Name: exported(a.Str("rOp")), Kind: kind}), true
+	name := exported(a.Str("rOp"))
+	if scaffold.HasQuery(root, feat, name) {
+		return op{}, false // ts gen --fix finds it
 	}
+	return queryOp(root, scaffold.Query{Feature: feat, Name: name, Kind: kind}), true
 }
 
-// wireQueryOp adds the port and waiting repo methods for a query already
-// declared in db/queries/<feature>.sql.
-func wireQueryOp(root string, q scaffold.Query) op {
-	return op{
-		title: "wire query " + q.Name,
-		changes: []change{
-			{"~", filepath.Join(root, "ports", q.Feature+".go"), "+ " + q.Name},
-			{"~", filepath.Join(root, layout.FeaturesDir, q.Feature, "repo.go"), "+ " + q.Name + ", waiting for ts gen --fix"},
-		},
-		keep: []string{root},
-		run: func(ctx context.Context) error {
-			err := prompt.Spin(ctx, "Wiring "+q.Name, func() error {
-				_, err := scaffold.WireExistingQuery(root, q)
-				return err
-			})
-			if err != nil {
-				return err
-			}
-			return generate(ctx, root)
-		},
-		next: []string{"ts gen --fix (it wires the repo and the operation to " + q.Name + ")"},
-		more: "queries",
-	}
-}
-
-// queryOp writes a query's skeleton, its port method and the repo method
-// waiting for it.
+// queryOp writes a query's skeleton.
 func queryOp(root string, q scaffold.Query) op {
 	queries := filepath.Join(root, layout.QueriesDir, q.Feature+".sql")
 	return op{
-		title: "query " + q.Name,
-		changes: []change{
-			{"~", queries, "+ -- name: " + q.Name},
-			{"~", filepath.Join(root, "ports", q.Feature+".go"), "+ " + q.Name},
-			{"~", filepath.Join(root, layout.FeaturesDir, q.Feature, "repo.go"), "+ " + q.Name + ", waiting for the query"},
-		},
-		keep: []string{root},
+		title:   "query " + q.Name,
+		changes: []change{{"~", queries, "+ -- name: " + q.Name}},
+		keep:    []string{root},
 		run: func(ctx context.Context) error {
 			table := scaffold.ResolveQueryTable(root, q)
 			if !scaffold.HasTable(root, table) {
@@ -433,7 +396,7 @@ func queryOp(root string, q scaffold.Query) op {
 			}
 			return generate(ctx, root)
 		},
-		next: []string{"write the SQL of " + q.Name + " in " + relOr(root, queries), "ts gen --fix (it wires the repo and the operation to it)"},
+		next: []string{"write the SQL of " + q.Name + " in " + relOr(root, queries), "ts gen --fix (it wires the operation of that name to it)"},
 		more: "queries",
 	}
 }

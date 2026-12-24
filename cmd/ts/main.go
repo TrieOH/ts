@@ -20,6 +20,8 @@
 //	                                   proposes the x-problems fixes
 //	ts clean [dir...]                  strip the stub markers from written
 //	                                   operations, after showing the diff
+//	ts doctor [dir...]                 what a Backend declares and nothing
+//	                                   uses; it fails when there is any
 //	ts version                         show ts's version
 package main
 
@@ -35,6 +37,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TrieOH/ts/internal/doctor"
 	"github.com/TrieOH/ts/internal/edits"
 	"github.com/TrieOH/ts/internal/gen"
 	"github.com/TrieOH/ts/internal/gluegen"
@@ -43,6 +46,7 @@ import (
 	"github.com/TrieOH/ts/internal/prompt"
 	"github.com/TrieOH/ts/internal/runlog"
 	"github.com/TrieOH/ts/internal/scaffold"
+	"github.com/TrieOH/ts/internal/sqlcplugin"
 	"github.com/TrieOH/ts/internal/status"
 )
 
@@ -59,11 +63,12 @@ answers' defaults; -y takes them without asking.
                                        an operation, its stub and its handler
   ts add problem [slug]                a problem, or an error a shared one answers
   ts add migration [name]              the next goose migration
-  ts add query [feature] [Name]        a query skeleton, its port and repo methods
+  ts add query [feature] [Name]        a query skeleton
   ts add [part...]                     turn parts on: problems db auth jobs email cloudflare
   ts gen [--fix] [dir...]              generate the backend you're in, or all below
   ts clean [dir...]                    strip stub markers from written operations
   ts status [--json] [dir...]          what's left or wrong in this app (read-only)
+  ts doctor [--json] [dir...]          what the backends declare and nothing uses; fails when there is any
   ts log [-n N] [--path]               ts's log of the latest run here (answers, tools' output, errors)
   ts version                           show ts's version
   ts help [topic|command]              this help, a guide, or a command's page
@@ -71,7 +76,7 @@ answers' defaults; -y takes them without asking.
   ts help <command> (or ts <command> --help) shows its flags, what ts
   writes and what's left for you, e.g. ts help add route.
 
-  Topics: workflow, env, routes, features, models, migrations, queries, ports, repo, operations, spec, problems, parts
+  Topics: workflow, env, routes, features, models, migrations, queries, operations, spec, problems, parts
 
   -y, --yes      never ask: take the arguments, flags and defaults; fail
                  when something required is missing. Without a terminal
@@ -94,6 +99,12 @@ func tsVersion() string {
 }
 
 func main() {
+	// sqlc runs its plugins with no arguments but the method, and talks to
+	// them over stdin and stdout.
+	if len(os.Args) == 2 && slices.Contains([]string{sqlcplugin.Method, "sqlc-plugin"}, os.Args[1]) {
+		sqlcplugin.Run()
+		return
+	}
 	scaffold.TSVersion = tsVersion()
 	startLog(os.Args[1:])
 	err := runCLI(os.Args[1:])
@@ -308,7 +319,7 @@ func (c *cli) parts() any {
 // status, clean): where gen may run, or on the backends named.
 func backendCmd(c *cli, p *place) (bool, error) {
 	cmd, _ := c.arg(0).(string)
-	if !slices.Contains([]string{"gen", "status", "clean"}, cmd) {
+	if !slices.Contains([]string{"gen", "status", "clean", "doctor", "check"}, cmd) {
 		return false, nil
 	}
 	if len(c.pos) == 1 {
@@ -319,6 +330,8 @@ func backendCmd(c *cli, p *place) (bool, error) {
 	}
 	dirs := c.pos[1:]
 	switch {
+	case cmd == "doctor" || cmd == "check":
+		return true, doctorCmd(dirs, c.bools["json"])
 	case cmd == "status":
 		return true, statusCmd(dirs, c.bools["json"], p.app)
 	case cmd == "clean":
@@ -670,50 +683,26 @@ func genFixCmd(args []string, yes bool) error {
 	ctx, stop := interruptible()
 	defer stop()
 	setGenHooks(ctx)
-	var files []edits.File
+	// The queries' types come first: nothing else generates without them.
+	files, err := overrideFixes(ctx, roots)
+	if err != nil {
+		return err
+	}
+	if len(files) > 0 {
+		wrote, err := confirmEdits(files, yes)
+		if err != nil || !wrote {
+			return err
+		}
+	}
+	files = nil
 	var fixed []string
 	rewired := false
 	for _, root := range roots {
-		name := layout.Name(root)
-		err := gen.Prepare(ctx, root)
+		f, wired, err := codeFixes(ctx, root)
 		if err != nil {
-			return fmt.Errorf("%s: %w", name, err)
+			return fmt.Errorf("%s: %w", layout.Name(root), err)
 		}
-		var ms []problemgen.Mismatch
-		err = gen.Step("problemgen check", func() error {
-			var err error
-			ms, err = problemgen.Mismatches(filepath.Join(root, layout.SpecFile))
-			return err
-		})
-		if err != nil {
-			return fmt.Errorf("%s: %w", name, err)
-		}
-		fixes := make([]scaffold.XProblemsFix, 0, len(ms))
-		for _, m := range ms {
-			fixes = append(fixes, scaffold.XProblemsFix{OpID: m.OpID, Add: m.Missing, Remove: m.Extra})
-		}
-		f, err := scaffold.FixXProblems(root, fixes)
-		if err != nil {
-			return fmt.Errorf("%s: %w", name, err)
-		}
-		enums, err := scaffold.UnboundEnums(root)
-		if err != nil {
-			return fmt.Errorf("%s: %w", name, err)
-		}
-		if len(enums) > 0 {
-			f, err = scaffold.BindEnums(root, enums, f)
-			if err != nil {
-				return fmt.Errorf("%s: %w", name, err)
-			}
-		}
-		wired, err := scaffold.WireQueries(root)
-		if err != nil {
-			return fmt.Errorf("%s: %w", name, err)
-		}
-		if len(wired) > 0 {
-			rewired = true
-		}
-		f = append(f, wired...)
+		rewired = rewired || wired
 		files = append(files, f...)
 		if len(f) > 0 {
 			fixed = append(fixed, root)
@@ -728,11 +717,70 @@ func genFixCmd(args []string, yes bool) error {
 		return err
 	}
 	if rewired {
-		// An operation that calls its port now returns what the port does:
+		// An operation that calls its query now returns what the query does:
 		// its x-problems changes with it, which another round proposes.
 		return genFixCmd(fixed, yes)
 	}
 	return genCmd(fixed, false)
+}
+
+// codeFixes generates the backend at root and proposes its fixes: where
+// x-problems and the code disagree, the enums with no Go type, and the
+// operations a query was written for (wired).
+func codeFixes(ctx context.Context, root string) (files []edits.File, wired bool, err error) {
+	err = gen.Prepare(ctx, root)
+	if err != nil {
+		return nil, false, err
+	}
+	var ms []problemgen.Mismatch
+	err = gen.Step("problemgen check", func() error {
+		var err error
+		ms, err = problemgen.Mismatches(filepath.Join(root, layout.SpecFile))
+		return err
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	fixes := make([]scaffold.XProblemsFix, 0, len(ms))
+	for _, m := range ms {
+		fixes = append(fixes, scaffold.XProblemsFix{OpID: m.OpID, Add: m.Missing, Remove: m.Extra})
+	}
+	files, err = scaffold.FixXProblems(root, fixes)
+	if err != nil {
+		return nil, false, err
+	}
+	enums, err := scaffold.UnboundEnums(root)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(enums) > 0 {
+		files, err = scaffold.BindEnums(root, enums, files)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	calls, err := scaffold.WireQueries(root)
+	return append(files, calls...), len(calls) > 0, err
+}
+
+// overrideFixes binds the columns the Backends' models have a type for.
+func overrideFixes(ctx context.Context, roots []string) ([]edits.File, error) {
+	var files []edits.File
+	for _, root := range roots {
+		db, err := layout.HasDB(root)
+		if err != nil {
+			return nil, err
+		}
+		if !db {
+			continue
+		}
+		f, err := sqlcplugin.FixOverrides(ctx, root)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", layout.Name(root), err)
+		}
+		files = append(files, f...)
+	}
+	return files, nil
 }
 
 // statusCmd reports what's left or wrong in each backend gen would run on:
@@ -776,6 +824,49 @@ func printFindings(fs []status.Finding) {
 		}
 		fmt.Println(l)
 	}
+}
+
+// doctorCmd fails with what each backend declares and nothing uses.
+func doctorCmd(args []string, asJSON bool) error {
+	roots, err := backends(args)
+	if err != nil {
+		return err
+	}
+	cwd, _ := os.Getwd()
+	total := 0
+	report := map[string][]doctor.Finding{}
+	for _, root := range roots {
+		found, err := doctor.Check(root)
+		if err != nil {
+			return fmt.Errorf("%s: %w", layout.Name(root), err)
+		}
+		total += len(found)
+		report[rel(cwd, root)] = append([]doctor.Finding{}, found...)
+		if asJSON {
+			continue
+		}
+		if len(found) == 0 {
+			fmt.Println(prompt.Green("✔") + " " + layout.Name(root))
+			continue
+		}
+		fmt.Println(prompt.Red("✖") + " " + prompt.Bold(layout.Name(root)))
+		for _, f := range found {
+			f.File = filepath.ToSlash(rel(cwd, filepath.Join(root, f.File)))
+			fmt.Println("  " + f.String() + prompt.Dim(" → "+f.Fix))
+		}
+	}
+	if asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		err := enc.Encode(report)
+		if err != nil {
+			return err
+		}
+	}
+	if total > 0 {
+		return fmt.Errorf("%d to remove (ts help doctor)", total)
+	}
+	return nil
 }
 
 // logCmd prints the latest run's log in this project (or the last n), or

@@ -1,20 +1,25 @@
-package {{.Pkg}}
+package {{.Pkg}}_test
 
 import (
 	"testing"
 
-	"{{.Module}}/ports"
+	"{{.Module}}/internal/features/{{.Name}}"
+	"{{.Module}}/internal/sqlc"
+
+	"github.com/TrieOH/ts/kit/testdb"
 )
 
-// fake{{.Type}}Repo is an in-memory ports.{{.Type}}Repo, so operations are
-// tested without Postgres. Embedding the port keeps it compiling as the port
-// grows; give it the methods a test calls (one it lacks panics).
-type fake{{.Type}}Repo struct {
-	ports.{{.Type}}Repo
+// newOps is the feature on a migrated Postgres, empty again after the test.
+// Seed it with the queries the feature has, and check what an operation did
+// the same way.
+func newOps(t *testing.T) (*{{.Pkg}}.Operations, *sqlc.DB) {
+	t.Helper()
+	db := sqlc.NewDB(testdb.Postgres(t, "../../../db/migrations"))
+	return {{.Pkg}}.New({{.Pkg}}.Deps{DB: db}), db
 }
 
 func TestNew(t *testing.T) {
-	ops := New(Deps{ {{- .Plural}}: &fake{{.Type}}Repo{}})
+	ops, _ := newOps(t)
 	if ops == nil {
 		t.Fatal("New returned nil")
 	}

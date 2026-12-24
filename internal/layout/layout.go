@@ -56,6 +56,9 @@ const (
 	SQLCFile = "sqlc.yaml"
 	// SQLCDir is sqlc's generated package.
 	SQLCDir = "internal/sqlc"
+	// CacheTagsDir is the package that names what the edge-cached reads
+	// hold, for x-cache-tags and x-cache-purge.
+	CacheTagsDir = "internal/cachetags"
 	// CloudflareDir holds the Backend's Worker. It turns the cloudflare
 	// part on.
 	CloudflareDir = "cloudflare"
@@ -236,7 +239,3 @@ func FindApp(dir string) (string, bool) {
 		}
 	}
 }
-
-// WireMarker marks a repo method ts add query wrote: ts gen --fix replaces
-// its body with the call to the query once sqlc has generated it.
-const WireMarker = "// ts: wire once sqlc has the query"

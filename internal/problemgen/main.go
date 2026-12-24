@@ -55,6 +55,9 @@ package problemgen
 import (
 	"context"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -183,4 +186,57 @@ func modulePath(dir string) (string, error) {
 		return "", nil
 	}
 	return module, err
+}
+
+// NamedErrors are the errors the Backend at root can return by name: those
+// its problems declare, and the ones it declares by hand in errs/.
+func NamedErrors(root string) (map[string]bool, error) {
+	b, err := load(filepath.Join(root, layout.SpecFile))
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, p := range b.problems {
+		if p.Error != "" && len(p.Members) == 0 {
+			out[p.Error] = true
+		}
+	}
+	for _, e := range b.sharedErrors {
+		out[e.Error] = true
+	}
+	files, err := filepath.Glob(filepath.Join(root, layout.ErrsDir, "*.go"))
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range files {
+		if filepath.Base(f) == filepath.Base(layout.ErrsGoFile) {
+			continue // what the problems declared last time
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), f, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range file.Decls {
+			gd, ok := d.(*ast.GenDecl)
+			if !ok || gd.Tok != token.VAR {
+				continue
+			}
+			for _, s := range gd.Specs {
+				for _, n := range s.(*ast.ValueSpec).Names {
+					out[n.Name] = true
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+// HasConstraint reports whether the migrations of the Backend at root leave
+// a constraint or index of each name.
+func HasConstraint(root string) (func(name string) bool, error) {
+	schema, err := readSchema(filepath.Join(root, layout.MigrationsDir))
+	if err != nil {
+		return nil, err
+	}
+	return func(name string) bool { _, ok := schema[name]; return ok }, nil
 }

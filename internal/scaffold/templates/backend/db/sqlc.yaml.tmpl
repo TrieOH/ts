@@ -11,8 +11,9 @@ sql:
         emit_json_tags: true
         emit_pointers_for_null_types: true
         out: "internal/sqlc"
-        # Plain Go types instead of pgtype.*, so repos map rows to models
-        # field by field. "uuid" is the standard library's uuid package.
+        # Plain Go types instead of pgtype.*, the ones the models have. "uuid"
+        # is the standard library's uuid package. ts gen --fix adds the
+        # columns whose models have a type of their own.
         overrides:
           - { db_type: "uuid", nullable: false, go_type: { import: "uuid", type: "UUID" } }
           - { db_type: "uuid", nullable: true, go_type: { import: "uuid", type: "UUID", pointer: true } }
@@ -22,3 +23,12 @@ sql:
           - { db_type: "timestamptz", nullable: true, go_type: { import: "time", type: "Time", pointer: true } }
           - { db_type: "jsonb", nullable: false, go_type: { import: "encoding/json", type: "RawMessage" } }
           - { db_type: "jsonb", nullable: true, go_type: { import: "encoding/json", type: "RawMessage", pointer: true } }
+    # DB: the same queries with named errors and models, joining the context's
+    # transaction (ts help queries).
+    codegen:
+      - { plugin: "ts-db", out: "internal/sqlc" }
+
+plugins:
+  - name: "ts-db"
+    process: { cmd: "ts" }
+    env: ["PATH"]
