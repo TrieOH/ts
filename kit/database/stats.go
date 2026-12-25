@@ -140,7 +140,8 @@ type queryStats struct {
 	since                 time.Time
 }
 
-// readQueries reads the queries that took the most time. Only the statements
+// readQueries reads the Backend's queries that took the most time, without the
+// maintenance ones Neon runs in the same database. Only the statements
 // whose values Postgres replaces with $1: it keeps others as written, like
 // ALTER ROLE with its password.
 func readQueries(ctx context.Context, conn *pgx.Conn, db string) ([]queryStats, error) {
@@ -151,6 +152,7 @@ func readQueries(ctx context.Context, conn *pgx.Conn, db string) ([]queryStats, 
 		FROM pg_stat_statements s
 		JOIN pg_database d ON d.oid = s.dbid
 		WHERE d.datname = $1
+		AND s.userid = (SELECT oid FROM pg_roles WHERE rolname = current_user)
 		AND s.queryid IS NOT NULL
 		AND s.query ~* '^\s*(select|insert|update|delete|merge|with)\s'
 		ORDER BY s.total_exec_time DESC
