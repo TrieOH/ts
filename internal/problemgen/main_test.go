@@ -317,11 +317,6 @@ func TestRejects(t *testing.T) {
 			spec: spec,
 			want: "slug not-found is declared by both",
 		},
-		"detail without error": {
-			own:  problem("      x-problem: { slug: bad, status: 400, title: Bad, description: Bad., detail: why }\n"),
-			spec: spec,
-			want: "a detail belongs to a problem's error",
-		},
 		"error without detail": {
 			own:  problem("      x-problem: { slug: bad, status: 400, title: Bad, description: Bad., error: ErrBad }\n"),
 			spec: spec,
@@ -825,10 +820,6 @@ func TestConstraintsRejects(t *testing.T) {
 			own: strings.Replace(namedProblems, "        error: ErrAddSelf\n", "        error: ErrAddSelf\n        constraints: [uniq_member]\n", 1) +
 				"\nx-shared-errors:\n  validation:\n    ErrInvalidStatus:\n      detail: \"status must be one of: draft, open\"\n      constraints: [uniq_member]\n",
 			want: "constraint uniq_member is also declared by AddSelf",
-		},
-		"no error": {
-			own:  strings.Replace(namedProblems, "        error: ErrAddSelf\n", "        constraints: [uniq_member]\n", 1),
-			want: "x-problem needs an error",
 		},
 		"unknown key": {
 			own:  namedProblems + "\nx-shared-errors:\n  validation:\n    ErrInvalidStatus:\n      details: \"status must be one of: draft, open\"\n",

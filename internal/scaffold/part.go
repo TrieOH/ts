@@ -371,8 +371,12 @@ func (a *adder) sharedAuthProblems() error {
 	if readErr != nil {
 		return readErr
 	}
+	declared, readErr := readProblems(p)
+	if readErr != nil {
+		return readErr
+	}
 	for _, slug := range authSlugs {
-		if bytes.Contains(raw, []byte("slug: "+slug)) {
+		if _, ok := declared[slug]; ok {
 			return err // some but not all: not a shape to guess at
 		}
 	}

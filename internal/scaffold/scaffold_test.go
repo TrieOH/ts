@@ -97,11 +97,8 @@ func TestAddProblemAppendsToSchemasKeepingTheRest(t *testing.T) {
 
     WidgetNameTaken:
       x-problem:
-        slug: widget-name-taken
         status: 409
-        title: Widget Name Taken
         description: "Widget name taken."
-        error: ErrWidgetNameTaken
         constraints: [uniq_widget_name]
         detail: "the \"name\" is taken"
 `, 1)
@@ -119,7 +116,7 @@ func TestAddProblemMakesComponentsAndSchemas(t *testing.T) {
 		got := edit(t, src, func(f *yamlFile) error {
 			return f.addProblem(Problem{Slug: "gone", Status: 410, Detail: "it is gone"})
 		})
-		if !strings.Contains(got, "  schemas:\n") || !strings.Contains(got, "    Gone:\n      x-problem:\n        slug: gone\n") {
+		if !strings.Contains(got, "  schemas:\n") || !strings.Contains(got, "    Gone:\n      x-problem:\n        status: 410\n") {
 			t.Errorf("%s: got:\n%s", name, got)
 		}
 		_, err := parseYAML("x.yml", []byte(got))

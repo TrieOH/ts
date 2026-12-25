@@ -646,7 +646,7 @@ var (
 // checkSharedProblems checks that the repo's shared problems file declares
 // every shared problem the parts need.
 func checkSharedProblems(p string, auth bool) error {
-	raw, err := os.ReadFile(p) //nolint:gosec // the repo's shared problems
+	declared, err := readProblems(p)
 	if err != nil {
 		return err
 	}
@@ -656,7 +656,7 @@ func checkSharedProblems(p string, auth bool) error {
 	}
 	var missing []string
 	for _, slug := range want {
-		if !regexp.MustCompile(`(?m)^\s+slug:\s*` + regexp.QuoteMeta(slug) + `\s*$`).Match(raw) {
+		if _, ok := declared[slug]; !ok {
 			missing = append(missing, slug)
 		}
 	}

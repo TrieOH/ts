@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/TrieOH/ts/internal/layout"
+	"github.com/TrieOH/ts/internal/problemgen"
 
 	"gopkg.in/yaml.v3"
 )
@@ -148,6 +149,15 @@ func (info *Info) readFeature(name string, f *yamlFile) {
 	maps.Copy(info.Problems, problems(f.root))
 }
 
+// readProblems maps the slugs of the problems in a file to their statuses.
+func readProblems(path string) (map[string]int, error) {
+	f, err := readYAML(path)
+	if err != nil {
+		return nil, err
+	}
+	return problems(f.root), nil
+}
+
 // problems maps the slugs of a file's x-problem schemas to their statuses.
 func problems(root *yaml.Node) map[string]int {
 	out := map[string]int{}
@@ -158,15 +168,18 @@ func problems(root *yaml.Node) map[string]int {
 	}
 	for i := 1; i < len(schemas.Content); i += 2 {
 		p, _ := child(schemas.Content[i], "x-problem")
-		slug, _ := child(p, "slug")
-		status, _ := child(p, "status")
-		if slug != nil {
-			n := 0
-			if status != nil {
-				n, _ = strconv.Atoi(status.Value)
-			}
-			out[slug.Value] = n
+		if p == nil {
+			continue
 		}
+		slug, _, _ := problemgen.Names(schemas.Content[i-1].Value, false)
+		if own, _ := child(p, "slug"); own != nil {
+			slug = own.Value
+		}
+		n := 0
+		if status, _ := child(p, "status"); status != nil {
+			n, _ = strconv.Atoi(status.Value)
+		}
+		out[slug] = n
 	}
 	return out
 }
