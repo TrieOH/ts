@@ -13,6 +13,9 @@
 //	// @type []string                the JSON type, when Go's doesn't tell it
 //	// @format password              a hint no validate rule gives
 //
+// A string or number type with a Rules method (kit/validator.Ruled) brings its
+// own rules, and so do the ones of kit/values.
+//
 // Any other comment stays in Go, and so does a field with json:"-".
 package gomodel
 
@@ -38,6 +41,7 @@ type model struct {
 	spec   *ast.TypeSpec
 	doc    *ast.CommentGroup
 	values []string // an enum's, in the order of its constants
+	rules  string   // what its Rules method returns
 }
 
 // Read parses the package in dir. A dir with no Go files has no types.
@@ -47,7 +51,7 @@ func Read(dir string) (*Models, error) {
 	if err != nil {
 		return nil, err
 	}
-	values := map[string][]string{}
+	values, rules := map[string][]string{}, map[string]string{}
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
 			continue
@@ -57,8 +61,14 @@ func Read(dir string) (*Models, error) {
 			return nil, err
 		}
 		for _, d := range file.Decls {
-			if d, ok := d.(*ast.GenDecl); ok {
+			switch d := d.(type) {
+			case *ast.GenDecl:
 				m.read(d, values)
+			case *ast.FuncDecl:
+				err := m.rulesOf(d, rules)
+				if err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
@@ -67,7 +77,32 @@ func Read(dir string) (*Models, error) {
 			t.values = v
 		}
 	}
+	for name, r := range rules {
+		if t := m.types[name]; t != nil {
+			t.rules = r
+		}
+	}
 	return m, nil
+}
+
+// rulesOf keeps what a type's Rules method returns, by the type's name.
+func (m *Models) rulesOf(d *ast.FuncDecl, rules map[string]string) error {
+	if d.Recv == nil || d.Name.Name != "Rules" || d.Body == nil {
+		return nil
+	}
+	id, ok := d.Recv.List[0].Type.(*ast.Ident)
+	if !ok {
+		return fmt.Errorf("%s: declare Rules on the type, not on a pointer to it", m.at(d))
+	}
+	if len(d.Body.List) == 1 {
+		if ret, ok := d.Body.List[0].(*ast.ReturnStmt); ok && len(ret.Results) == 1 {
+			if lit, ok := ret.Results[0].(*ast.BasicLit); ok {
+				rules[id.Name], _ = strconv.Unquote(lit.Value) // the parser took it
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("%s: Rules of %s must only return a text, like return \"min=2\": ts reads it without running it", m.at(d), id.Name)
 }
 
 func (m *Models) read(d *ast.GenDecl, values map[string][]string) {

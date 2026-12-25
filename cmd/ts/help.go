@@ -140,6 +140,19 @@ Any other comment is private. In a request, a field is required when its tag
 says so, and also when it's no pointer and has no omitempty. Say required in
 the tag only if 0, false and "" are wrong too: the validator refuses them.
 
+A type can carry its own rules, so its fields only say required. The kit has
+values.Email, URL, Image, Password and Slug (kit/values). Declare the ones only
+this backend has in models/values.go:
+
+  type Handle string
+
+  func (h Handle) Normalize() Handle // optional, first: its one form
+  func (Handle) Rules() string { return "min=2,max=39" }
+  func (h Handle) Validate() error   // optional, last: what no rule can say
+
+ts gen reads Rules without running it, so it only returns a text. Keep a limit
+that means nothing elsewhere, like max=200, in the field's tag.
+
 A request body can be the input an operation takes. What comes from the path
 is json:"-", and the generated handler fills it by name:
 

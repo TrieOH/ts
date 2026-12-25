@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/TrieOH/ts/kit/validator"
 )
 
 // formats are the validate rules that are a schema's format. passwd is the
@@ -31,6 +33,8 @@ func (f *filler) rules(p schema, tag string) (required, optional bool) {
 			continue
 		}
 		switch key {
+		case "slug":
+			at.put("pattern", validator.SlugPattern)
 		case "required":
 			required = required || at.Node == p.Node
 		case "omitempty":

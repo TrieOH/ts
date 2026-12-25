@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TrieOH/ts/kit/values"
+
 	"gopkg.in/yaml.v3"
 )
 
@@ -128,6 +130,7 @@ func (f *filler) model(name string, a args, request bool) (schema, error) {
 	if len(t.values) > 0 {
 		s.put("enum", t.values)
 	}
+	f.rules(s, t.rules)
 	d.apply(s)
 	return s, nil
 }
@@ -260,7 +263,21 @@ var known = map[string]*yaml.Node{
 	"json.RawMessage": dict("type", "object", "additionalProperties", true),
 }
 
+// shared are the rules of the types every Backend has. All are texts.
+var shared = map[string]string{
+	"values.Email":    values.Email("").Rules(),
+	"values.URL":      values.URL("").Rules(),
+	"values.Image":    values.Image("").Rules(),
+	"values.Password": values.Password("").Rules(),
+	"values.Slug":     values.Slug("").Rules(),
+}
+
 func (f *filler) expr(t ast.Expr, a args, request bool) (schema, error) {
+	if rules, ok := shared[types.ExprString(t)]; ok {
+		s := jsonType("string")
+		f.rules(s, rules)
+		return s, nil
+	}
 	if k := known[types.ExprString(t)]; k != nil {
 		return clone(k), nil
 	}
