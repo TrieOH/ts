@@ -21,7 +21,21 @@ type Error struct{ Fields []fielderr.Field }
 func (e *Error) Error() string { return validationMessage(e.Fields) }
 
 // FieldList implements fielderr.Lister.
-func (e *Error) FieldList() []fielderr.Field { return e.Fields }
+func (e *Error) FieldList() []fielderr.Field {
+	if e == nil {
+		return nil
+	}
+	return e.Fields
+}
+
+// structs is v as a list of structs, if it is one or points to one.
+func structs(v any) (list reflect.Value, ok bool) {
+	list = reflect.ValueOf(v)
+	for list.Kind() == reflect.Pointer && !list.IsNil() {
+		list = list.Elem()
+	}
+	return list, list.Kind() == reflect.Slice && list.Type().Elem().Kind() == reflect.Struct
+}
 
 // Validate runs the shared validator against v — typically a strict-server
 // request body (or the whole RequestObject, since the validator dives into
@@ -32,13 +46,25 @@ func (e *Error) FieldList() []fielderr.Field { return e.Fields }
 //	if err := validator.Validate(request.Body); err != nil {
 //	    return nil, err
 //	}
+//
+// A list of structs is validated item by item: its fields are [0].name.
 func Validate(v any) error {
 	var fields []fielderr.Field
-	err := getValidator().Struct(v)
-	if err != nil {
-		fields = validationErrsToFields(err)
+	if list, ok := structs(v); ok {
+		for i := range list.Len() {
+			failed, _ := errors.AsType[*Error](Validate(list.Index(i).Addr().Interface()))
+			for _, f := range failed.FieldList() {
+				f.Field = fmt.Sprintf("[%d].%s", i, f.Field)
+				fields = append(fields, f)
+			}
+		}
+	} else {
+		err := getValidator().Struct(v)
+		if err != nil {
+			fields = validationErrsToFields(err)
+		}
+		fields = append(fields, enumFields(reflect.ValueOf(v), "")...)
 	}
-	fields = append(fields, enumFields(reflect.ValueOf(v), "")...)
 	if len(fields) > 0 {
 		return &Error{Fields: fields}
 	}
@@ -94,6 +120,10 @@ func enumFields(v reflect.Value, prefix string) []fielderr.Field {
 		}
 		f := v.Field(i)
 		if f.Kind() == reflect.Pointer && f.IsNil() {
+			continue
+		}
+		if own, ok := ownFields(name, f); ok {
+			out = append(out, own...)
 			continue
 		}
 		if e, ok := enumOf(f); ok {
@@ -240,6 +270,8 @@ var staticTagMessages = map[string]string{
 	"uuid":     "must be a valid UUID",
 	"uuid4":    "must be a valid UUIDv4",
 	"uuid7":    "must be a valid UUIDv7",
+	"http_url": "must be a web address, starting with http:// or https://",
+	"slug":     "must have 2 to 39 lowercase letters, digits, hyphens or underscores, and start and end with a letter or digit",
 	"numeric":  "must be a numeric value",
 	"alpha":    "must contain only letters",
 	"alphanum": "must contain only letters and numbers",

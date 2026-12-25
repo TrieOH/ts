@@ -2,6 +2,7 @@ package validator
 
 import (
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,11 @@ var (
 	globalValidator *validator.Validate
 	setupOnce       sync.Once
 )
+
+// SlugPattern is what the slug rule takes.
+const SlugPattern = `^[a-z0-9][a-z0-9_-]{0,37}[a-z0-9]$`
+
+var slugRe = regexp.MustCompile(SlugPattern)
 
 func getValidator() *validator.Validate {
 	setupOnce.Do(func() {
@@ -77,6 +83,11 @@ func SetupValidator() *validator.Validate {
 	})
 	if err != nil {
 		errx.Exit(err, "failed to register passwd validator")
+	}
+
+	err = v.RegisterValidation("slug", func(fl validator.FieldLevel) bool { return slugRe.MatchString(fl.Field().String()) })
+	if err != nil {
+		errx.Exit(err, "failed to register slug validator")
 	}
 
 	// A PATCH field's rules are about the value it was sent.

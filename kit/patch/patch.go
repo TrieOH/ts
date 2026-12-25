@@ -39,3 +39,15 @@ func (f Field[T]) Or(current *T) *T {
 	}
 	return f.Value
 }
+
+// Sent is a Field of any type.
+type Sent interface{ Any() any }
+
+// Any is the value the request sent, nil when it left the field out or sent
+// null.
+func (f Field[T]) Any() any {
+	if f.Value == nil {
+		return nil
+	}
+	return *f.Value
+}
