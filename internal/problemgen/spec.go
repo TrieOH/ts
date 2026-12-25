@@ -627,6 +627,10 @@ func (b *bundler) bundle() ([]byte, error) {
 			set(into, c.name, c.node)
 		}
 	}
+	err := b.expandMarkers()
+	if err != nil {
+		return nil, err
+	}
 	models, err := gomodel.Read(filepath.Join(filepath.Dir(b.specPath), layout.ModelsDir))
 	if err != nil {
 		return nil, err

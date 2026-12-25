@@ -55,6 +55,12 @@ An interface is for what is outside the backend, and lives next to the code that
 
 `ts help queries` has every annotation.
 
+## Markers
+
+`!body`, `!json`, `!list` and `!empty` are the short form of a request body or an answer in a `spec.yml`. `ts gen` replaces each with its OpenAPI block, so `api-spec.gen.yml` and everything made from it is plain OpenAPI. A normal block always works in their place. Any other marker, or one in the wrong spot, is refused.
+
+`ts help spec` has every one.
+
 ## Handlers
 
 gluegen calls the operation named after the `operationId`, and fills its parameters by name from the request. A parameter called `caller` is who is signed in: the generated handler reads it with the one `func(context.Context) (T, error)` of its type's package, on an operation whose `security` asks for someone.
