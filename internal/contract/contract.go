@@ -100,7 +100,10 @@ func read(spec []byte) (facts, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := reader{facts: facts{}, schemas: schemas(doc)}
+	r := reader{facts: facts{}, schemas: components(doc, "schemas"), parameters: components(doc, "parameters")}
+	if all, ok := doc["components"].(map[string]any); ok {
+		delete(all, "parameters") // each is read where a route uses it
+	}
 	for _, section := range []string{"paths", "components", "security"} {
 		r.add(section, doc[section])
 	}
@@ -112,12 +115,12 @@ func read(spec []byte) (facts, error) {
 type reader struct {
 	facts
 
-	schemas map[string]any
+	schemas, parameters map[string]any
 }
 
-func schemas(doc map[string]any) map[string]any {
-	components, _ := doc["components"].(map[string]any)
-	out, _ := components["schemas"].(map[string]any)
+func components(doc map[string]any, kind string) map[string]any {
+	all, _ := doc["components"].(map[string]any)
+	out, _ := all[kind].(map[string]any)
 	return out
 }
 
@@ -256,7 +259,11 @@ func (r reader) list(at string, items []any) {
 			flat = append(flat, fmt.Sprint(item))
 			continue
 		}
-		if ref, ok := m["$ref"].(string); ok && len(m) == 1 {
+		ref, _ := m["$ref"].(string)
+		if to, ok := r.parameters[strings.TrimPrefix(ref, "#/components/parameters/")].(map[string]any); ok {
+			m, ref = to, ""
+		}
+		if ref != "" && len(m) == 1 {
 			flat = append(flat, ref[strings.LastIndex(ref, "/")+1:])
 			continue
 		}
@@ -264,7 +271,7 @@ func (r reader) list(at string, items []any) {
 		if n, ok := m["name"].(string); ok {
 			key = n
 		}
-		r.add(at+sep+key, item)
+		r.add(at+sep+key, m)
 	}
 	slices.Sort(flat)
 	r.facts[at] = strings.Join(flat, ", ")
