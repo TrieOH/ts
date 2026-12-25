@@ -9,7 +9,23 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
+	"uuid"
+
+	"github.com/TrieOH/ts/kit/httpserver"
+
+	idx "github.com/TrieOH/TheTree/sdk/go/IdentityX"
 )
+
+func clientOf(t *testing.T, url string) *idx.Client {
+	t.Helper()
+	client, err := idx.NewClient(idx.Config{BaseURL: url, APIKey: "own-key", ProjectID: uuid.New()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	return client
+}
 
 func TestIntrospectReturnsTheIdentity(t *testing.T) {
 	var gotKey string
@@ -23,7 +39,7 @@ func TestIntrospectReturnsTheIdentity(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	hook := apiKeyAuth(srv.URL+"/", options{acceptAPIKeys: true, httpClient: srv.Client()})
+	hook := apiKeyAuth(clientOf(t, srv.URL+"/"), true)
 	ctx, err := hook(context.Background(), "key-1")
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +58,7 @@ func TestIntrospectRejectsAnInvalidKey(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	hook := apiKeyAuth(srv.URL, options{acceptAPIKeys: true, httpClient: srv.Client()})
+	hook := apiKeyAuth(clientOf(t, srv.URL), true)
 	_, err := hook(context.Background(), "bad")
 	if !errors.Is(err, ErrInvalidAPIKey) {
 		t.Fatalf("err = %v, want ErrInvalidAPIKey", err)
@@ -74,7 +90,7 @@ func TestIntrospectStatusMapping(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			hook := apiKeyAuth(srv.URL, options{acceptAPIKeys: true, httpClient: srv.Client()})
+			hook := apiKeyAuth(clientOf(t, srv.URL), true)
 			_, err := hook(context.Background(), "valid-key")
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("status %d: err = %v, want %v", tc.status, err, tc.want)
@@ -106,7 +122,7 @@ func TestIntrospectReusesTheConnectionAfterARejection(t *testing.T) {
 	srv.Start()
 	defer srv.Close()
 
-	hook := apiKeyAuth(srv.URL, options{acceptAPIKeys: true, httpClient: srv.Client()})
+	hook := apiKeyAuth(clientOf(t, srv.URL), true)
 	for range 3 {
 		_, err := hook(context.Background(), "bad")
 		if !errors.Is(err, ErrInvalidAPIKey) {
@@ -119,9 +135,57 @@ func TestIntrospectReusesTheConnectionAfterARejection(t *testing.T) {
 }
 
 func TestAPIKeysRefusedByDefault(t *testing.T) {
-	hook := apiKeyAuth("http://unused.invalid", options{})
+	hook := apiKeyAuth(clientOf(t, "http://unused.invalid"), false)
 	_, err := hook(context.Background(), "any")
 	if !errors.Is(err, ErrAPIKeysNotAccepted) {
 		t.Fatalf("err = %v, want ErrAPIKeysNotAccepted", err)
+	}
+}
+
+func TestLegalGuard(t *testing.T) {
+	refusal := errors.New("accept the terms")
+	person := func(due *time.Time) *idx.Identity {
+		return &idx.Identity{
+			Sub: idx.Subject{Type: idx.HumanActorType}, Cred: idx.Credential{Type: idx.TokenCredentialType}, LegalAcceptanceDue: due,
+		}
+	}
+	past, future := new(time.Now().Add(-time.Minute)), new(time.Now().Add(time.Hour))
+	service := person(past)
+	service.Sub.Type = idx.ServiceActorType
+
+	served := func(operation string, caller *idx.Identity) bool {
+		ran := false
+		chains := map[string][]func(http.Handler) http.Handler{"ListThings": nil, "CloseAccount": nil}
+		err := httpserver.AddGuards(chains, LegalGuard(refusal, "closeAccount"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var handler http.Handler = http.HandlerFunc(func(http.ResponseWriter, *http.Request) { ran = true })
+		for _, with := range chains[operation] {
+			handler = with(handler)
+		}
+		ctx := t.Context()
+		if caller != nil {
+			ctx = idx.WithIdentity(ctx, caller)
+		}
+		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil))
+		return ran
+	}
+
+	for name, c := range map[string]struct {
+		operation string
+		caller    *idx.Identity
+		want      bool
+	}{
+		"nobody signed in":     {"ListThings", nil, true},
+		"nothing to accept":    {"ListThings", person(nil), true},
+		"before the deadline":  {"ListThings", person(future), true},
+		"past it":              {"ListThings", person(past), false},
+		"past it, but leaving": {"CloseAccount", person(past), true},
+		"a service":            {"ListThings", service, true},
+	} {
+		if got := served(c.operation, c.caller); got != c.want {
+			t.Errorf("%s: served = %v, want %v", name, got, c.want)
+		}
 	}
 }
