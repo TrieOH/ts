@@ -174,6 +174,7 @@ func TestAgainst(t *testing.T) {
 	if len(got) > 0 {
 		t.Errorf("nothing changed, and got %v", got)
 	}
+	t.Setenv("GIT_DIR", filepath.Join(repo, ".git")) // as git runs a hook
 	write("models/todo.go", "package models\n\ntype Todo struct {\n\tTitle *string `json:\"name\"`\n}\n")
 	got, err = Against(t.Context(), root, "main")
 	if err != nil {
