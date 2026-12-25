@@ -201,3 +201,46 @@ func TestNilLogRecordsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// db is a Transactor whose transactions only mark the context.
+type db struct{}
+
+func (db) WithTx(ctx context.Context, fn func(context.Context) error) error { return fn(inTx(ctx)) }
+
+func TestChangeRecordsWhatHappened(t *testing.T) {
+	w := newWorld()
+	event := ""
+	err := w.log.Change(t.Context(), db{}, &event, func(context.Context) error {
+		event = "sale" // known only once it's made
+		return nil
+	})
+	if err != nil || len(w.wrote) != 1 || w.wrote[0].ID != "sale" || w.wrote[0].Failed {
+		t.Fatalf("a change: err = %v, wrote %v", err, w.wrote)
+	}
+
+	w = newWorld()
+	err = w.log.Change(t.Context(), db{}, &event, func(context.Context) error { return errDown })
+	if !errors.Is(err, errDown) || len(w.wrote) != 1 || !w.wrote[0].Failed {
+		t.Fatalf("a failed change: err = %v, wrote %v; want its error and a failed entry", err, w.wrote)
+	}
+
+	// The change goes through only with its entry.
+	w = newWorld()
+	w.insert = func(ctx context.Context) error {
+		if ctx.Value(database.TxKeyValue) != nil {
+			return errDown
+		}
+		return nil
+	}
+	err = w.log.Change(t.Context(), db{}, &event, func(context.Context) error { return nil })
+	if !errors.Is(err, errDown) || len(w.wrote) != 1 || !w.wrote[0].Failed {
+		t.Fatalf("an entry that can't be written: err = %v, wrote %v", err, w.wrote)
+	}
+
+	var none *audit.Log[string, entry]
+	ran := false
+	err = none.Change(t.Context(), db{}, &event, func(context.Context) error { ran = true; return nil })
+	if err != nil || !ran {
+		t.Fatalf("without a log: err = %v, ran = %v", err, ran)
+	}
+}

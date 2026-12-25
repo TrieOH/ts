@@ -2,6 +2,7 @@ package contract
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -190,5 +191,27 @@ func TestAgainst(t *testing.T) {
 	_, err = Against(t.Context(), root, "nope")
 	if err == nil || !strings.Contains(err.Error(), "no revision nope") {
 		t.Errorf("err = %v, want it to name the revision", err)
+	}
+}
+
+// Where a parameter is declared means nothing to clients.
+func TestCompareReadsAParameterWhereItIsUsed(t *testing.T) {
+	const route = "paths: { /todos: { get: { parameters: [%s] } } }\n"
+	const id = "{ name: id, in: query, schema: { type: %s } }"
+	shared := func(kind string) []byte {
+		return []byte(fmt.Sprintf(route, "{ $ref: '#/components/parameters/ID' }") + "components: { schemas: { A: {} }, parameters: { ID: " + fmt.Sprintf(id, kind) + " } }")
+	}
+	own := fmt.Appendf(nil, route+"components: { schemas: { A: {} } }", fmt.Sprintf(id, "string"))
+	for name, c := range map[string]struct {
+		before []byte
+		want   []string
+	}{
+		"the same": {shared("string"), nil},
+		"another":  {shared("integer"), []string{"~ GET /todos parameters id schema type: integer → string"}},
+	} {
+		got, err := Compare(c.before, own)
+		if err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("%s: %q, %v; want %q", name, got, err, c.want)
+		}
 	}
 }

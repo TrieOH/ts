@@ -483,8 +483,11 @@ func (f *flow) call(fn *ssa.Function, site *ssa.Call, index int) errValue {
 	return out
 }
 
-// kitCachePkg is the kit's in-memory cache.
-const kitCachePkg = "github.com/TrieOH/ts/kit/cache"
+// The kit's packages with a function that returns what the one it's given does.
+const (
+	kitCachePkg = "github.com/TrieOH/ts/kit/cache"
+	kitAuditPkg = "github.com/TrieOH/ts/kit/audit"
+)
 
 // stdlib models the calls of other modules that carry errors through: the
 // standard library's, and the kit's.
@@ -506,8 +509,7 @@ func (f *flow) stdlib(fn *ssa.Function, callee *ssa.Function, args []ssa.Value) 
 			}
 		}
 		return out, true
-	case kitCachePkg + ".Get":
-		// The cache's own error is its loader's.
+	case kitCachePkg + ".Get", kitAuditPkg + ".Change", databasePkg + ".InTx":
 		return f.callArg(fn, args[len(args)-1]), true
 	}
 	return nil, false

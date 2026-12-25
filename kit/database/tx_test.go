@@ -80,3 +80,20 @@ func TestWithTxRollbackKeepsTheConnectionOnAUsecaseError(t *testing.T) {
 		t.Fatalf("backend PID %d -> %d after a plain rollback", before, after)
 	}
 }
+
+func TestInTxGivesTheResultOnlyWhenItCommits(t *testing.T) {
+	db := database.TxDB(testdb.Postgres(t, ""))
+	got, err := db.InTx(t.Context(), func(ctx context.Context) (int, error) {
+		var n int
+		err := db.QueryRow(ctx, "SELECT 7").Scan(&n)
+		return n, err
+	})
+	if got != 7 || err != nil {
+		t.Fatalf("InTx = %d, %v; want 7", got, err)
+	}
+	failed := errors.New("failed")
+	got, err = db.InTx(t.Context(), func(context.Context) (int, error) { return 7, failed })
+	if got != 0 || !errors.Is(err, failed) {
+		t.Fatalf("InTx = %d, %v; want nothing and the error", got, err)
+	}
+}

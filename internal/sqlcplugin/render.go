@@ -37,6 +37,11 @@ func NewDB(pool *pgxpool.Pool) *DB {
 func (d *DB) WithTx(ctx context.Context, fn func(ctx context.Context) error) error {
 	return d.tx.WithTx(ctx, fn)
 }
+
+// InTx is WithTx for a fn that has a result. An error leaves none.
+func (d *DB) InTx[T any](ctx context.Context, fn func(ctx context.Context) (T, error)) (T, error) {
+	return d.tx.InTx(ctx, fn)
+}
 `
 
 type renderer struct {

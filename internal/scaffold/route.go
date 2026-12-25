@@ -364,9 +364,9 @@ func (f *yamlFile) declares(r Route) map[string]bool {
 	return out
 }
 
-// operation is the route's operation, its method key indented by in. A
-// path parameter api-spec.yml declares (shared) is referenced; any other is
-// a string, to be refined by hand.
+// operation is the route's operation, its method key indented by in. !path
+// stands for a path parameter api-spec.yml declares (shared) and for an _id;
+// any other without a type is a string, to be refined by hand.
 func operation(in int, r Route, method, op string, problems bool, local map[string]bool, shared map[string]string) []string {
 	at := func(depth int, s string) string { return strings.Repeat(" ", in+2*depth) + s }
 	ref := func(name string) string {
@@ -401,27 +401,7 @@ func operation(in int, r Route, method, op string, problems bool, local map[stri
 	if r.Cache {
 		lines = append(lines, at(1, "x-cache: shared"))
 	}
-	var params []string
-	byName := map[string]Param{}
-	for _, p := range r.Params {
-		byName[p.In+":"+p.Name] = p
-	}
-	for _, name := range PathParams(r.Path) {
-		p, ok := byName["path:"+name]
-		if !ok {
-			p = Param{Name: name, In: "path"}
-		}
-		params = append(params, parameter(at, ref, p, shared)...)
-	}
-	for _, p := range r.Params {
-		if p.In == "query" {
-			params = append(params, parameter(at, ref, p, shared)...)
-		}
-	}
-	if len(params) > 0 {
-		lines = append(lines, at(1, "parameters:"))
-		lines = append(lines, params...)
-	}
+	lines = append(lines, r.parameters(at, ref, shared)...)
 	if r.Body != "" {
 		lines = append(lines, at(1, "requestBody: !body "+r.Body))
 	}
@@ -432,6 +412,38 @@ func operation(in int, r Route, method, op string, problems bool, local map[stri
 	}
 	lines = append(lines, at(1, "responses:"))
 	return append(lines, r.responses(at, method)...)
+}
+
+// parameters is the operation's parameters, the path's first, at depth 1.
+func (r Route) parameters(at func(int, string) string, ref func(string) string, shared map[string]string) []string {
+	marked := false
+	var params []string
+	for _, name := range PathParams(r.Path) {
+		i := slices.IndexFunc(r.Params, func(p Param) bool { return p.In == "path" && p.Name == name })
+		_, declared := shared[name]
+		switch {
+		case i >= 0:
+			params = append(params, parameter(at, ref, r.Params[i], shared)...)
+		case declared || strings.HasSuffix(name, "_id"):
+			marked = true
+		default:
+			params = append(params, parameter(at, ref, Param{Name: name, In: "path"}, shared)...)
+		}
+	}
+	for _, p := range r.Params {
+		if p.In == "query" {
+			params = append(params, parameter(at, ref, p, shared)...)
+		}
+	}
+	switch {
+	case marked && len(params) == 0:
+		return []string{at(1, "parameters: !path")}
+	case marked:
+		return append([]string{at(1, "parameters:"), at(2, "- !path")}, params...)
+	case len(params) > 0:
+		return append([]string{at(1, "parameters:")}, params...)
+	}
+	return nil
 }
 
 // responses is what the operation answers when it succeeds, at depth 2.

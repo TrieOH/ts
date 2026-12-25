@@ -46,7 +46,7 @@ With problems off, a spec that lists `x-problems` or `x-before-handler` is refus
 
 Each query in `db/queries` becomes a method of `sqlc.DB`, a concrete type that an operation gets in its `Deps`. There is no repo and no `ports` package between them.
 
-- It runs in the transaction its context carries (`DB.WithTx`), or on the pool.
+- It runs in the transaction its context carries (`DB.WithTx`, or `DB.InTx` to give a result back), or on the pool.
 - It fails with a named error: the one of `-- @not_found` when no row matches, and the one of the violated constraint (its problem's `constraints`, or `-- @conflict constraint=ErrX`).
 - A table's whole row comes back as the model of the same name, `-- @returns` names another one.
 - `ts gen` refuses an annotation that names an error no problem declares, or a constraint no migration does.
@@ -57,7 +57,7 @@ An interface is for what is outside the backend, and lives next to the code that
 
 ## Markers
 
-`!body`, `!json`, `!list` and `!empty` are the short form of a request body or an answer in a `spec.yml`. `ts gen` replaces each with its OpenAPI block, so `api-spec.gen.yml` and everything made from it is plain OpenAPI. A normal block always works in their place. Any other marker, or one in the wrong spot, is refused.
+`!path`, `!body`, `!json`, `!list` and `!empty` are the short form of the URL's parameters, a request body or an answer in a `spec.yml`. `ts gen` replaces each with its OpenAPI block, so `api-spec.gen.yml` and everything made from it is plain OpenAPI. A normal block always works in their place. A parameter of the URL that nothing declares and no `!path` stands for is refused too, so none is ever added without a sign. Any other marker, or one in the wrong spot, is refused.
 
 `ts help spec` has every one.
 

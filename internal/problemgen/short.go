@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,9 +12,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// The markers are the short form of an operation's body and answers. Each
-// stands for one OpenAPI block, about the schema it names:
+// The markers are the short form of an operation's parameters, body and
+// answers. Each stands for one OpenAPI block:
 //
+//	parameters: !path  the path's own, like {task_id}
 //	requestBody: !body CreateTaskInput
 //	responses:
 //	  200: !list Task    { "items": [...] }
@@ -22,6 +24,7 @@ import (
 //
 // A route that needs anything else writes the block itself.
 const (
+	markPath  = "!path"
 	markBody  = "!body"
 	markJSON  = "!json"
 	markList  = "!list"
@@ -35,18 +38,121 @@ func (b *bundler) expandMarkers() error {
 	paths := get(b.root, "paths")
 	for i := 0; i < len(paths.Content); i += 2 {
 		item := paths.Content[i+1]
+		if shared := get(item, "parameters"); shared != nil {
+			err := stray(shared)
+			if err != nil {
+				problems = append(problems, fmt.Errorf("%s: %w", paths.Content[i].Value, err))
+			}
+		}
 		for j := 0; j < len(item.Content); j += 2 {
 			method, op := item.Content[j].Value, item.Content[j+1]
 			if !slices.Contains(methods, method) {
 				continue
 			}
-			err := b.expandOperation(op)
+			err := b.expandPath(paths.Content[i].Value, item, op)
+			if err == nil {
+				err = b.expandOperation(op)
+			}
 			if err != nil {
 				problems = append(problems, fmt.Errorf("%s %s: %w", strings.ToUpper(method), paths.Content[i].Value, err))
 			}
 		}
 	}
 	return errors.Join(problems...)
+}
+
+var pathParam = regexp.MustCompile(`\{(\w+)\}`)
+
+// expandPath puts the parameters of the URL that nobody declared in the place
+// of the operation's !path. An operation without the marker declares them all,
+// so none is ever there without a sign.
+func (b *bundler) expandPath(url string, item, op *yaml.Node) error {
+	params := get(op, "parameters")
+	if marker(params) == markPath {
+		*params = yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: []*yaml.Node{{Kind: params.Kind, Tag: markPath, Value: params.Value}}}
+	}
+	var missing []string
+	for _, m := range pathParam.FindAllStringSubmatch(url, -1) {
+		if !b.declares(params, m[1]) && !b.declares(get(item, "parameters"), m[1]) {
+			missing = append(missing, m[1])
+		}
+	}
+	at := -1
+	if params != nil {
+		at = slices.IndexFunc(params.Content, func(p *yaml.Node) bool { return marker(p) == markPath })
+	}
+	switch {
+	case at < 0 && len(missing) == 0:
+		return nil
+	case at < 0:
+		return fmt.Errorf("nothing declares {%s}: add parameters: %s", strings.Join(missing, "}, {"), markPath)
+	case params.Content[at].Kind != yaml.ScalarNode || params.Content[at].Value != "":
+		return fmt.Errorf("%s takes no name: it stands for every parameter of the path", markPath)
+	case len(missing) == 0:
+		return fmt.Errorf("%s has nothing to add: the path has no parameter that isn't declared", markPath)
+	}
+	blocks := make([]*yaml.Node, 0, len(missing))
+	for _, name := range missing {
+		block, err := b.pathParameter(url, name)
+		if err != nil {
+			return err
+		}
+		blocks = append(blocks, block)
+	}
+	params.Content = slices.Replace(params.Content, at, at+1, blocks...)
+	return nil
+}
+
+// declares reports whether params has the path parameter name, itself or by
+// reference.
+func (b *bundler) declares(params *yaml.Node, name string) bool {
+	return params != nil && slices.ContainsFunc(params.Content, func(p *yaml.Node) bool {
+		if r := get(p, "$ref"); r != nil {
+			p = get(get(get(b.root, "components"), "parameters"), r.Value[strings.LastIndex(r.Value, "/")+1:])
+		}
+		return isPathParameter(p, name)
+	})
+}
+
+func isPathParameter(p *yaml.Node, name string) bool {
+	n, in := get(p, "name"), get(p, "in")
+	return n != nil && n.Value == name && in != nil && in.Value == "path"
+}
+
+// pathParameter is the parameter of url that a spec declares with that name,
+// its own feature's first, or a UUID for an _id that none does.
+func (b *bundler) pathParameter(url, name string) (*yaml.Node, error) {
+	var found, own []string
+	components := get(b.root, "components")
+	if declared := get(components, "parameters"); declared != nil {
+		for i := 0; i < len(declared.Content); i += 2 {
+			if isPathParameter(declared.Content[i+1], name) {
+				found = append(found, declared.Content[i].Value)
+			}
+		}
+	}
+	for _, c := range b.components["parameters"] {
+		if slices.Contains(found, c.name) && get(get(b.files[c.file].root, "paths"), url) != nil {
+			own = append(own, c.name)
+		}
+	}
+	if len(own) > 0 {
+		found = own
+	}
+	switch {
+	case len(found) == 1:
+		return ref("parameters", found[0]), nil
+	case len(found) > 1:
+		return nil, fmt.Errorf("%s: %s all declare {%s}: reference the one it is", markPath, strings.Join(found, ", "), name)
+	case !strings.HasSuffix(name, "_id"):
+		return nil, fmt.Errorf("%s: no spec declares {%s}, and only an _id is a UUID on its own", markPath, name)
+	}
+	schema := ref("schemas", "UUID")
+	if get(get(components, "schemas"), "UUID") == nil {
+		schema = mapping("type", "string", "format", "uuid", "x-go-type", "uuid.UUID", "x-go-type-import", mapping("path", "uuid"))
+	}
+	what := strings.ReplaceAll(strings.TrimSuffix(name, "_id"), "_", " ")
+	return mapping("name", name, "in", "path", "required", true, "description", strings.ToUpper(what[:1])+what[1:]+" ID.", "schema", schema), nil
 }
 
 func (b *bundler) expandOperation(op *yaml.Node) error {
@@ -143,5 +249,5 @@ func stray(n *yaml.Node) error {
 }
 
 func misplaced(mark string) error {
-	return fmt.Errorf("%s means nothing here: use %s for requestBody, and %s, %s or %s for an answer", mark, markBody, markJSON, markList, markEmpty)
+	return fmt.Errorf("%s means nothing here: use %s for parameters, %s for requestBody, and %s, %s or %s for an answer", mark, markPath, markBody, markJSON, markList, markEmpty)
 }

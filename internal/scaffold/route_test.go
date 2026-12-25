@@ -90,13 +90,7 @@ func TestAddRouteWithANewPath(t *testing.T) {
       tags: [widgets]
       operationId: deleteWidget
       summary: Delete widget
-      parameters:
-        - $ref: '../../../api-spec.yml#/components/parameters/ShopID'
-        - name: widget_id
-          in: path
-          required: true
-          schema:
-            type: string
+      parameters: !path
       responses:
         204: !empty
 `, 1)
@@ -162,7 +156,7 @@ func TestAddRouteWithParamsSecurityAndAList(t *testing.T) {
         - apiKeyAuth: []
       x-scope: platform-only
       parameters:
-        - $ref: '../../../api-spec.yml#/components/parameters/ShopID'
+        - !path
         - name: widget_id
           in: path
           required: true
