@@ -71,8 +71,9 @@ func Module(cfg libconfig.Postgres, constraints database.ConstraintErrors, opts 
 				}
 			})
 			d.DB = pool
-			return func(context.Context) error {
+			return func(ctx context.Context) error {
 				stopCheck()
+				database.SaveStats(ctx, pool)
 				database.CloseDB(pool)
 				return nil
 			}, nil

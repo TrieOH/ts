@@ -11,6 +11,7 @@ import (
 	"github.com/TrieOH/ts/kit/telemetry"
 
 	"github.com/exaring/otelpgx"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
@@ -40,6 +41,10 @@ func tryConnect(ctx context.Context, conf Config, maxAttempts int) (*pgxpool.Poo
 		cfg.MaxConns = conf.MaxConns
 	}
 	cfg.ConnConfig.Tracer = otelpgx.NewTracer(otelpgx.WithSpanNameCtxFunc(queryName))
+	cfg.AfterRelease = func(*pgx.Conn) bool {
+		markUse()
+		return true
+	}
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

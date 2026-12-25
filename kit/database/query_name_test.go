@@ -19,3 +19,22 @@ func TestQueryName(t *testing.T) {
 		})
 	}
 }
+
+// TestSeenQueriesOf — a query is named from the text Postgres's statistics
+// keep: no comment, and values replaced with placeholders.
+func TestSeenQueriesOf(t *testing.T) {
+	var q queryNames
+	sql := "-- name: ListOpen :many\nSELECT id FROM t\nWHERE state = 'open' AND owner = $1\nLIMIT 10;\n"
+	name, body, ok := cutSQLCName(sql)
+	if !ok {
+		t.Fatal("no sqlc name found")
+	}
+	q.add(name, sql, body)
+
+	if got := q.of("SELECT id FROM t\nWHERE state = $2 AND owner = $1\nLIMIT $3"); got != "ListOpen" {
+		t.Errorf("of() = %q, want ListOpen", got)
+	}
+	if got := q.of("SELECT id FROM other LIMIT $1"); got != "" {
+		t.Errorf("of() = %q for a query never run, want none", got)
+	}
+}
