@@ -373,6 +373,18 @@ errors in errs/. Three scopes exist:
   problems.yml                         backend-wide problems
   internal/features/<f>/spec.yml       feature-local problems
 
+A problem's name says its slug, its title and its Go error, so write one of
+them only when it differs. This one is title-taken, Title Taken and
+ErrTitleTaken (with members, the typed error TitleTakenError):
+
+  TitleTaken:
+    x-problem:
+      status: 409
+      description: "Another task has this title."
+      detail: "a task with this title already exists; pick another one"
+
+The slug is part of the API: when you rename a problem, keep its old slug.
+
 Add a problem (or map a new error to a shared one) with ts add problem:
 
   ts add problem duplicate-title --status 409 --title "Duplicate title" \

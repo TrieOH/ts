@@ -390,6 +390,20 @@ func (b *bundler) declared(kind, name string, isProblem bool) bool {
 	return false
 }
 
+// published is an x-problem as clients get it in the bundle: with the slug and
+// title it may leave out, and without what is only Go's.
+func published(x *yaml.Node, slug, title string) *yaml.Node {
+	out := mapping("slug", slug)
+	rest := withoutKeys(x, "slug", "title", "error", "detail", "constraints")
+	for i := 0; i < len(rest.Content); i += 2 {
+		set(out, rest.Content[i].Value, rest.Content[i+1])
+		if rest.Content[i].Value == "status" {
+			set(out, "title", node(title))
+		}
+	}
+	return out
+}
+
 func parseProblem(name string, node, x *yaml.Node) (*problem, error) {
 	var meta struct {
 		Slug        string   `yaml:"slug"`
@@ -407,6 +421,16 @@ func parseProblem(name string, node, x *yaml.Node) (*problem, error) {
 	if get(x, "message") != nil {
 		return nil, fmt.Errorf("%s: x-problem's message is now detail, the problem member it fills", name)
 	}
+	slug, title, goErr := Names(name, get(node, "properties") != nil)
+	if meta.Slug == "" {
+		meta.Slug = slug
+	}
+	if meta.Title == "" {
+		meta.Title = title
+	}
+	if meta.Error == "" && (meta.Detail != "" || len(meta.Constraints) > 0) {
+		meta.Error = goErr // a detail is an error's text, so there is one
+	}
 	switch {
 	case !namePattern.MatchString(name):
 		return nil, fmt.Errorf("%s: a problem's name must be an exported Go identifier", name)
@@ -414,12 +438,8 @@ func parseProblem(name string, node, x *yaml.Node) (*problem, error) {
 		return nil, fmt.Errorf("%s: slug %q must be lowercase words joined by hyphens", name, meta.Slug)
 	case meta.Status < 400 || meta.Status > 599:
 		return nil, fmt.Errorf("%s: status %d is not a 4xx or 5xx", name, meta.Status)
-	case meta.Title == "":
-		return nil, fmt.Errorf("%s: x-problem needs a title", name)
 	case meta.Description == "":
 		return nil, fmt.Errorf("%s: x-problem needs a description", name)
-	case len(meta.Constraints) > 0 && meta.Error == "":
-		return nil, fmt.Errorf("%s: constraints name the error their violation surfaces as; x-problem needs an error", name)
 	}
 	p := &problem{
 		Name:        name,
@@ -430,7 +450,7 @@ func parseProblem(name string, node, x *yaml.Node) (*problem, error) {
 		Error:       meta.Error,
 		Detail:      oneLine(meta.Detail),
 		Constraints: meta.Constraints,
-		xProblem:    withoutKeys(x, "error", "detail", "constraints"),
+		xProblem:    published(x, meta.Slug, meta.Title),
 	}
 	for k := 0; k < len(node.Content); k += 2 {
 		switch key := node.Content[k].Value; key {
@@ -1062,8 +1082,6 @@ func oneOf(ps []*problem) *yaml.Node {
 // checkError checks a member-less problem's sentinel and its detail.
 func checkError(name, detail, title string) error {
 	switch {
-	case name == "" && detail != "":
-		return errors.New("a detail belongs to a problem's error; name one")
 	case name == "":
 		return nil
 	case !errorPattern.MatchString(name):

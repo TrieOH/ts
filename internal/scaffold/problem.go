@@ -130,11 +130,19 @@ func (f *yamlFile) addProblem(p Problem) error {
 	entry := []string{
 		at(0, name+":"),
 		at(1, "x-problem:"),
-		at(2, "slug: "+p.Slug),
-		at(2, "status: "+strconv.Itoa(p.Status)),
-		at(2, "title: "+title),
-		at(2, "description: "+quote(description)),
-		at(2, "error: "+errName),
+	}
+	// Only what the problem's name doesn't say already.
+	nameSlug, nameTitle, nameError := problemgen.Names(name, false)
+	if p.Slug != nameSlug {
+		entry = append(entry, at(2, "slug: "+p.Slug))
+	}
+	entry = append(entry, at(2, "status: "+strconv.Itoa(p.Status)))
+	if title != nameTitle {
+		entry = append(entry, at(2, "title: "+title))
+	}
+	entry = append(entry, at(2, "description: "+quote(description)))
+	if errName != nameError {
+		entry = append(entry, at(2, "error: "+errName))
 	}
 	if len(p.Constraints) > 0 {
 		entry = append(entry, at(2, "constraints: ["+strings.Join(p.Constraints, ", ")+"]"))
