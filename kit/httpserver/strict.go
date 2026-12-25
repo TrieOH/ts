@@ -166,23 +166,21 @@ func paramBindingError(err error) error {
 	return nil
 }
 
-// ValidateMiddleware returns a strict middleware that validates every
+// ValidateMiddleware returns a strict middleware that normalizes and validates every
 // request body before the handler runs. The generated request object's
 // Body field is validated against its `validate` struct tags; operations
 // without a body pass through. Validation errors are returned and flow
 // through the strict server's ResponseErrorHandlerFunc.
 //
-// Non-struct bodies (maps, slices, json.RawMessage, scalars — generated
-// from `type: object` with additionalProperties, `type: array`, or
-// free-form schemas) carry no `validate` tags, so there is nothing to
-// enforce: they pass through unvalidated. go-playground's Struct rejects
-// non-struct values outright, so validating them would 400 every such
-// request (e.g. provider webhook payloads like payssage's ReceiveWebhook,
-// or informd's bulk-edit endpoints).
+// A list of structs is validated item by item, like a bulk edit. Any other
+// body (maps, raw JSON, scalars) carries no `validate` tags, so it passes
+// through: go-playground's Struct rejects non-struct values outright, which
+// would 400 every provider webhook, for example.
 func ValidateMiddleware() StrictMiddlewareFunc {
 	return func(f StrictHandlerFunc, _ string) StrictHandlerFunc {
 		return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 			if body := bodyOf(request); body != nil && isStructish(body) {
+				validator.Normalize(body)
 				err := validator.Validate(body)
 				if err != nil {
 					return nil, err
@@ -193,12 +191,14 @@ func ValidateMiddleware() StrictMiddlewareFunc {
 	}
 }
 
-// isStructish reports whether v is a struct or a pointer to a struct — the
-// only shapes go-playground's Struct validator can validate. Maps, slices,
-// raw JSON and scalars have no fields with `validate` tags and are skipped.
+// isStructish reports whether v is a struct or a list of them, or a pointer to
+// one: the shapes validator.Validate takes.
 func isStructish(v any) bool {
 	t := reflect.TypeOf(v)
 	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t != nil && t.Kind() == reflect.Slice {
 		t = t.Elem()
 	}
 	return t != nil && t.Kind() == reflect.Struct

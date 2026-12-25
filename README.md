@@ -160,7 +160,7 @@ This repository holds two Go modules so backends don't pull generator dependenci
 | Module | Path | Purpose |
 | --- | --- | --- |
 | `github.com/TrieOH/ts` | `.` | The `ts` CLI (`cmd/ts`) and generators/scaffolding (`internal/`) |
-| `github.com/TrieOH/ts/kit` | `kit/` | Runtime packages imported by generated backends (`backend`, `httpserver`, `database`, `validator`, `authz`, `cache`, `config`, `jobs`, `email`, `patch`, `telemetry`) |
+| `github.com/TrieOH/ts/kit` | `kit/` | Runtime packages imported by generated backends (`backend`, `httpserver`, `database`, `validator`, `authz`, `cache`, `config`, `jobs`, `email`, `patch`, `telemetry`, `values`) |
 
 - The repo's `go.work` wires both modules together locally. Pass `--kit /path/to/ts/kit` to `ts new app` or `ts new backend` when testing unreleased kit changes.
 - Run unit tests with `go test ./...`, end-to-end smoke tests with `go test -tags smoke ./internal/smoke/`, and linter with `golangci-lint run`.
