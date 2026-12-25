@@ -11,12 +11,9 @@ package identityx
 import (
 	"context"
 	"crypto/subtle"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"strings"
 	"time"
 	"uuid"
 
@@ -29,10 +26,6 @@ import (
 
 // introspectTimeout bounds one API-key introspection call.
 const introspectTimeout = 15 * time.Second
-
-// maxDrain bounds how much of an unread introspection body is discarded to
-// keep the connection reusable.
-const maxDrain = 64 << 10
 
 // The authenticators' rejections. Every Backend's generated problems
 // answer them (ADR-0019): the auth middleware writes them through the
@@ -79,7 +72,6 @@ type options struct {
 	debug                bool
 	requireVerifiedEmail bool
 	acceptAPIKeys        bool
-	httpClient           *http.Client
 }
 
 // Debug turns on the SDK client's request logging: every request and
@@ -103,18 +95,13 @@ func AcceptAPIKeys() Option {
 	return func(o *options) { o.acceptAPIKeys = true }
 }
 
-// HTTPClient overrides the client used for introspection. Tests only.
-func HTTPClient(c *http.Client) Option {
-	return func(o *options) { o.httpClient = c }
-}
-
 // Module builds the IdentityX SDK client and fills Deps.IDX with it and the
 // auth primitives. It makes no call at boot: the JWKS is fetched on the first
 // token to verify. A boot-time fetch woke IdentityX on every cold start of a
 // consumer, and failed the boot whenever IdentityX was slower to start than
 // the fetch's timeout.
 func Module(cfg Config, opts ...Option) backend.Module {
-	o := options{httpClient: &http.Client{Timeout: introspectTimeout}}
+	var o options
 	for _, opt := range opts {
 		opt(&o)
 	}
@@ -127,7 +114,7 @@ func Module(cfg Config, opts ...Option) backend.Module {
 			}
 			d.IDX = &backend.IdentityX{
 				Client: client,
-				Auth:   primitives(client, cfg.URL, o),
+				Auth:   primitives(client, o),
 			}
 			d.KeyProject = ownKey(cfg)
 			return backend.NoClose, nil
@@ -146,10 +133,10 @@ func ownKey(cfg Config) httpserver.KeyProject {
 }
 
 // primitives builds the JWT / API key / either middlewares.
-func primitives(client *idx.Client, baseURL string, o options) httpserver.Primitives {
+func primitives(client *idx.Client, o options) httpserver.Primitives {
 	return httpserver.Authenticators{
 		JWT:    jwtAuth(client, o.requireVerifiedEmail),
-		APIKey: apiKeyAuth(baseURL, o),
+		APIKey: apiKeyAuth(client, o.acceptAPIKeys),
 	}.Primitives()
 }
 
@@ -164,24 +151,20 @@ func jwtAuth(client *idx.Client, requireVerified bool) func(context.Context, str
 		if requireVerified && claims.Sub.VerifiedAt == nil {
 			return ctx, ErrEmailNotVerified
 		}
-		return withCaller(ctx, &idx.Identity{
-			Sub:  idx.SubjectFromAccessSub(claims.Sub),
-			Cred: idx.Credential{Type: "token"},
-		}), nil
+		return withCaller(ctx, idx.IdentityFromClaims(claims)), nil
 	}
 }
 
 // apiKeyAuth refuses API keys, or introspects them when the Backend opted
 // in with AcceptAPIKeys.
-func apiKeyAuth(baseURL string, o options) func(context.Context, string) (context.Context, error) {
-	if !o.acceptAPIKeys {
+func apiKeyAuth(client *idx.Client, accept bool) func(context.Context, string) (context.Context, error) {
+	if !accept {
 		return func(ctx context.Context, _ string) (context.Context, error) {
 			return ctx, ErrAPIKeysNotAccepted
 		}
 	}
-	introspectURL := strings.TrimSuffix(baseURL, "/") + "/auth/introspect"
 	return func(ctx context.Context, rawKey string) (context.Context, error) {
-		ident, err := introspect(ctx, o.httpClient, introspectURL, rawKey)
+		ident, err := introspect(ctx, client, rawKey)
 		if err != nil {
 			return ctx, err
 		}
@@ -200,40 +183,44 @@ func withCaller(ctx context.Context, ident *idx.Identity) context.Context {
 	return idx.WithIdentity(ctx, ident)
 }
 
-// introspect asks IdentityX who owns rawKey. IdentityX answers with the
-// identity. Only 401 and 403 mean IdentityX rejected the key
-// (ErrInvalidAPIKey); any other non-2xx (5xx, 429, a cold-start timeout),
-// a transport failure or an unreadable answer is ErrIntrospectionFailed, so
-// an outage never tells a caller with a valid key that it was revoked.
-func introspect(ctx context.Context, client *http.Client, url, rawKey string) (*idx.Identity, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, fmt.Errorf("%w: build request: %w", ErrIntrospectionFailed, err)
-	}
-	req.Header.Set("X-API-KEY", rawKey)
-	resp, err := client.Do(req)
-	if err != nil {
+// introspect asks IdentityX who owns rawKey. Only 401 and 403 mean IdentityX
+// rejected the key (ErrInvalidAPIKey); any other failure (5xx, 429, a
+// cold-start timeout, an unreadable answer) is ErrIntrospectionFailed, so an
+// outage never tells a caller with a valid key that it was revoked.
+func introspect(ctx context.Context, client *idx.Client, rawKey string) (*idx.Identity, error) {
+	ctx, cancel := context.WithTimeout(ctx, introspectTimeout)
+	defer cancel()
+	ident, err := client.Tokens.IntrospectAPIKey(ctx, rawKey)
+	switch {
+	case idx.IsUnauthorized(err), idx.IsForbidden(err):
+		return nil, ErrInvalidAPIKey
+	case err != nil:
 		return nil, fmt.Errorf("%w: %w", ErrIntrospectionFailed, err)
 	}
-	defer func() {
-		// Drain what's left so the keep-alive connection is reused.
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrain))
-		_ = resp.Body.Close()
-	}()
-	switch {
-	case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden:
-		return nil, ErrInvalidAPIKey
-	case resp.StatusCode/100 != 2:
-		return nil, fmt.Errorf("%w: IdentityX answered %d", ErrIntrospectionFailed, resp.StatusCode)
+	return ident, nil
+}
+
+// LegalGuard refuses, with refusal, people who missed the deadline to accept
+// the project's terms or privacy policy (IdentityX's ADR-0031). It leaves the
+// except operations alone: whoever doesn't accept must still be able to take
+// their data and close their account. API keys and public routes pass.
+//
+// Someone who accepts has to refresh their session to get through. It doesn't
+// ask IdentityX, so it refuses people even while IdentityX's own enforcement
+// is off: add it behind a setting.
+func LegalGuard(refusal error, except ...string) httpserver.Guard {
+	return httpserver.Guard{
+		Name:   "legal guard",
+		Except: except,
+		With: func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ident, err := idx.RequireIdentity(r.Context())
+				if err == nil && ident.LegalAcceptanceOverdue(time.Now()) {
+					httpserver.WriteError(w, r, refusal)
+					return
+				}
+				next.ServeHTTP(w, r)
+			})
+		},
 	}
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("%w: read: %w", ErrIntrospectionFailed, err)
-	}
-	var identity idx.Identity
-	err = json.Unmarshal(body, &identity)
-	if err != nil {
-		return nil, fmt.Errorf("%w: decode: %w", ErrIntrospectionFailed, err)
-	}
-	return &identity, nil
 }
