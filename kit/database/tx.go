@@ -65,6 +65,21 @@ func (t *Tx) WithTx(ctx context.Context, fn func(ctx context.Context) error) (er
 	return nil
 }
 
+// InTx is WithTx for a fn that has a result. An error leaves none.
+func (t *Tx) InTx[T any](ctx context.Context, fn func(ctx context.Context) (T, error)) (T, error) {
+	var out T
+	err := t.WithTx(ctx, func(ctx context.Context) error {
+		var err error
+		out, err = fn(ctx)
+		return err
+	})
+	if err != nil {
+		var none T
+		return none, err
+	}
+	return out, nil
+}
+
 // rollbackTimeout bounds a rollback that runs after the caller's context
 // is gone.
 const rollbackTimeout = 5 * time.Second

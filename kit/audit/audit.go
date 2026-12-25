@@ -2,10 +2,12 @@
 // entry reaches the database, and which values it may keep. The Backend says
 // what an event and an entry are, who is acting, and which fields it allows.
 //
-// There are two ways in:
+// There are three ways in:
 //
+//   - Change, which makes a change and records it, whether it goes through or
+//     not. Use it for every important action.
 //   - Record, inside the transaction of the change it describes. Both commit
-//     or neither does. Use it for every important action that succeeded.
+//     or neither does. Use it when Change doesn't fit, like for one of several changes.
 //   - Observe, after the fact, for everything else: routine events, and
 //     attempts that failed (FailedIf). It never fails the caller.
 package audit
@@ -69,6 +71,26 @@ func (l *Log[Event, Entry]) Record(ctx context.Context, event Event) error {
 		return fmt.Errorf("record audit entry %s: %w", entry.LogValue(), err)
 	}
 	return nil
+}
+
+// Transactor opens transactions: a Backend's sqlc.DB.
+type Transactor interface {
+	WithTx(ctx context.Context, fn func(ctx context.Context) error) error
+}
+
+// Change runs do and records event, in one transaction. When that fails,
+// nothing changes and the event is observed as failed. do can still fill the
+// event in, with the id of what it made.
+func (l *Log[Event, Entry]) Change(ctx context.Context, db Transactor, event *Event, do func(ctx context.Context) error) error {
+	err := db.WithTx(ctx, func(ctx context.Context) error {
+		err := do(ctx)
+		if err != nil {
+			return err
+		}
+		return l.Record(ctx, *event)
+	})
+	l.FailedIf(ctx, err, *event)
+	return err
 }
 
 // FailedIf observes an attempt that didn't go through, when there is an err.
