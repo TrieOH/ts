@@ -184,6 +184,7 @@ SELECT title FROM todos;
 		"none affected is a miss when it says so":     `func (d *DB) DeleteTodo(ctx context.Context, id uuid.UUID) error { n, err := d.q.DeleteTodo(ctx, id) return database.NoneAffected(n, err, errs.ErrTodoNotFound) }`,
 		"and a count when it doesn't":                 `func (d *DB) PurgeTodos(ctx context.Context) (int64, error)`,
 		"the DB opens transactions":                   `func (d *DB) WithTx(ctx context.Context, fn func(ctx context.Context) error) error { return d.tx.WithTx(ctx, fn) }`,
+		"and gives back what they make":               `func (d *DB) InTx[T any](ctx context.Context, fn func(ctx context.Context) (T, error)) (T, error) { return d.tx.InTx(ctx, fn) }`,
 		"a list is never nil":                         `return append([]string{}, rows...), nil`,
 	} {
 		if !strings.Contains(got, want) {
