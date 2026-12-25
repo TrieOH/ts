@@ -131,7 +131,7 @@ ts gen writes the rest of it from the Go type:
   validate:"min=1,max=9" its limits; email, url, passwd, oneof=a b and the
                          like are its format or values
   // @ text              the description clients read, above a type or field
-  // @example Buy milk   an example
+  example:"Buy milk"     an example
   // @type []string      the JSON type, when Go's doesn't tell it
                          (json.RawMessage is an object without it)
   // @format password    a hint that no validate rule gives
@@ -366,11 +366,20 @@ Example (internal/features/tasks/spec.yml):
         x-before-handler:
           scopes: [tasks:read]
         responses:
-          "200":
-            content:
-              application/json:
-                schema:
-                  $ref: "#/components/schemas/Task"
+          200: !json Task
+
+A body or an answer is one of four markers, and ts gen writes the OpenAPI
+block it stands for:
+
+  requestBody: !body CreateTaskInput   JSON, required
+  responses:
+    201: !json Task                    that schema
+    200: !list Task                    { "items": [...] }
+    204: !empty                        nothing
+
+The name is a schema's, from any of the backend's specs. An answer's
+description is the operation's summary. A route that needs more, like a CSV or
+its own description, writes the normal block for that part, next to the others.
 
 Use ts add route to add operations, then ts gen to bundle api-spec.gen.yml
 and regenerate handlers.`,

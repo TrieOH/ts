@@ -189,6 +189,9 @@ func (f *filler) field(field *ast.Field, validate string, a args, request bool) 
 	if err != nil {
 		return property{}, err
 	}
+	if example := tagOf(field).Get("example"); example != "" {
+		d.example = example
+	}
 	t, null := field.Type, false
 	if star, ok := t.(*ast.StarExpr); ok {
 		t, null = star.X, true

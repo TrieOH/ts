@@ -6,10 +6,10 @@
 //	    Project: { x-go-type: models.Project }
 //
 // Fill completes it from the struct: the fields and their JSON names, the
-// rules of their validate tags, and what their comments say to clients:
+// rules of their validate tags, their example tags, and what their comments
+// say to clients:
 //
 //	// @ An IdentityX workspace.     the description, on a type or a field
-//	// @example payssage             an example
 //	// @type []string                the JSON type, when Go's doesn't tell it
 //	// @format password              a hint no validate rule gives
 //
@@ -167,10 +167,12 @@ func (m *Models) doc(c *ast.CommentGroup) (doc, error) {
 			continue
 		}
 		key, arg, _ := strings.Cut(line, " ")
+		// example is the old way to write the example tag. ts contract still reads it
+		// in older revisions.
 		into := map[string]*string{"example": &d.example, "type": &d.typ, "format": &d.format}[key]
 		switch {
 		case into == nil:
-			return d, fmt.Errorf("%s: // @%s means nothing: use @example, @type or @format, or \"// @ text\" for what clients read (a rule goes in the validate tag)", m.at(l), key)
+			return d, fmt.Errorf("%s: // @%s means nothing: use @type or @format, an example:\"...\" tag, or \"// @ text\" for what clients read (a rule goes in the validate tag)", m.at(l), key)
 		case arg == "":
 			return d, fmt.Errorf("%s: // @%s needs a value", m.at(l), key)
 		case key == "type" && !slices.Contains(jsonTypes, strings.TrimPrefix(arg, "[]")):

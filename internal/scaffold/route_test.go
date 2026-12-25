@@ -69,20 +69,10 @@ func TestAddRouteToAnExistingPath(t *testing.T) {
       tags: [widgets]
       operationId: createWidget
       summary: Create widget
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Widget'
+      requestBody: !body Widget
       x-problems: [not-implemented]
       responses:
-        '201':
-          description: Create widget
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Widget'
+        201: !json Widget
 `, 1)
 	if got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
@@ -108,8 +98,7 @@ func TestAddRouteWithANewPath(t *testing.T) {
           schema:
             type: string
       responses:
-        '204':
-          description: Done
+        204: !empty
 `, 1)
 	if got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
@@ -204,18 +193,7 @@ func TestAddRouteWithParamsSecurityAndAList(t *testing.T) {
               path: example.com/slug
       x-problems: [not-implemented]
       responses:
-        '200':
-          description: List parts
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [items]
-                properties:
-                  items:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/Widget'
+        200: !list Widget
 `
 	if !strings.Contains(got, want) {
 		t.Errorf("got:\n%s\nwant it to contain:\n%s", got, want)

@@ -423,14 +423,7 @@ func operation(in int, r Route, method, op string, problems bool, local map[stri
 		lines = append(lines, params...)
 	}
 	if r.Body != "" {
-		lines = append(lines,
-			at(1, "requestBody:"),
-			at(2, "required: true"),
-			at(2, "content:"),
-			at(3, "application/json:"),
-			at(4, "schema:"),
-			at(5, ref(r.Body)),
-		)
+		lines = append(lines, at(1, "requestBody: !body "+r.Body))
 	}
 	if problems {
 		// The stub answers not-implemented; once the operation is written,
@@ -438,50 +431,27 @@ func operation(in int, r Route, method, op string, problems bool, local map[stri
 		lines = append(lines, at(1, "x-problems: [not-implemented]"))
 	}
 	lines = append(lines, at(1, "responses:"))
-	return append(lines, r.responses(at, ref, method, op)...)
+	return append(lines, r.responses(at, method)...)
 }
 
 // responses is what the operation answers when it succeeds, at depth 2.
-func (r Route) responses(at func(int, string) string, ref func(string) string, method, op string) []string {
-	var lines []string
-	switch r.Response {
-	case "":
-		status := 204
-		if r.Status != 0 {
-			status = r.Status
-		}
-		lines = append(lines, at(2, "'"+strconv.Itoa(status)+"':"), at(3, "description: Done"))
-	default:
-		status := 200
+func (r Route) responses(at func(int, string) string, method string) []string {
+	status, answer := 204, "!empty"
+	if r.Response != "" {
+		status, answer = 200, "!json "+r.Response
 		if method == "post" {
 			status = 201
 		}
-		if r.Status != 0 {
-			status = r.Status
-		}
-		lines = append(lines,
-			at(2, "'"+strconv.Itoa(status)+"':"),
-			at(3, "description: "+summary(op)),
-			at(3, "content:"),
-			at(4, "application/json:"),
-			at(5, "schema:"),
-		)
 		if r.List {
-			lines = append(lines,
-				at(6, "type: object"),
-				at(6, "required: [items]"),
-				at(6, "properties:"),
-				at(7, "items:"),
-				at(8, "type: array"),
-				at(8, "items:"),
-				at(9, ref(r.Response)),
-			)
-		} else {
-			lines = append(lines, at(6, ref(r.Response)))
+			answer = "!list " + r.Response
 		}
-		if r.Optional {
-			lines = append(lines, at(2, "'204':"), at(3, "description: Nothing to return"))
-		}
+	}
+	if r.Status != 0 {
+		status = r.Status
+	}
+	lines := []string{at(2, strconv.Itoa(status)+": "+answer)}
+	if r.Response != "" && r.Optional {
+		lines = append(lines, at(2, "204: !empty"))
 	}
 	return lines
 }
