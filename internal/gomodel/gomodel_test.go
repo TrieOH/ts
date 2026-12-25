@@ -58,8 +58,7 @@ type Widget struct {
 	ID uuid.UUID ` + "`json:\"id\"`" + `
 	// private
 	// @ What it's called.
-	// @example lamp
-	Name    string     ` + "`json:\"name\"`" + `
+	Name    string     ` + "`json:\"name\" example:\"lamp\"`" + `
 	SoldAt  *time.Time ` + "`json:\"sold_at\"`" + `
 	Note    *string    ` + "`json:\"note,omitempty\"`" + `
 	Cents   int64      ` + "`json:\"cents\"`" + `
