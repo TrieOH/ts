@@ -378,8 +378,9 @@ writes the OpenAPI block it stands for:
 
   parameters: !path                    every {name} of the URL that isn't
                                        declared next to it: the parameter a
-                                       spec declares with that name, or a
-                                       UUID for a {..._id}
+                                       spec declares with that name (this
+                                       feature's first), or a UUID for a
+                                       {..._id}
   requestBody: !body CreateTaskInput   JSON, required
   responses:
     201: !json Task                    that schema

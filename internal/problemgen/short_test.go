@@ -1,6 +1,7 @@
 package problemgen
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -177,5 +178,31 @@ func TestPathMarkerRefused(t *testing.T) {
 				t.Errorf("err = %v, want %q", err, c.want)
 			}
 		})
+	}
+}
+
+// Two features can name different parameters alike.
+func TestPathMarkerTakesItsOwnFeaturesParameter(t *testing.T) {
+	specPath := fixture(t, ownProblems, featureRoot)
+	kind := func(name, typ string) string {
+		return "paths:\n  /" + name + "/{kind}:\n    get: { operationId: " + name + ", parameters: !path , responses: { 204: !empty } }\n" +
+			"components: { parameters: { " + name + ": { name: kind, in: path, required: true, schema: { type: " + typ + " } } } }\n"
+	}
+	writeFeature(t, specPath, kind("Pay", "string"))
+	other := filepath.Join(filepath.Dir(specPath), "internal/features/other/spec.yml")
+	err := os.MkdirAll(filepath.Dir(other), 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = os.WriteFile(other, []byte(kind("Other", "integer")), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundled, _ := generate(t, specPath)
+	for url, want := range map[string]string{"/Pay/{kind}": "Pay", "/Other/{kind}": "Other"} {
+		params, _ := dig(t, bundled, "paths", url, "get", "parameters").([]any)
+		if len(params) != 1 || !reflect.DeepEqual(params[0], map[string]any{"$ref": "#/components/parameters/" + want}) {
+			t.Errorf("%s has %v, want %s", url, params, want)
+		}
 	}
 }

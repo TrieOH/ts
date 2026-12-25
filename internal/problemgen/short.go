@@ -93,7 +93,7 @@ func (b *bundler) expandPath(url string, item, op *yaml.Node) error {
 	}
 	blocks := make([]*yaml.Node, 0, len(missing))
 	for _, name := range missing {
-		block, err := b.pathParameter(name)
+		block, err := b.pathParameter(url, name)
 		if err != nil {
 			return err
 		}
@@ -119,10 +119,10 @@ func isPathParameter(p *yaml.Node, name string) bool {
 	return n != nil && n.Value == name && in != nil && in.Value == "path"
 }
 
-// pathParameter is the parameter a spec declares with that name, or a UUID
-// for an _id that none does.
-func (b *bundler) pathParameter(name string) (*yaml.Node, error) {
-	var found []string
+// pathParameter is the parameter of url that a spec declares with that name,
+// its own feature's first, or a UUID for an _id that none does.
+func (b *bundler) pathParameter(url, name string) (*yaml.Node, error) {
+	var found, own []string
 	components := get(b.root, "components")
 	if declared := get(components, "parameters"); declared != nil {
 		for i := 0; i < len(declared.Content); i += 2 {
@@ -130,6 +130,14 @@ func (b *bundler) pathParameter(name string) (*yaml.Node, error) {
 				found = append(found, declared.Content[i].Value)
 			}
 		}
+	}
+	for _, c := range b.components["parameters"] {
+		if slices.Contains(found, c.name) && get(get(b.files[c.file].root, "paths"), url) != nil {
+			own = append(own, c.name)
+		}
+	}
+	if len(own) > 0 {
+		found = own
 	}
 	switch {
 	case len(found) == 1:
