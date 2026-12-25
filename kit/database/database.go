@@ -39,7 +39,7 @@ func tryConnect(ctx context.Context, conf Config, maxAttempts int) (*pgxpool.Poo
 	if conf.MaxConns > 0 {
 		cfg.MaxConns = conf.MaxConns
 	}
-	cfg.ConnConfig.Tracer = otelpgx.NewTracer()
+	cfg.ConnConfig.Tracer = otelpgx.NewTracer(otelpgx.WithSpanNameCtxFunc(queryName))
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
