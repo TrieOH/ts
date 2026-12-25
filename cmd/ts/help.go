@@ -234,6 +234,10 @@ one. The DB opens it, and an error rolls it back:
 
   err := o.DB.WithTx(ctx, func(ctx context.Context) error { ... })
 
+InTx does the same for a function that has a result:
+
+  todo, err := o.DB.InTx(ctx, func(ctx context.Context) (*models.Todo, error) { ... })
+
 The -- name: line must start at column 1, or sqlc doesn't see it (ts gen
 says which line).
 
@@ -362,22 +366,30 @@ Example (internal/features/tasks/spec.yml):
     /tasks/{task_id}:
       get:
         operationId: getTask
+        parameters: !path
         x-problems: [not-found]
         x-before-handler:
           scopes: [tasks:read]
         responses:
           200: !json Task
 
-A body or an answer is one of four markers, and ts gen writes the OpenAPI
-block it stands for:
+The URL's parameters, a body and an answer each have a marker, and ts gen
+writes the OpenAPI block it stands for:
 
+  parameters: !path                    every {name} of the URL that isn't
+                                       declared next to it: the parameter a
+                                       spec declares with that name, or a
+                                       UUID for a {..._id}
   requestBody: !body CreateTaskInput   JSON, required
   responses:
     201: !json Task                    that schema
     200: !list Task                    { "items": [...] }
     204: !empty                        nothing
 
-The name is a schema's, from any of the backend's specs. An answer's
+Next to other parameters, !path is an item of the list: - !path. ts gen
+refuses a {name} that nothing declares and no !path stands for.
+
+The name after a marker is a schema's, from any of the backend's specs. An answer's
 description is the operation's summary. A route that needs more, like a CSV or
 its own description, writes the normal block for that part, next to the others.
 
