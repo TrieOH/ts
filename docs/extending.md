@@ -2,7 +2,7 @@
 
 `ts` defines a contract, builds what its users need today, and documents the rest. This page is the rest.
 
-**Nothing on this page exists.** It isn't a plan either. It says which queues and databases were considered, and what each would take, so whoever adds one doesn't start from zero. Adding one needs an app that really uses it.
+**Nothing on this page exists.** It isn't a plan either. It says which queues, caches and databases were considered, and what each would take, so whoever adds one doesn't start from zero. Adding one needs an app that really uses it.
 
 Something counts as swappable only when two real versions of it pass the same tests.
 
@@ -18,6 +18,16 @@ Something counts as swappable only when two real versions of it pass the same te
 | Redis | You already run it | Needs a library on top for retries and delays |
 
 A new queue has to run a job at least once, wait before running it again, and pass the same tests as the others.
+
+## Caches
+
+`kit/cache` keeps values in the memory of each process, over [Otter](https://github.com/maypok86/otter).
+
+| Cache | Why pick it | Good to know |
+| --- | --- | --- |
+| Redis | Several copies of a backend must share what they cache | Every read becomes a network call, and values have to be turned into bytes and back |
+
+Without it, each copy has its own cache, and sees another copy's change when the entry expires.
 
 ## Databases
 
