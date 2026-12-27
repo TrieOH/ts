@@ -23,7 +23,7 @@ There is no manifest. A backend is the folder that holds `api-spec.yml`; the too
 | `db/migrations`, `db/queries` | You: the schema and the queries. Their presence turns the db part on. |
 | `sqlc.yaml` | You: sqlc's config, needed with `db/`. `ts gen` runs `sqlc generate` with it (sqlc must be on `PATH`). |
 | `gen/db` | Generated: sqlc's `Queries`, and `db.gen.go`, the `DB` that ts's sqlc plugin writes over them (`ts sqlc-plugin`). |
-| `internal/cachetags` | You: the names of what the edge-cached reads hold, for `x-cache-tags` and `x-cache-purge`. |
+| `gen/cachetags` | Generated (gluegen): a function or a constant for each name in `x-cache-tags` and `x-cache-purge`. |
 | `cloudflare/` | You: the Worker in front of the container. Its presence turns the cloudflare part on, and problemgen writes `cloudflare/src/routes.ts` (committed). |
 
 Everything generated is in `gen/`, which is never committed and never edited. `routes.ts` is the one exception: it belongs to the Worker, and is committed. `ts gen` deletes what versions before `gen/` left elsewhere.
@@ -64,7 +64,7 @@ An interface is for what is outside the backend, and lives next to the code that
 
 gluegen calls the operation named after the `operationId`, and fills its parameters by name from the request. A parameter called `caller` is who is signed in: the generated handler reads it with the one `func(context.Context) (T, error)` of its type's package, on an operation whose `security` asks for someone.
 
-`x-cache-tags: [Todo(res.id), Todos]` names what a cached response holds and `x-cache-purge` what a write changed, with the names of `internal/cachetags`. Each argument is an input of the request or a field of the result, and an entry with several goes in quotes: `"Page(list_id, res.kind)"`.
+`x-cache-tags: [Todo(res.id), Todos]` names what a cached response holds and `x-cache-purge` what a write changed. `ts gen` writes the names to `gen/cachetags`, for code that needs one, and refuses a purge that no read has. Each argument is an input of the request, a field of the result or a word in quotes, and an entry with several goes in quotes: `"Page(list_id, res.kind)"`.
 
 ## Dead code
 

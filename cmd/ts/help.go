@@ -357,7 +357,7 @@ Key extensions:
                        (see ts help models)
   x-problems           problem slugs this operation can return (checked by ts gen)
   x-before-handler     auth scopes required before the handler runs
-  x-cache-tags         what a cached response holds, by internal/cachetags name
+  x-cache-tags         what a cached response holds, by a name you choose
   x-cache-purge        what a write changed: [Task(res.id), Tasks]
                        (Name, Name(input) or Name(res.field), and with
                        several arguments, in quotes: "Name(a, res.b)")

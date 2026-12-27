@@ -42,9 +42,10 @@ const (
 )
 
 type state struct {
-	shared bool
-	tags   []string
-	purge  []string
+	shared  bool
+	private bool
+	tags    []string
+	purge   []string
 }
 
 type stateKey struct{}
@@ -113,7 +114,7 @@ func (w *writer) apply(code int) {
 	w.written = true
 	h := w.Header()
 	if h.Get("Cache-Control") == "" {
-		if w.state.shared && code == http.StatusOK {
+		if w.state.shared && !w.state.private && code == http.StatusOK {
 			h.Set("Cache-Control", SharedClient)
 			h.Set("CDN-Cache-Control", SharedEdge)
 			if len(w.state.tags) > 0 {

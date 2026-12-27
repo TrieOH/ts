@@ -40,9 +40,9 @@ func typeOf(t *testing.T, p *types.Package, name string) types.Type { //nolint:i
 	return obj.Type()
 }
 
-func newGen(cachetags *types.Package, srcs ...*source) *gen {
+func newGen(srcs ...*source) *gen {
 	feature := &packages.Package{Types: types.NewPackage("todo/internal/features/todos", "todos")}
-	return &gen{w: &world{cachetags: cachetags}, fp: &featPkg{pkg: feature}, srcs: srcs, imps: map[string]string{}}
+	return &gen{w: &world{module: "todo"}, fp: &featPkg{pkg: feature}, srcs: srcs, imps: map[string]string{}}
 }
 
 const identities = `package idx
@@ -66,7 +66,7 @@ func TestCaller(t *testing.T) {
 	idx := checked(t, "example.com/idx", identities)
 	identity := types.NewPointer(typeOf(t, idx, "Identity"))
 
-	g := newGen(nil)
+	g := newGen()
 	got, err := g.caller(identity, true)
 	if err != nil || got != "idx.RequireIdentity(ctx)" {
 		t.Fatalf("caller = %q (%v), want idx.RequireIdentity(ctx)", got, err)
@@ -86,37 +86,28 @@ func TestCaller(t *testing.T) {
 		"two ways to read it":  {typeOf(t, idx, "Twice"), true, "several ways to read the caller: One, Two"},
 		"a value, not pointer": {typeOf(t, idx, "Identity"), true, "has no func"},
 	} {
-		_, err := newGen(nil).caller(tc.typ, tc.secured)
+		_, err := newGen().caller(tc.typ, tc.secured)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want %q", name, err, tc.want)
 		}
 	}
 }
 
-const tags = `package cachetags
-
-const Todos = "todos"
-
-func Todo(id int) string { return "" }
-func Pair(a, b int) string { return "" }
-`
-
 func TestCacheTags(t *testing.T) {
-	pkg := checked(t, "todo/internal/cachetags", tags)
-	models := checked(t, "todo/models", "package models\n\ntype Todo struct {\n\tID int\n\tListID int\n\tTitle string\n}\n")
+	models := checked(t, "todo/models", "package models\n\ntype Todo struct {\n\tID int\n\tListID [16]byte\n\tOwner *string\n\tDone bool\n}\n")
 	result := types.NewPointer(typeOf(t, models, "Todo"))
 	request := &source{expr: "req.TodoId", name: "TodoId", typ: types.Typ[types.Int]}
 
-	g := newGen(pkg, request)
-	got, err := g.cache("Purge", []string{"Todos", "Todo(todo_id)", "Todo(res.list_id)", "Pair(todo_id, res.id)"}, result)
+	g := newGen(request)
+	got, err := g.cache("Purge", []string{"Todos", "Todo(todo_id)", "List(res.list_id)", `Doc(todo_id, "terms", res.owner)`}, result)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "httpcache.Purge(ctx, cachetags.Todos, cachetags.Todo(req.TodoId), cachetags.Todo(res.ListID), cachetags.Pair(req.TodoId, res.ID))\n"; got != want {
+	if want := "httpcache.Purge(ctx, cachetags.Todos, cachetags.Todo(req.TodoId), cachetags.List(res.ListID), cachetags.Doc(req.TodoId, \"terms\", res.Owner))\n"; got != want {
 		t.Errorf("cache = %q, want %q", got, want)
 	}
-	if g.imps[httpcachePkg] != "httpcache" {
-		t.Errorf("imports = %v, want httpcache", g.imps)
+	if g.imps[httpcachePkg] != "httpcache" || g.imps["todo/gen/cachetags"] != "cachetags" {
+		t.Errorf("imports = %v, want httpcache and the names", g.imps)
 	}
 	none, err := g.cache("Tag", nil, result)
 	if err != nil || none != "" {
@@ -124,24 +115,82 @@ func TestCacheTags(t *testing.T) {
 	}
 
 	for entry, want := range map[string]string{
-		"Nope":            "has no Nope",
-		"Todo":            "takes 1 arguments, and this gives it 0",
-		"Todos(todo_id)":  "takes no argument",
-		"Todo(owner_id)":  "neither the request nor the result has a owner_id",
-		"Todo(res.title)": "title is a string, and Todo takes a int",
-		"Pair(todo_id)":   "takes 2 arguments, and this gives it 1",
-		"Todo(a b)":       "neither an input nor a res.field",
-		"Pair(todo_id":    "in quotes when it has a comma",
-		"todo:1":          "write it as Name",
+		"Todo(owner_id)": "neither the request nor the result has a owner_id",
+		"Todo(res.done)": "done is a bool, and Todo takes an id, a number or a word",
+		"Todo(a b)":      "neither an input, a res.field nor a word",
+		"Pair(todo_id":   "in quotes when it has a comma",
+		"todo:1":         "write it as Name",
 	} {
-		_, err := newGen(pkg, request).cache("Tag", []string{entry}, result)
+		_, err := newGen(request).cache("Tag", []string{entry}, result)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: err = %v, want %q", entry, err, want)
 		}
 	}
-	_, err = newGen(nil).cache("Tag", []string{"Todos"}, result)
-	if err == nil || !strings.Contains(err.Error(), "internal/cachetags") {
-		t.Errorf("without the package: err = %v", err)
+}
+
+// The names come from the specs alone, because the features that use them
+// can't build before they exist.
+func TestCacheNames(t *testing.T) {
+	feats := []feat{
+		{name: "todos", ops: []operation{
+			{id: "listTodos", tags: []string{"Todos"}},
+			{id: "getTodo", tags: []string{"Todo(res.id)", `Doc(list_id, "terms")`}},
+			{id: "editTodo", purges: []string{"Todo(todo_id)", "Todos", "Doc(list_id, kind)"}},
+		}},
+	}
+	names, err := cacheNames(feats)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := namesSource(names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`Todos = "todos"`,
+		`func Todo[A httpcache.Key](todoID A) string { return httpcache.Name("todo", todoID) }`,
+		`func Doc[A, B httpcache.Key](listID A, kind B) string { return httpcache.Name("doc", listID, kind) }`,
+	} {
+		if !strings.Contains(string(src), want) {
+			t.Errorf("the names lack %q:\n%s", want, src)
+		}
+	}
+
+	feats[0].ops = append(feats[0].ops, operation{id: "dropTodo", purges: []string{"Todo(list_id, todo_id)"}})
+	_, err = cacheNames(feats)
+	if err == nil || !strings.Contains(err.Error(), "todos.DropTodo") || !strings.Contains(err.Error(), "2 things here and 1 elsewhere") {
+		t.Errorf("one name about two things: err = %v", err)
+	}
+}
+
+// A purge that no read has clears nothing. A read may say what it holds in its
+// operation; saying it in a purge doesn't count.
+func TestUnreadPurges(t *testing.T) {
+	const src = `package todos
+
+func list(ctx any) {
+	tag(ctx, cachetags.Held)
+	httpcache.Purge(ctx, cachetags.OnlyPurged)
+}
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "operations.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &world{fset: fset, pkgs: map[string]*packages.Package{"todos": {Syntax: []*ast.File{file}}}}
+	feats := []feat{{name: "todos", ops: []operation{
+		{id: "getTodo", tags: []string{"Todo(todo_id)"}},
+		{id: "editTodo", purges: []string{"Todo(todo_id)", "Held"}},
+	}}}
+	err = w.unreadPurges(feats)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feats[0].ops = append(feats[0].ops, operation{id: "dropTodo", purges: []string{"Tood(todo_id)", "OnlyPurged"}})
+	err = w.unreadPurges(feats)
+	if err == nil || !strings.Contains(err.Error(), "todos.DropTodo purges OnlyPurged\n  todos.DropTodo purges Tood") {
+		t.Errorf("err = %v, want both purges that clear nothing", err)
 	}
 }
 
@@ -200,7 +249,7 @@ func Create(ctx int, in Input) {}
 	input := typeOf(t, pkg, "Input")
 	path := &source{expr: "req.ListId", name: "ListId", typ: types.Typ[types.Int]}
 	title := &source{expr: "req.Body.Title", name: "Title", typ: types.Typ[types.String]}
-	g := newGen(nil, path, title)
+	g := newGen(path, title)
 	g.whole = &source{expr: "*req.Body", typ: input}
 
 	args, _, err := g.args(typeOf(t, pkg, "Create").(*types.Signature), false)

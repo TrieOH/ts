@@ -9,7 +9,6 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
-	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -22,12 +21,11 @@ import (
 )
 
 type world struct {
-	fset      *token.FileSet
-	api       *packages.Package // gen/openapi
-	module    string
-	pkgs      map[string]*packages.Package // feature dir (abs) → package
-	cmp       []cmpResult
-	cachetags *types.Package // nil when the Backend has none
+	fset   *token.FileSet
+	api    *packages.Package // gen/openapi
+	module string
+	pkgs   map[string]*packages.Package // feature dir (abs) → package
+	cmp    []cmpResult
 }
 
 func load(dir string) (*world, error) {
@@ -37,10 +35,6 @@ func load(dir string) (*world, error) {
 		Mode: packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedModule,
 	}
 	patterns := []string{"./" + layout.OpenAPIDir, "./" + layout.FeaturesDir + "/..."}
-	_, err := os.Stat(filepath.Join(dir, layout.CacheTagsDir))
-	if err == nil {
-		patterns = append(patterns, "./"+layout.CacheTagsDir)
-	}
 	pkgs, err := packages.Load(cfg, patterns...)
 	if err != nil {
 		return nil, err
@@ -52,10 +46,6 @@ func load(dir string) (*world, error) {
 			if p.Module != nil {
 				w.module = p.Module.Path
 			}
-			continue
-		}
-		if p.Module != nil && p.PkgPath == p.Module.Path+"/"+layout.CacheTagsDir {
-			w.cachetags = p.Types
 			continue
 		}
 		if len(p.GoFiles) > 0 {

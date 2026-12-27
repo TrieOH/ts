@@ -68,9 +68,10 @@ const (
 	SQLCFile = "sqlc.yaml"
 	// SQLCDir is the generated DB: sqlc's queries, and ts's DB over them.
 	SQLCDir = GenDir + "/db"
-	// CacheTagsDir is the package that names what the edge-cached reads
-	// hold, for x-cache-tags and x-cache-purge.
-	CacheTagsDir = "internal/cachetags"
+	// CacheTagsDir is the generated package that names what the cached reads
+	// hold: a function or a constant for each name in x-cache-tags and
+	// x-cache-purge.
+	CacheTagsDir = GenDir + "/cachetags"
 	// CloudflareDir holds the Backend's Worker. It turns the cloudflare
 	// part on.
 	CloudflareDir = "cloudflare"

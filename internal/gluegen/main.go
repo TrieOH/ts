@@ -39,11 +39,7 @@ func Prune(root string) (int, error) { return pruneHandlers(root) }
 func Run(root string, compare bool) error { return run(root, compare) }
 
 func run(dir string, compare bool) error {
-	feats, err := readFeatures(dir)
-	if err != nil {
-		return err
-	}
-	w, err := load(dir)
+	feats, w, err := read(dir)
 	if err != nil {
 		return err
 	}
@@ -113,6 +109,23 @@ func run(dir string, compare bool) error {
 		}
 	}
 	return nil
+}
+
+// read loads the features, once the cache names they use are written.
+func read(dir string) ([]feat, *world, error) {
+	feats, err := readFeatures(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	err = writeNames(dir, feats)
+	if err != nil {
+		return nil, nil, err
+	}
+	w, err := load(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	return feats, w, w.unreadPurges(feats)
 }
 
 // removeStale deletes the last run's handlers, some of a feature that may be
