@@ -32,7 +32,7 @@ func (w *world) compare(fp *featPkg, op operation) {
 		w.cmp = append(w.cmp, r)
 		return
 	}
-	gen, err := w.derive(fp, op, r.op)
+	gen, err := w.derive(fp, op, r.op, true)
 	if err != nil {
 		r.why = err.Error()
 		w.cmp = append(w.cmp, r)

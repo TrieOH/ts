@@ -21,10 +21,10 @@ func TestStatusBatchQueriesAndConstraints(t *testing.T) {
 		}
 	}
 
-	// Bug 6: :batchexec query generated in internal/sqlc/batch.go (not *.sql.go), plus db.go WithTx.
+	// Bug 6: :batchexec query generated in gen/db/batch.go (not *.sql.go), plus db.go WithTx.
 	mustWrite("db/queries/answers.sql", "-- name: BatchUpsertAnswers :batchexec\nINSERT INTO answers (id) VALUES (@id);\n")
-	mustWrite("internal/sqlc/batch.go", "package sqlc\nfunc (q *Queries) BatchUpsertAnswers() {}\n")
-	mustWrite("internal/sqlc/db.go", "package sqlc\nfunc (q *Queries) WithTx() *Queries { return q }\n")
+	mustWrite("gen/db/batch.go", "package db\nfunc (q *Queries) BatchUpsertAnswers() {}\n")
+	mustWrite("gen/db/db.go", "package db\nfunc (q *Queries) WithTx() *Queries { return q }\n")
 	mustWrite("internal/features/answers/repo.go", "package answers\nfunc call(q any) { _ = q.BatchUpsertAnswers }\n")
 
 	if ungen := ungeneratedQueries(root); len(ungen) != 0 {

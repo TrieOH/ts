@@ -10,6 +10,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,33 +19,34 @@ import (
 	"golang.org/x/tools/go/ast/astutil"
 )
 
-// param is one of newServer's parameters: a feature's Handlers.
+// param is one of server.New's parameters: a feature's operations.
 type param struct {
-	pkg  string // the package name it is typed by, *pkg.Handlers
+	pkg  string // the package name it is typed by, *pkg.Operations
 	path string // its import path
 }
 
-// Wire passes every feature that newServer takes (server.gen.go) but the
-// newServer call in internal/app doesn't, at its place in folder order:
-// <pkg>.NewHandlers(<pkg>.New(<pkg>.Deps{...})), with the DB when the
-// feature takes one.
+// Wire passes every feature that server.New takes (gen/server) but its call
+// in internal/app doesn't, at its place in folder order:
+// <pkg>.New(<pkg>.Deps{...}), with the DB when the feature takes one.
 // It returns the features it wired. When the call isn't one argument per
 // line, it changes nothing and returns ErrWireByHand with the lines to
 // paste.
 func Wire(root string) ([]string, error) {
-	params, err := serverParams(filepath.Join(root, layout.AppDir, "server.gen.go"))
+	params, err := serverParams(filepath.Join(root, layout.ServerGoFile))
 	if err != nil {
 		return nil, err
 	}
-	path, fset, call, err := findNewServerCall(filepath.Join(root, layout.AppDir))
+	path, fset, call, made, err := findServerCall(filepath.Join(root, layout.AppDir))
 	if err != nil {
 		return nil, err
 	}
 	passed := map[string]int{} // pkg → arg index
 	for i, a := range call.Args {
-		if pkg := handlersPkg(a); pkg != "" {
-			passed[pkg] = i
+		pkg := featureOf(a, made)
+		if pkg == "" {
+			return nil, unknownArg(fset, a, len(params)-len(call.Args), path)
 		}
+		passed[pkg] = i
 	}
 	var missing []int
 	for i, p := range params {
@@ -60,14 +62,23 @@ func Wire(root string) ([]string, error) {
 		return nil, err
 	}
 	exprs := make([]string, len(params))
+	fields := make([]string, len(params))
 	needsDB := false
 	for _, i := range missing {
 		field := featureDB(filepath.Join(root, layout.FeaturesDir, params[i].pkg))
-		exprs[i] = wireExpr(params[i].pkg, field)
+		fields[i] = field
 		needsDB = needsDB || field != ""
 	}
 	// A new Backend's Build opens none until its first feature with one.
-	addDB := needsDB && !bytes.Contains(src, []byte("db := sqlc.NewDB("))
+	dbVar := "queries"
+	opened := openedDB.FindSubmatch(src)
+	if opened != nil {
+		dbVar = string(opened[1])
+	}
+	addDB := needsDB && opened == nil
+	for _, i := range missing {
+		exprs[i] = wireExpr(params[i].pkg, fields[i], dbVar)
+	}
 	lines := strings.Split(string(src), "\n")
 	var edited []string
 	switch {
@@ -78,30 +89,30 @@ func Wire(root string) ([]string, error) {
 	default:
 		var b strings.Builder
 		if addDB {
-			b.WriteString("\tdb := sqlc.NewDB(d.DB) // before the call\n")
+			b.WriteString("\tqueries := db.NewDB(d.DB) // before the call\n")
 		}
 		for _, i := range missing {
 			b.WriteString("\t" + exprs[i] + ",\n")
 		}
-		return nil, fmt.Errorf("%w: pass these to newServer in %s, at their place in folder order:\n%s", ErrWireByHand, path, b.String())
+		return nil, fmt.Errorf("%w: pass these to server.New in %s, at their place in folder order:\n%s", ErrWireByHand, path, b.String())
 	}
 	var imports []string
 	if addDB {
 		// Above the statement holding the call, at its indent.
 		at := fset.Position(call.Pos()).Line - 1
-		edited = slices.Insert(edited, at, leadingSpace(edited[at])+"db := sqlc.NewDB(d.DB)")
+		edited = slices.Insert(edited, at, leadingSpace(edited[at])+"queries := db.NewDB(d.DB)")
 		module, err := layout.Module(root)
 		if err != nil {
 			return nil, err
 		}
-		imports = append(imports, module+"/internal/sqlc")
+		imports = append(imports, module+"/"+layout.SQLCDir)
 	}
 	return writeWired(path, []byte(strings.Join(edited, "\n")), params, missing, imports)
 }
 
 func leadingSpace(line string) string { return line[:len(line)-len(strings.TrimLeft(line, " \t"))] }
 
-// openCall turns an empty newServer() into one argument per line.
+// openCall turns an empty server.New() into one argument per line.
 func openCall(lines []string, fset *token.FileSet, call *ast.CallExpr, missing []int, exprs []string) []string {
 	lp, rp := fset.Position(call.Lparen), fset.Position(call.Rparen)
 	at := lp.Line - 1
@@ -132,7 +143,7 @@ func oneArgPerLine(fset *token.FileSet, call *ast.CallExpr) bool {
 }
 
 // insertArgs puts each missing argument before the next passed one in
-// newServer's order, or before the closing parenthesis.
+// server.New's order, or before the closing parenthesis.
 func insertArgs(lines []string, fset *token.FileSet, call *ast.CallExpr, params []param, passed map[string]int, missing []int, exprs []string) []string {
 	line := func(p token.Pos) int { return fset.Position(p).Line }
 	indent := leadingSpace(lines[line(call.Args[0].Pos())-1])
@@ -193,10 +204,13 @@ func writeWired(path string, edited []byte, params []param, missing []int, impor
 	return wired, os.WriteFile(path, out.Bytes(), 0o644) //nolint:gosec // source, readable like the rest of the tree
 }
 
+// openedDB is where Build opens the DB, whatever it calls it.
+var openedDB = regexp.MustCompile(`(\w+) := db\.NewDB\(`)
+
 // ErrWireByHand says Wire couldn't place the lines itself.
 var ErrWireByHand = errors.New("wire these by hand")
 
-// serverParams reads newServer's parameters from server.gen.go.
+// serverParams reads the parameters of the generated New.
 func serverParams(path string) ([]param, error) {
 	file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
 	if err != nil {
@@ -216,7 +230,7 @@ func serverParams(path string) ([]param, error) {
 	}
 	for _, d := range file.Decls {
 		fn, ok := d.(*ast.FuncDecl)
-		if !ok || fn.Name.Name != "newServer" {
+		if !ok || fn.Name.Name != "New" {
 			continue
 		}
 		var out []param
@@ -239,19 +253,18 @@ func serverParams(path string) ([]param, error) {
 		}
 		return out, nil
 	}
-	return nil, fmt.Errorf("%s has no newServer: run ts gen", path)
+	return nil, fmt.Errorf("%s has no New: run ts gen", path)
 }
 
-// findNewServerCall finds the one newServer call in the app package's
-// hand-written files.
-func findNewServerCall(dir string) (string, *token.FileSet, *ast.CallExpr, error) {
+// findServerCall finds the one server.New call in the app package's
+// hand-written files, and the variables of its file that hold a feature:
+// name → package, from name := pkg.New(...).
+func findServerCall(dir string) (path string, fset *token.FileSet, call *ast.CallExpr, made map[string]string, err error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return "", nil, nil, err
+		return "", nil, nil, nil, err
 	}
-	var path string
-	var fset *token.FileSet
-	var calls []*ast.CallExpr
+	found := 0
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || strings.HasSuffix(name, ".gen.go") {
@@ -260,46 +273,75 @@ func findNewServerCall(dir string) (string, *token.FileSet, *ast.CallExpr, error
 		fs := token.NewFileSet()
 		f, err := parser.ParseFile(fs, filepath.Join(dir, name), nil, parser.ParseComments)
 		if err != nil {
-			return "", nil, nil, err
+			return "", nil, nil, nil, err
 		}
+		vars := map[string]string{}
 		ast.Inspect(f, func(n ast.Node) bool {
-			if c, ok := n.(*ast.CallExpr); ok {
-				if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "newServer" {
-					calls = append(calls, c)
-					path, fset = filepath.Join(dir, name), fs
+			switch n := n.(type) {
+			case *ast.AssignStmt:
+				if len(n.Lhs) == 1 && len(n.Rhs) == 1 {
+					if id, ok := n.Lhs[0].(*ast.Ident); ok {
+						vars[id.Name] = newOf(n.Rhs[0])
+					}
+				}
+			case *ast.CallExpr:
+				if newOf(n) == "server" {
+					found++
+					path, fset, call, made = filepath.Join(dir, name), fs, n, vars
 				}
 			}
 			return true
 		})
 	}
-	if len(calls) != 1 {
-		return "", nil, nil, fmt.Errorf("%w: found %d newServer calls in %s, want one", ErrWireByHand, len(calls), dir)
+	if found != 1 {
+		return "", nil, nil, nil, fmt.Errorf("%w: found %d server.New calls in %s, want one", ErrWireByHand, found, dir)
 	}
-	return path, fset, calls[0], nil
+	return path, fset, call, made, nil
 }
 
-// handlersPkg is the package of the X.NewHandlers call in an argument.
-func handlersPkg(arg ast.Expr) string {
-	pkg := ""
-	ast.Inspect(arg, func(n ast.Node) bool {
-		if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "NewHandlers" {
-			if id, ok := sel.X.(*ast.Ident); ok && pkg == "" {
-				pkg = id.Name
-			}
-		}
-		return pkg == ""
-	})
-	return pkg
+// newOf is the package of a pkg.New(...) call, or "".
+func newOf(e ast.Expr) string {
+	call, ok := e.(*ast.CallExpr)
+	if !ok {
+		return ""
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "New" {
+		return ""
+	}
+	id, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return ""
+	}
+	return id.Name
 }
 
-// wireExpr is the argument for feature pkg, whose Deps take the DB in field,
-// "" for a feature without one.
-func wireExpr(pkg, field string) string {
+// featureOf is the package of the feature an argument passes: pkg.New(...), or
+// a variable made from it.
+func featureOf(arg ast.Expr, made map[string]string) string {
+	if id, ok := arg.(*ast.Ident); ok {
+		return made[id.Name]
+	}
+	return newOf(arg)
+}
+
+// unknownArg is what Wire says of an argument it can't tell the feature of:
+// nothing, when every feature is passed already.
+func unknownArg(fset *token.FileSet, arg ast.Expr, missing int, path string) error {
+	if missing <= 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: %s:%d passes server.New something other than <feature>.New(...) or a variable made from it, so ts can't tell which feature is missing",
+		ErrWireByHand, path, fset.Position(arg.Pos()).Line)
+}
+
+// wireExpr is the argument that passes a feature to server.New.
+func wireExpr(pkg, field, dbVar string) string {
 	deps := ""
 	if field != "" {
-		deps = field + ": db"
+		deps = field + ": " + dbVar
 	}
-	return fmt.Sprintf("%s.NewHandlers(%s.New(%s.Deps{%s}))", pkg, pkg, pkg, deps)
+	return fmt.Sprintf("%s.New(%s.Deps{%s})", pkg, pkg, deps)
 }
 
 // featureDB is the Deps field that holds the DB of the feature in dir, or "".

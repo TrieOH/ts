@@ -269,7 +269,7 @@ func deepUnalias(t types.Type) types.Type {
 }
 
 // generatedIn is the first named type in t that lives in one of the
-// Backend's generated packages (internal/openapi, internal/sqlc), or nil:
+// Backend's generated packages (gen/openapi, gen/db), or nil:
 // code the user edits never references them.
 func generatedIn(t types.Type, module string) *types.Named {
 	switch u := t.(type) {

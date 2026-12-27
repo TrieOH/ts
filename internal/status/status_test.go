@@ -39,7 +39,7 @@ ALTER TABLE todos DROP CONSTRAINT todos_gone;
 	write(t, at("db/migrations/002_empty.sql"), "-- +goose Up\n-- nothing yet\n\n-- +goose Down\n")
 	write(t, at("db/queries/todos.sql"), "-- name: GetTodo :one\nSELECT 1;\n\n-- name: CountTodos :one\nSELECT count(*) FROM todos;\n")
 	write(t, at("db/queries/owners.sql"), "-- The owners queries.\n")
-	write(t, at("internal/sqlc/todos.sql.go"), "package sqlc\n\nfunc (q *Queries) GetTodo(ctx context.Context) error { return nil }\n\nfunc (q *Queries) ListTodos(ctx context.Context) error { return nil }\n")
+	write(t, at("gen/db/todos.sql.go"), "package db\n\nfunc (q *Queries) GetTodo(ctx context.Context) error { return nil }\n\nfunc (q *Queries) ListTodos(ctx context.Context) error { return nil }\n")
 	write(t, at("internal/features/todos/repo.go"), "package todos\n\nfunc (r *Repo) List() { r.q.ListTodos(nil) }\n")
 	write(t, at("internal/features/todos/spec.yml"), "paths:\n  /todos/{id}:\n    get:\n      operationId: getTodo\n      x-problems: [not-implemented]\n")
 	write(t, at("internal/features/todos/operations.go"), "package todos\n\nfunc (o *Operations) GetTodo() error { //nolint:revive // a stub until written\n\treturn nil\n}\n")

@@ -99,13 +99,15 @@ A feature keeps everything for one resource together:
 
   internal/features/todos/spec.yml        its operations, schemas, problems
   internal/features/todos/operations.go   the business logic (you write it)
-  internal/features/todos/handlers.gen.go the handlers (ts gen writes them)
   models/todos.go                         the model the spec binds to
   db/migrations/, db/queries/todos.sql    its tables and queries
 
-internal/app/build.go passes each feature with routes to the server. Code
-you edit never imports internal/openapi: operations take and return models,
-and call the queries on internal/sqlc's DB, which gives them back.
+ts gen writes its handlers to gen/server, next to everything else it
+generates: gen/ is never committed, and never edited.
+
+internal/app/build.go passes each feature with routes to server.New. Code
+you edit never imports gen/openapi: operations take and return models,
+and call the queries on gen/db's DB, which gives them back.
 
 There is no repo and no ports folder. An interface belongs next to the code
 that calls it, and only for something outside the backend (another service,
@@ -225,7 +227,7 @@ the new schema.`,
 
 Write Postgres queries in db/queries/<feature>.sql with sqlc annotations
 (:one, :many, :exec, :execrows, :batchexec), then run ts gen. Each one
-becomes a method of internal/sqlc's DB, which the operations call:
+becomes a method of gen/db's DB, which the operations call:
 
   todo, err := o.DB.GetTodo(ctx, id)      // *models.Todo, error
 
@@ -315,13 +317,13 @@ signed in, on a route that asks for it (security: in the spec):
 
 Deps holds what the feature needs (filled in internal/app/build.go): the DB,
 and an interface for each thing outside the backend. Return named domain
-errors from errs/ — the generated handler translates them to RFC 9457
+errors from gen/errs — the generated handler translates them to RFC 9457
 problem responses. Any other error becomes HTTP 500.
 
 Example (internal/features/tasks/operations.go):
 
   type Deps struct {
-      DB *sqlc.DB
+      DB *db.DB
   }
 
   type Operations struct{ Deps }
@@ -394,16 +396,16 @@ The name after a marker is a schema's, from any of the backend's specs. An answe
 description is the operation's summary. A route that needs more, like a CSV or
 its own description, writes the normal block for that part, next to the others.
 
-Use ts add route to add operations, then ts gen to bundle api-spec.gen.yml
+Use ts add route to add operations, then ts gen to bundle gen/api-spec.yml
 and regenerate handlers.`,
 	},
 	{
 		name:    "problems",
 		aliases: []string{"problem"},
-		body: `Problems — RFC 9457 errors, errs/, and problemgen check
+		body: `Problems — RFC 9457 errors, gen/errs, and problemgen check
 
 Domain errors are declared as RFC 9457 problems and mapped to Go sentinel
-errors in errs/. Three scopes exist:
+errors in gen/errs. Three scopes exist:
   api/problems.yml                     shared across backends (mapped via x-shared-errors)
   problems.yml                         backend-wide problems
   internal/features/<f>/spec.yml       feature-local problems
@@ -446,7 +448,7 @@ mapping too, or they answer 500. Map them to a shared auth problem:
 
 Turn parts on when creating a backend or add them later with ts add <part>:
 
-  problems     RFC 9457 problem details (problems.yml, errs/)
+  problems     RFC 9457 problem details (problems.yml, gen/errs)
   db           Postgres with goose migrations and sqlc (db/, sqlc.yaml)
   auth         IdentityX JWT/JWKS and API key securitySchemes
   jobs         background job queue (internal/jobs/)

@@ -137,7 +137,7 @@ func sources(t *testing.T, work string) map[string]string {
 		}
 		name := d.Name()
 		if d.IsDir() {
-			if name == "openapi" || name == "sqlc" || name == "problems" && filepath.Base(filepath.Dir(p)) == "internal" || name == "node_modules" {
+			if name == "gen" || name == "node_modules" {
 				return filepath.SkipDir
 			}
 			return nil
@@ -204,8 +204,8 @@ import (
 	"testing"
 	"uuid"
 
+	"shopd/gen/problems"
 	"shopd/internal/features/widgets"
-	"shopd/internal/problems"
 )
 
 func TestStubAnswers501(t *testing.T) {
@@ -232,20 +232,20 @@ func TestStubAnswers501(t *testing.T) {
 	if want := "func (o *Operations) CreateWidget(ctx context.Context) (*models.Widget, error) { //nolint:revive // a stub until written"; !strings.Contains(widgetOps, want) {
 		t.Errorf("widgets/operations.go lacks %q:\n%s", want, widgetOps)
 	}
-	handlers := read(t, filepath.Join(backend, "internal", "features", "gadgets", "handlers.gen.go"))
-	for _, want := range []string{"func (h *Handlers) CreateGadget(", "func (h *Handlers) DeleteGadget("} {
+	handlers := read(t, filepath.Join(backend, "gen", "server", "handlers_gadgets.gen.go"))
+	for _, want := range []string{"func (h *gadgetsHandlers) CreateGadget(", "func (h *gadgetsHandlers) DeleteGadget("} {
 		if !strings.Contains(handlers, want) {
-			t.Errorf("handlers.gen.go lacks %s", want)
+			t.Errorf("handlers_gadgets.gen.go lacks %s", want)
 		}
 	}
 
 	build := read(t, filepath.Join(backend, "internal", "app", "build.go"))
-	wired := "\tdb := sqlc.NewDB(d.DB)\n\tsrv := newServer(\n\t\tgadgets.NewHandlers(gadgets.New(gadgets.Deps{DB: db})),\n\t\twidgets.NewHandlers(widgets.New(widgets.Deps{DB: db})),\n\t)"
+	wired := "\tqueries := db.NewDB(d.DB)\n\tsrv := server.New(\n\t\tgadgets.New(gadgets.Deps{DB: queries}),\n\t\twidgets.New(widgets.Deps{DB: queries}),\n\t)"
 	if !strings.Contains(build, wired) || !strings.Contains(build, `"shopd/internal/features/widgets"`) {
-		t.Errorf("build.go doesn't pass gadgets and widgets to newServer:\n%s", build)
+		t.Errorf("build.go doesn't pass gadgets and widgets to server.New:\n%s", build)
 	}
 
-	gen := read(t, filepath.Join(backend, "errs", "errs.gen.go"))
+	gen := read(t, filepath.Join(backend, "gen", "errs", "errs.gen.go"))
 	for _, want := range []string{"ErrWidgetNameTaken", "ErrGadgetSoldOut", "ErrWidgetNotFound", "ErrGadgetNotFound"} {
 		if !strings.Contains(gen, want) {
 			t.Errorf("errs.gen.go lacks %s", want)
@@ -390,7 +390,7 @@ type Todo struct {
 	ts(backend, "gen", "--fix", "-y")
 	ops := read(t, at("internal/features/todos/operations.go"))
 	wants("operations.go", ops, "return o.DB.ListTodos(ctx)", "return o.DB.CreateTodo(ctx, body.Title)")
-	wants("db.gen.go", read(t, at("internal/sqlc/db.gen.go")), "func (d *DB) CreateTodo(ctx context.Context, title string) (*models.Todo, error)", "errs.ErrTodoNotFound")
+	wants("db.gen.go", read(t, at("gen/db/db.gen.go")), "func (d *DB) CreateTodo(ctx context.Context, title string) (*models.Todo, error)", "errs.ErrTodoNotFound")
 	if spec := read(t, at("internal/features/todos/spec.yml")); strings.Contains(spec, "not-implemented") {
 		t.Errorf("x-problems still lists not-implemented:\n%s", spec)
 	}

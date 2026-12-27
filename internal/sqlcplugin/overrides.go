@@ -114,6 +114,9 @@ func checkConfig(root string) error {
 		return err
 	}
 	var problems []error
+	if !bytes.Contains(raw, []byte(`package: "db"`)) || bytes.Contains(raw, []byte(`out: "internal/sqlc"`)) {
+		problems = append(problems, fmt.Errorf("%s: the generated DB is package db in %s: set package: \"db\", and both out: to %q", layout.SQLCFile, layout.SQLCDir, layout.SQLCDir))
+	}
 	for _, t := range baseOverrides {
 		for _, nullable := range []string{"false", "true"} {
 			if !bytes.Contains(raw, []byte(`db_type: "`+t+`", nullable: `+nullable)) {

@@ -2,6 +2,7 @@ package scaffold
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,7 +11,7 @@ import (
 	"github.com/TrieOH/ts/internal/layout"
 )
 
-const serverGen = `package app
+const serverGen = `package server
 
 import (
 	"Svc/internal/features/alpha"
@@ -18,11 +19,11 @@ import (
 	gam "Svc/internal/features/gamma"
 )
 
-func newServer(
-	alpha *alpha.Handlers,
-	beta *beta.Handlers,
-	gamma *gam.Handlers,
-) *server {
+func New(
+	alphaOps *alpha.Operations,
+	betaOps *beta.Operations,
+	gammaOps *gam.Operations,
+) *Server {
 	return nil
 }
 `
@@ -41,9 +42,9 @@ func wireRoot(t *testing.T, build string) string {
 			t.Fatal(err)
 		}
 	}
-	put(filepath.Join(layout.AppDir, "server.gen.go"), serverGen)
+	put(layout.ServerGoFile, serverGen)
 	put(filepath.Join(layout.AppDir, "build.go"), build)
-	put(filepath.Join(layout.FeaturesDir, "beta", "operations.go"), "package beta\n\ntype Deps struct {\n\tDB *sqlc.DB\n}\n")
+	put(filepath.Join(layout.FeaturesDir, "beta", "operations.go"), "package beta\n\ntype Deps struct {\n\tDB *db.DB\n}\n")
 	return root
 }
 
@@ -53,14 +54,14 @@ func TestWireInsertsInFolderOrder(t *testing.T) {
 import (
 	"Svc/internal/features/alpha"
 	gam "Svc/internal/features/gamma"
-	"Svc/internal/sqlc"
+	"Svc/gen/db"
 )
 
 func Build() {
-	db := sqlc.NewDB(nil)
-	srv := newServer(
-		alpha.NewHandlers(alpha.New(alpha.Deps{})),
-		gam.NewHandlers(gam.New(gam.Deps{})),
+	db := db.NewDB(nil)
+	srv := server.New(
+		alpha.New(alpha.Deps{}),
+		gam.New(gam.Deps{}),
 	)
 	_ = srv
 }
@@ -77,7 +78,7 @@ func Build() {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"\t\talpha.NewHandlers(alpha.New(alpha.Deps{})),\n\t\tbeta.NewHandlers(beta.New(beta.Deps{DB: db})),\n\t\tgam.NewHandlers(",
+		"\t\talpha.New(alpha.Deps{}),\n\t\tbeta.New(beta.Deps{DB: db}),\n\t\tgam.New(",
 		"\t\"Svc/internal/features/beta\"\n",
 	} {
 		if !strings.Contains(string(got), want) {
@@ -93,10 +94,10 @@ func Build() {
 func TestWireByHandWhenTheCallIsOnOneLine(t *testing.T) {
 	root := wireRoot(t, `package app
 
-func Build() { _ = newServer(alpha.NewHandlers(nil), gam.NewHandlers(nil)) }
+func Build() { _ = server.New(alpha.New(nil), gam.New(nil)) }
 `)
 	_, err := Wire(root)
-	if !errors.Is(err, ErrWireByHand) || !strings.Contains(err.Error(), "beta.NewHandlers(beta.New(beta.Deps{DB: db}))") {
+	if !errors.Is(err, ErrWireByHand) || !strings.Contains(err.Error(), "beta.New(beta.Deps{DB: queries})") {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -134,15 +135,15 @@ func TestAddFeatureWithoutParts(t *testing.T) {
 	}
 }
 
-// A new Backend's Build calls newServer() and has no db: the first feature
+// A new Backend's Build calls server.New() and has no db: the first feature
 // with one opens the call and brings it along.
 func TestWireOpensAnEmptyCallAndAddsDB(t *testing.T) {
 	root := wireRoot(t, `package app
 
-import "Svc/internal/openapi"
+import "Svc/gen/openapi"
 
 func Build(d *backend.Deps) {
-	srv := newServer()
+	srv := server.New()
 	openapi.Mount(srv)
 }
 `)
@@ -166,11 +167,45 @@ func Build(d *backend.Deps) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"\tdb := sqlc.NewDB(d.DB)\n\tsrv := newServer(\n\t\talpha.NewHandlers(alpha.New(alpha.Deps{})),\n\t\tbeta.NewHandlers(beta.New(beta.Deps{DB: db})),\n\t\tgam.NewHandlers(gam.New(gam.Deps{})),\n\t)\n\topenapi.Mount(srv)",
-		"\t\"Svc/internal/sqlc\"\n",
+		"\tqueries := db.NewDB(d.DB)\n\tsrv := server.New(\n\t\talpha.New(alpha.Deps{}),\n\t\tbeta.New(beta.Deps{DB: queries}),\n\t\tgam.New(gam.Deps{}),\n\t)\n\topenapi.Mount(srv)",
+		"\t\"Svc/gen/db\"\n",
 	} {
 		if !strings.Contains(string(got), want) {
 			t.Errorf("build.go lacks %q:\n%s", want, got)
 		}
+	}
+}
+
+// Build makes a feature that others need before the call, and passes the
+// variable.
+func TestWireKnowsAFeatureByItsVariable(t *testing.T) {
+	build := `package app
+
+func Build() {
+	queries := db.NewDB(nil)
+	first := alpha.New(alpha.Deps{})
+	srv := server.New(
+		first,
+		%s,
+	)
+	_ = srv
+}
+`
+	root := wireRoot(t, fmt.Sprintf(build, "gam.New(gam.Deps{Alpha: first})"))
+	wired, err := Wire(root)
+	if err != nil || len(wired) != 1 || wired[0] != "beta" {
+		t.Fatalf("wired %v, %v, want [beta]", wired, err)
+	}
+	got, err := os.ReadFile(filepath.Join(root, layout.AppDir, "build.go")) //nolint:gosec // the test's own file
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "\t\tfirst,\n\t\tbeta.New(beta.Deps{DB: queries}),\n\t\tgam.New("; !strings.Contains(string(got), want) {
+		t.Errorf("build.go lacks %q:\n%s", want, got)
+	}
+
+	_, err = Wire(wireRoot(t, fmt.Sprintf(build, "d.gamma")))
+	if !errors.Is(err, ErrWireByHand) || !strings.Contains(err.Error(), "build.go:8") {
+		t.Errorf("an argument ts can't read: got %v, want it named", err)
 	}
 }

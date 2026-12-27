@@ -81,7 +81,7 @@ func joinWorkspace(ctx context.Context, w *scaffold.Workspace, dir string) (stri
 	return self, err
 }
 
-// wire passes new features to newServer in Build, or prints the lines.
+// wire passes new features to server.New in Build, or prints the lines.
 func wire(root string) error {
 	wired, err := scaffold.Wire(root)
 	if errors.Is(err, scaffold.ErrWireByHand) {
@@ -92,7 +92,7 @@ func wire(root string) error {
 		return err
 	}
 	for _, f := range wired {
-		fmt.Println("wired", f, "into newServer")
+		fmt.Println("wired", f, "into server.New")
 	}
 	return nil
 }

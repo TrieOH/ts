@@ -607,7 +607,7 @@ func routeOp(root string, a *prompt.Answers, info *scaffold.Info) op {
 	changes = append(changes, change{"~", ops, "+ " + exported(r.Op) + ", a stub answering 501 until written"})
 	first := !slices.ContainsFunc(info.Routes, func(x scaffold.RouteInfo) bool { return x.Feature == r.Feature })
 	if first {
-		changes = append(changes, change{"~", filepath.Join(root, layout.AppDir, "build.go"), "passes " + r.Feature + " to newServer"})
+		changes = append(changes, change{"~", filepath.Join(root, layout.AppDir, "build.go"), "passes " + r.Feature + " to server.New"})
 	}
 	notes := stubbedSchemaNotes(root, spec, r.Feature, autoStubbed)
 	stubbed := true
@@ -650,7 +650,7 @@ func routeOp(root string, a *prompt.Answers, info *scaffold.Info) op {
 				}
 				stubbed = len(stubs) > 0
 				// Re-run only gluegen + strictmount for the stub's handler and
-				// a new feature's newServer parameter (no need to re-run sqlc).
+				// a new feature's server.New parameter (no need to re-run sqlc).
 				err = gen.Handlers(root)
 				if err != nil {
 					return err

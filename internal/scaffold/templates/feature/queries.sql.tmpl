@@ -1,5 +1,5 @@
 -- The {{.Name}} feature's queries. ts gen makes each one a method of
--- internal/sqlc's DB, which the operations call: o.DB.Get{{.Type}}(ctx, id).
+-- gen/db's DB, which the operations call: o.DB.Get{{.Type}}(ctx, id).
 -- They must start at column 1, and params are @name. Example:
 -- -- name: Get{{.Type}} :one
 -- SELECT * FROM {{.Name}} WHERE id = @id;

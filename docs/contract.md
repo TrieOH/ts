@@ -12,22 +12,21 @@ There is no manifest. A backend is the folder that holds `api-spec.yml`; the too
 | --- | --- |
 | `api-spec.yml` | You: info, shared components, `/health` and `/docs/openapi.yml`. Feature paths are not listed here. |
 | `internal/features/<name>/spec.yml` | You: the feature's paths, the components only it uses, the problems only it answers. |
-| `internal/features/<name>/operations.go` | You: the feature's code. It calls the queries on `internal/sqlc`'s `DB`. |
-| `internal/features/<name>/handlers.go` | You, only for a handler the generator can't write. A hand-written handler always wins. |
-| `internal/features/<name>/handlers.gen.go` | Generated (gluegen): handlers that only translate between the request and the operation. |
+| `internal/features/<name>/operations.go` | You: the feature's code. It calls the queries on `gen/db`'s `DB`. |
+| `internal/features/<name>/handlers.go` | You, only for a handler the generator can't write: methods of a `Handlers` type, with `NewHandlers(ops *Operations) *Handlers`. A hand-written handler always wins. |
 | `internal/app/build.go` | You: the wiring, in plain Go. |
-| `internal/app/server.gen.go` | Generated (strictmount): the server type embedding every feature's handlers, and `newServer`, one parameter per feature, so a feature left out of `Build` is a compile error. |
-| `internal/openapi/*.gen.go` | Generated (oapi-codegen, strictmount): types, routes, the strict server, `Mount`. |
-| `api-spec.gen.yml` | Generated (problemgen): the bundled spec. |
+| `gen/server` | Generated (gluegen, strictmount): the handlers that only translate between the request and the operation, the `Server` that embeds every feature's, and `New`, one parameter per feature, so a feature left out of `Build` is a compile error. |
+| `gen/openapi` | Generated (oapi-codegen, strictmount): types, routes, the strict server, `Mount`. |
+| `gen/api-spec.yml` | Generated (problemgen): the bundled spec. |
 | `problems.yml` | You: the backend's own problems. Its presence turns the problems part on. |
-| `internal/problems/problems.gen.go`, `errs/errs.gen.go` | Generated (problemgen): problem constructors, docs, the error mapper, the named errors. |
+| `gen/problems`, `gen/errs` | Generated (problemgen): problem constructors, docs, the error mapper, the named errors. |
 | `db/migrations`, `db/queries` | You: the schema and the queries. Their presence turns the db part on. |
 | `sqlc.yaml` | You: sqlc's config, needed with `db/`. `ts gen` runs `sqlc generate` with it (sqlc must be on `PATH`). |
-| `internal/sqlc` | Generated: sqlc's `Queries`, and `db.gen.go`, the `DB` that ts's sqlc plugin writes over them (`ts sqlc-plugin`). |
+| `gen/db` | Generated: sqlc's `Queries`, and `db.gen.go`, the `DB` that ts's sqlc plugin writes over them (`ts sqlc-plugin`). |
 | `internal/cachetags` | You: the names of what the edge-cached reads hold, for `x-cache-tags` and `x-cache-purge`. |
 | `cloudflare/` | You: the Worker in front of the container. Its presence turns the cloudflare part on, and problemgen writes `cloudflare/src/routes.ts` (committed). |
 
-Generated files are not committed, except `routes.ts`.
+Everything generated is in `gen/`, which is never committed and never edited. `routes.ts` is the one exception: it belongs to the Worker, and is committed. `ts gen` deletes what versions before `gen/` left elsewhere.
 
 ## Parts
 
@@ -44,7 +43,7 @@ With problems off, a spec that lists `x-problems` or `x-before-handler` is refus
 
 ## Queries
 
-Each query in `db/queries` becomes a method of `sqlc.DB`, a concrete type that an operation gets in its `Deps`. There is no repo and no `ports` package between them.
+Each query in `db/queries` becomes a method of `db.DB`, a concrete type that an operation gets in its `Deps`. There is no repo and no `ports` package between them.
 
 - It runs in the transaction its context carries (`DB.WithTx`, or `DB.InTx` to give a result back), or on the pool.
 - It fails with a named error: the one of `-- @not_found` when no row matches, and the one of the violated constraint (its problem's `constraints`, or `-- @conflict constraint=ErrX`).
@@ -57,7 +56,7 @@ An interface is for what is outside the backend, and lives next to the code that
 
 ## Markers
 
-`!path`, `!body`, `!json`, `!list` and `!empty` are the short form of the URL's parameters, a request body or an answer in a `spec.yml`. `ts gen` replaces each with its OpenAPI block, so `api-spec.gen.yml` and everything made from it is plain OpenAPI. A normal block always works in their place. A parameter of the URL that nothing declares and no `!path` stands for is refused too, so none is ever added without a sign. Any other marker, or one in the wrong spot, is refused.
+`!path`, `!body`, `!json`, `!list` and `!empty` are the short form of the URL's parameters, a request body or an answer in a `spec.yml`. `ts gen` replaces each with its OpenAPI block, so `gen/api-spec.yml` and everything made from it is plain OpenAPI. A normal block always works in their place. A parameter of the URL that nothing declares and no `!path` stands for is refused too, so none is ever added without a sign. Any other marker, or one in the wrong spot, is refused.
 
 `ts help spec` has every one.
 
@@ -69,7 +68,7 @@ gluegen calls the operation named after the `operationId`, and fills its paramet
 
 ## Dead code
 
-`ts doctor` type-checks the generated backend and fails when it declares something nothing uses: a config field, a `Deps` field, an interface method, a query. It also finds `internal/openapi` in hand-written code, operations that only call another one, and a Worker (`cloudflare/`) whose committed route list no longer matches the spec.
+`ts doctor` type-checks the generated backend and fails when it declares something nothing uses: a config field, a `Deps` field, an interface method, a query. It also finds `gen/openapi` in hand-written code, operations that only call another one, and a Worker (`cloudflare/`) whose committed route list no longer matches the spec.
 
 ## Escape hatches
 

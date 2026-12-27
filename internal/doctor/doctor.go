@@ -244,7 +244,7 @@ func (d *doctor) fields(p *packages.Package, st *ast.StructType, dead func(name 
 	}
 }
 
-// bindings finds a hand-written import of internal/openapi. Only Build, which
+// bindings finds a hand-written import of gen/openapi. Only Build, which
 // mounts it, and a feature's own handlers.go, which stands in for a generated
 // one, need it.
 func (d *doctor) bindings(p *packages.Package, dir string, file *ast.File) {

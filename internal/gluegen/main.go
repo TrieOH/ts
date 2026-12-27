@@ -2,7 +2,7 @@
 // operation a feature's spec.yml declares, it writes the strict handler
 // that unpacks the request, calls the feature's Operations method of the
 // same name and wraps the result in the operation's success response, into
-// internal/features/<feature>/handlers.gen.go.
+// gen/server/handlers_<feature>.gen.go.
 //
 // A handler is generated only when every step is exact: each request input
 // lands in exactly one argument (matched by name and type), nothing in the
@@ -25,13 +25,15 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+
+	"github.com/TrieOH/ts/internal/layout"
 )
 
 // Prune deletes the hand-written handlers of the Backend at root that the
 // generator reproduces exactly, and reports how many.
 func Prune(root string) (int, error) { return pruneHandlers(root) }
 
-// Run writes handlers.gen.go for every feature of the Backend at root. With
+// Run writes the handlers of every feature of the Backend at root. With
 // compare it also derives every hand-written handler and reports which ones
 // it reproduces.
 func Run(root string, compare bool) error { return run(root, compare) }
@@ -41,11 +43,11 @@ func run(dir string, compare bool) error {
 	if err != nil {
 		return err
 	}
-	err = removeStale(feats)
+	w, err := load(dir)
 	if err != nil {
 		return err
 	}
-	w, err := load(dir)
+	err = removeStale(dir)
 	if err != nil {
 		return err
 	}
@@ -73,7 +75,7 @@ func run(dir string, compare bool) error {
 				}
 				continue
 			}
-			h, err := w.derive(fp, op, name)
+			h, err := w.derive(fp, op, name, false)
 			if errors.Is(err, errTag) {
 				return fmt.Errorf("%s.%s: %w", f.name, name, err)
 			}
@@ -83,14 +85,14 @@ func run(dir string, compare bool) error {
 			}
 			gens = append(gens, h)
 		}
-		if len(gens) == 0 && fp.hasHandlersType {
+		if len(gens) == 0 && len(fp.handWritten) > 0 {
 			continue
 		}
 		src, err := w.render(fp, gens)
 		if err != nil {
 			return fmt.Errorf("%s: %w", f.name, err)
 		}
-		err = os.WriteFile(filepath.Join(f.dir, genFile), src, 0o644) //nolint:gosec // generated Go source, readable like the rest of the tree
+		err = os.WriteFile(filepath.Join(dir, layout.HandlersFile(f.name)), src, 0o644) //nolint:gosec // generated Go source, readable like the rest of the tree
 		if err != nil {
 			return err
 		}
@@ -113,16 +115,18 @@ func run(dir string, compare bool) error {
 	return nil
 }
 
-// removeStale deletes the last run's output, which would count as
-// hand-written.
-func removeStale(feats []feat) error {
-	for _, f := range feats {
-		err := os.Remove(filepath.Join(f.dir, genFile))
-		if err != nil && !os.IsNotExist(err) {
+// removeStale deletes the last run's handlers, some of a feature that may be
+// gone, and makes sure the folder is there.
+func removeStale(dir string) error {
+	old, err := filepath.Glob(filepath.Join(dir, layout.HandlersFile("*")))
+	if err != nil {
+		return err
+	}
+	for _, f := range old {
+		err := os.Remove(f)
+		if err != nil {
 			return err
 		}
 	}
-	return nil
+	return os.MkdirAll(filepath.Join(dir, layout.ServerDir), 0o750)
 }
-
-const genFile = "handlers.gen.go"

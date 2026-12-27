@@ -95,7 +95,7 @@ var commands = []command{
 		writes: []string{
 			"the operation in internal/features/<feature>/spec.yml, with x-problems: [not-implemented] (and new schemas, with their models)",
 			"an Operations method in operations.go: a stub that answers 501 Not Implemented until you write it",
-			"the handler (handlers.gen.go), and build.go's wiring on a feature's first route",
+			"the handler (gen/server), and build.go's wiring on a feature's first route",
 		},
 		you: []string{
 			"the operation's body in operations.go",
@@ -118,7 +118,7 @@ var commands = []command{
 		},
 		writes: []string{
 			"problems.yml, the feature's spec.yml, or api-spec.yml's x-shared-errors (--shared)",
-			"errs/ and the problems package, regenerated",
+			"gen/errs and gen/problems, regenerated",
 		},
 		you: []string{
 			"return the error from the operation",
@@ -150,7 +150,7 @@ var commands = []command{
 		},
 		you: []string{
 			"the query's SQL (the feature's table has to exist first)",
-			"ts gen --fix then makes it a method of internal/sqlc's DB, and the operation of the same name call it (ts help queries)",
+			"ts gen --fix then makes it a method of gen/db's DB, and the operation of the same name call it (ts help queries)",
 		},
 		examples: []string{"ts add query todos ListTodos --route", "ts add query todos GetTodo"},
 	},
@@ -169,7 +169,7 @@ var commands = []command{
 			"--spec-only   only bundle the spec and the problems package",
 			"--fix         propose the mechanical fixes (x-problems drift, a string enum with no Go type, a column whose model has a type of its own, an operation with a query of its name); shows a diff and asks first (-y applies)",
 		},
-		writes: []string{"internal/sqlc, api-spec.gen.yml, internal/problems, errs/*.gen.go, internal/openapi, handlers.gen.go, internal/app/server.gen.go"},
+		writes: []string{"gen/: the bundled spec, openapi, problems, errs, db and server"},
 		you:    []string{"nothing: run it after changing a spec, a problems file, a migration or a query"},
 		examples: []string{
 			"ts gen",
@@ -196,7 +196,7 @@ var commands = []command{
 			"DEAD_DEPS: a Deps field its feature never uses",
 			"DEAD_PORT: an interface method nobody calls",
 			"DEAD_SQL: a query nothing outside tests runs",
-			"LEAKED_OPENAPI: internal/openapi imported outside Build and a feature's handlers.go",
+			"LEAKED_OPENAPI: gen/openapi imported outside Build and a feature's handlers.go",
 			"DOUBLE_HOP: an operation that only calls another one",
 			"STALE_ROUTES: a Worker's cloudflare/src/routes.ts that doesn't match the spec",
 		},

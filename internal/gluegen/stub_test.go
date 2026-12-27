@@ -36,7 +36,7 @@ func TestZero(t *testing.T) {
 
 func TestDeepUnaliasAndGeneratedIn(t *testing.T) {
 	models := types.NewPackage("example.com/m/models", "models")
-	api := types.NewPackage("example.com/m/internal/openapi", "openapi")
+	api := types.NewPackage("example.com/m/gen/openapi", "openapi")
 	todo := types.NewNamed(types.NewTypeName(0, models, "Todo", nil), types.NewStruct(nil, nil), nil)
 	alias := types.NewAlias(types.NewTypeName(0, api, "Todo", nil), todo)
 	q := func(p *types.Package) string { return p.Name() }

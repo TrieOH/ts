@@ -123,7 +123,7 @@ var (
 
 func newDBModel(module, dir string, pkgs []*packages.Package, prog *ssa.Program) (*dbModel, error) {
 	m := &dbModel{
-		sqlcPkg:     module + "/internal/sqlc",
+		sqlcPkg:     module + "/" + layout.SQLCDir,
 		errsPkg:     module + "/" + layout.ErrsDir,
 		annotations: map[string]queries.Query{},
 		queries:     map[string]query{},
@@ -135,7 +135,7 @@ func newDBModel(module, dir string, pkgs []*packages.Package, prog *ssa.Program)
 		switch p.PkgPath {
 		case m.sqlcPkg:
 			sqlcPkg = p
-		case module + "/internal/problems":
+		case module + "/" + layout.ProblemsDir:
 			problemsPkg = p
 		}
 	})

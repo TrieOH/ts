@@ -5,9 +5,8 @@
 //     (httpserver.StrictStack). The option structs and the strict function
 //     types it fills are generated per package, so the glue cannot live in
 //     lib/httpserver; generating it keeps one copy of it in the repo.
-//   - server.gen.go in internal/app: the server type that embeds the
-//     Handlers of every feature folder that declares one, so adding a
-//     feature doesn't mean editing a list.
+//   - server.gen.go in gen/server: the Server type that embeds the handlers
+//     of every feature, so adding a feature doesn't mean editing a list.
 //
 // ts gen runs it after oapi-codegen (Run).
 package strictmount

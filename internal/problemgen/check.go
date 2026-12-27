@@ -220,15 +220,15 @@ func compare(op operation, returned map[string]bool) Mismatch {
 }
 
 // handlerMethods are the strict server's methods by name: the generated
-// server type in internal/app, which embeds every feature's Handlers.
+// Server of gen/server, which embeds every feature's handlers.
 func handlerMethods(prog *ssa.Program, module string) (map[string]*ssa.Function, error) {
-	app := prog.ImportedPackage(module + "/internal/app")
-	if app == nil {
-		return nil, fmt.Errorf("%s/internal/app isn't loaded", module)
+	server := prog.ImportedPackage(module + "/" + layout.ServerDir)
+	if server == nil {
+		return nil, fmt.Errorf("%s/%s isn't loaded", module, layout.ServerDir)
 	}
-	obj, ok := app.Pkg.Scope().Lookup("server").(*types.TypeName)
+	obj, ok := server.Pkg.Scope().Lookup("Server").(*types.TypeName)
 	if !ok {
-		return nil, fmt.Errorf("%s/internal/app has no server type: run strictmount first", module)
+		return nil, fmt.Errorf("%s/%s has no Server type: run strictmount first", module, layout.ServerDir)
 	}
 	ptr := types.NewPointer(obj.Type())
 	out := map[string]*ssa.Function{}

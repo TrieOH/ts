@@ -607,7 +607,7 @@ func TestNamedErrors(t *testing.T) {
 	}
 	bundled, src := generate(t, specPath)
 
-	for _, want := range []string{`"svc/errs"`, "{errs.ErrAddSelf, AddSelf}"} {
+	for _, want := range []string{`"svc/gen/errs"`, "{errs.ErrAddSelf, AddSelf}"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("package lacks %s", want)
 		}
@@ -945,7 +945,7 @@ func TestWorkspaceSharedProblemsFallbackAndHeader(t *testing.T) {
 	write("services/orders/problems.yml", ownProblems)
 	specPath := write("services/orders/api-spec.yml", spec)
 
-	specOut := filepath.Join(filepath.Dir(specPath), "api-spec.gen.yml")
+	specOut := filepath.Join(filepath.Dir(specPath), "gen/api-spec.yml")
 	goOut := filepath.Join(filepath.Dir(specPath), "internal", "problems", "problems.gen.go")
 	err := Run(specPath, specOut, goOut)
 	if err != nil {

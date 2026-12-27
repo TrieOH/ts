@@ -149,7 +149,7 @@ func dbFindings(ctx context.Context, root string, o Options, b *Backend) {
 var queryMethod = regexp.MustCompile(`(?m)^func \(q \*Queries\) ([A-Z]\w*)\(`)
 
 // unusedQueries are sqlc's Queries methods that no code of the backend
-// outside internal/sqlc calls (a selector of that name anywhere counts).
+// outside gen/db calls (a selector of that name anywhere counts).
 func unusedQueries(root string) ([]string, error) {
 	gen, err := filepath.Glob(filepath.Join(root, layout.SQLCDir, "*.go"))
 	if err != nil || len(gen) == 0 {
@@ -176,7 +176,11 @@ func unusedQueries(root string) ([]string, error) {
 		}
 		if d.IsDir() {
 			switch filepath.Base(p) {
-			case "sqlc", "openapi", "node_modules", ".git", "cloudflare":
+			case "node_modules", ".git", "cloudflare":
+				return filepath.SkipDir
+			}
+			switch filepath.ToSlash(rel(root, p)) {
+			case layout.SQLCDir, layout.OpenAPIDir:
 				return filepath.SkipDir
 			}
 			return nil
@@ -210,7 +214,7 @@ func unusedQueries(root string) ([]string, error) {
 var declaredQuery = regexp.MustCompile(`(?m)^-- name:\s+([A-Z]\w*)\b`)
 
 // ungeneratedQueries are queries declared in db/queries/*.sql that sqlc
-// hasn't generated into internal/sqlc/*.sql.go yet.
+// hasn't generated into gen/db/*.sql.go yet.
 func ungeneratedQueries(root string) []string {
 	sqlFiles, _ := filepath.Glob(filepath.Join(root, layout.QueriesDir, "*.sql"))
 	if len(sqlFiles) == 0 {

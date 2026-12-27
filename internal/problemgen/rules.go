@@ -6,6 +6,8 @@ import (
 	"go/types"
 	"slices"
 
+	"github.com/TrieOH/ts/internal/layout"
+
 	"golang.org/x/tools/go/packages"
 )
 
@@ -25,14 +27,14 @@ func mapperRules(module string, pkgs []*packages.Package, slugOf map[string]stri
 	var errmap, probs *packages.Package
 	packages.Visit(pkgs, nil, func(p *packages.Package) {
 		switch p.PkgPath {
-		case module + "/internal/app/errmap":
+		case module + "/" + layout.AppDir + "/errmap":
 			errmap = p
-		case module + "/internal/problems":
+		case module + "/" + layout.ProblemsDir:
 			probs = p
 		}
 	})
 	if probs == nil {
-		return nil, fmt.Errorf("%s/internal/problems isn't generated: run problemgen first", module)
+		return nil, fmt.Errorf("%s/%s isn't generated: run problemgen first", module, layout.ProblemsDir)
 	}
 	r := &ruleReader{slugOf: slugOf, probsPath: probs.PkgPath, funcs: map[string]*ast.FuncDecl{}}
 	for _, p := range []*packages.Package{errmap, probs} {

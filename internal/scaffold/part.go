@@ -233,7 +233,7 @@ func (a *adder) problems() error {
 		}
 	}
 	err = a.editMain(func(e *goEdit) error {
-		e.imports = append(e.imports, a.d.Module+"/internal/problems")
+		e.imports = append(e.imports, a.d.Module+"/"+layout.ProblemsDir)
 		err := e.appField("Errors", "problems.Mapper(nil)")
 		if err != nil {
 			return err
