@@ -23,7 +23,7 @@ import (
 // Go source.
 type goField struct{ name, typ string }
 
-// dbMethod is a query's method on internal/sqlc's DB.
+// dbMethod is a query's method on gen/db's DB.
 type dbMethod struct {
 	params  []goField // after ctx
 	results string    // as written: (*models.Todo, error)
@@ -61,7 +61,7 @@ func WireQueries(root string) ([]edits.File, error) {
 	return out, nil
 }
 
-// readDB reads internal/sqlc: the methods of its DB, and its structs (the
+// readDB reads gen/db: the methods of its DB, and its structs (the
 // queries' params).
 func readDB(root string) (map[string]dbMethod, map[string][]goField, error) {
 	files, err := filepath.Glob(filepath.Join(root, layout.SQLCDir, "*.go"))
@@ -219,7 +219,7 @@ func queryArgs(params, have []goField, structs, models map[string][]goField) str
 					lit.WriteString("\t\t// TODO: " + f.name + " (" + f.typ + ")\n")
 				}
 			}
-			v = "sqlc." + p.typ + "{\n" + lit.String() + "\t}"
+			v = "db." + p.typ + "{\n" + lit.String() + "\t}"
 		case v == "":
 			v = "*new(" + p.typ + ") /* TODO: " + p.name + " */"
 		}
@@ -289,7 +289,7 @@ func dbField(file *ast.File) string {
 	return name
 }
 
-// isDB reports whether a type is *sqlc.DB.
+// isDB reports whether a type is *db.DB.
 func isDB(t ast.Expr) bool {
 	star, ok := t.(*ast.StarExpr)
 	if !ok {
@@ -300,7 +300,7 @@ func isDB(t ast.Expr) bool {
 		return false
 	}
 	pkg, ok := sel.X.(*ast.Ident)
-	return ok && pkg.Name == "sqlc"
+	return ok && pkg.Name == "db"
 }
 
 func onOperationsDecl(fn *ast.FuncDecl) bool {

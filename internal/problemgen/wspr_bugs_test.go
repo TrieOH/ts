@@ -55,7 +55,7 @@ components:
   schemas: {}
 `)
 
-	specOut := filepath.Join(root, "api-spec.gen.yml")
+	specOut := filepath.Join(root, "gen/api-spec.yml")
 	goOut := filepath.Join(root, "internal", "problems", "problems.gen.go")
 	err := os.MkdirAll(filepath.Dir(goOut), 0o750)
 	if err != nil {

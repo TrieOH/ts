@@ -75,7 +75,7 @@ func TestNewAppWritesAWorkspaceUsingTheKit(t *testing.T) {
 		"go.work":    {"go 1.27.5\n", "use ../../ts/kit\n"},
 		"justfile":   {"`just run shopd`", "go tool ts gen"},
 		"README.md":  {"# Shop\n", "`api/shopd`", "`../../ts/kit`"},
-		".gitignore": {"api/*/internal/openapi/", "/.bin/"},
+		".gitignore": {"api/*/gen/\n", "/.bin/"},
 	} {
 		got := read(t, filepath.Join(app, file))
 		for _, w := range wants {

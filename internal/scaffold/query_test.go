@@ -26,14 +26,14 @@ import (
 	"fmt"
 	"uuid"
 
-	"todo/internal/sqlc"
+	"todo/gen/db"
 	"todo/models"
 
 	"github.com/TrieOH/ts/kit/httpserver"
 )
 
 type Deps struct {
-	DB *sqlc.DB
+	DB *db.DB
 }
 
 type Operations struct{ Deps }
@@ -107,7 +107,7 @@ func TestAddQueryAndWire(t *testing.T) {
 // what WireQueries proposes.
 func wireAfterGen(t *testing.T, root string) {
 	t.Helper()
-	gen := `package sqlc
+	gen := `package db
 
 import (
 	"context"
@@ -147,7 +147,7 @@ func (d *DB) DeleteTodo(ctx context.Context, id uuid.UUID) error { return nil }
 	ops := string(files[0].New)
 	for _, want := range []string{
 		"return o.DB.GetTodo(ctx, todoID)", // its only uuid param
-		"return o.DB.CreateTodo(ctx, sqlc.CreateTodoParams{\n\t\tTitle: body.Title,\n\t\t// TODO: Extra (int)\n\t})",
+		"return o.DB.CreateTodo(ctx, db.CreateTodoParams{\n\t\tTitle: body.Title,\n\t\t// TODO: Extra (int)\n\t})",
 		`fmt.Errorf("operations.ListTodos: %w", httpserver.ErrNotImplemented)`,  // no query
 		`fmt.Errorf("operations.DeleteTodo: %w", httpserver.ErrNotImplemented)`, // the query gives no todo back
 	} {

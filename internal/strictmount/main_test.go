@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/TrieOH/ts/internal/layout"
 )
 
 // The generated file is never formatted after it is written, so the source
@@ -34,10 +36,13 @@ func TestServerSourceEmbedsEveryFeatureWithHandlers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("api_keys/handlers.go", "package api_keys\n\ntype Handlers struct{}\n")
-	write("store/raw.go", "package storefront\n\ntype Handlers struct{}\n")
-	write("crypto/repo.go", "package crypto\n\ntype Repo struct{}\n")
-	write("crypto/handlers_test.go", "package crypto\n\ntype Handlers struct{}\n")
+	write(layout.FeaturesDir+"/api_keys/operations.go", "package api_keys\n\ntype Operations struct{}\n")
+	write(layout.HandlersFile("api_keys"), "package server\n")
+	write(layout.FeaturesDir+"/webhooks/handlers.go", "package webhooks\n\ntype Handlers struct{}\n")
+	write(layout.HandlersFile("webhooks"), "package server\n")
+	write(layout.FeaturesDir+"/store/raw.go", "package storefront\n\ntype Handlers struct{}\n")
+	write(layout.FeaturesDir+"/crypto/repo.go", "package crypto\n\ntype Repo struct{}\n")
+	write(layout.FeaturesDir+"/crypto/handlers_test.go", "package crypto\n\ntype Handlers struct{}\n")
 
 	features, err := findFeatures("Svc", dir)
 	if err != nil {
@@ -51,24 +56,26 @@ func TestServerSourceEmbedsEveryFeatureWithHandlers(t *testing.T) {
 	for _, want := range []string{
 		`"Svc/internal/features/api_keys"`,
 		`storefront "Svc/internal/features/store"`,
-		"apiKeysHandlers = api_keys.Handlers",
-		"storeHandlers   = storefront.Handlers",
-		"\t*apiKeysHandlers\n\t*storeHandlers\n}",
-		"var _ openapi.StrictServerInterface = (*server)(nil)",
-		"func newServer(\n\tapiKeys *api_keys.Handlers,\n\tstore *storefront.Handlers,\n) *server {",
-		"apiKeysHandlers: apiKeys,",
-		"storeHandlers:   store,",
+		"storeByHand    = storefront.Handlers",
+		"webhooksByHand = webhooks.Handlers",
+		"type Server struct {\n\t*apiKeysHandlers\n\t*storeByHand\n\t*webhooksHandlers\n\t*webhooksByHand\n}",
+		"var _ openapi.StrictServerInterface = (*Server)(nil)",
+		"func New(\n\tapiKeysOps *api_keys.Operations,\n\tstoreOps *storefront.Operations,\n\twebhooksOps *webhooks.Operations,\n) *Server {",
+		"&apiKeysHandlers{ops: apiKeysOps},",
+		"storefront.NewHandlers(storeOps),",
+		"&webhooksHandlers{ops: webhooksOps},",
+		"webhooks.NewHandlers(webhooksOps),",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("generated source lacks %q:\n%s", want, got)
 		}
 	}
 	if strings.Contains(got, "crypto") {
-		t.Errorf("a folder without a non-test Handlers type was embedded:\n%s", got)
+		t.Errorf("a folder without routes was embedded:\n%s", got)
 	}
 }
 
-// A new Backend has no feature yet: newServer takes nothing.
+// A new Backend has no feature yet: New takes nothing.
 func TestServerSourceNoFeatures(t *testing.T) {
 	features, err := findFeatures("Svc", filepath.Join(t.TempDir(), "missing"))
 	if err != nil {
@@ -79,7 +86,7 @@ func TestServerSourceNoFeatures(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := string(src)
-	for _, want := range []string{"type server struct {\n}", "func newServer() *server {\n\treturn &server{}\n}"} {
+	for _, want := range []string{"type Server struct {\n}", "func New() *Server {\n\treturn &Server{}\n}"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("server.gen.go lacks %q:\n%s", want, got)
 		}

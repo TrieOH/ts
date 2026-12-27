@@ -1,10 +1,10 @@
 // Package {{.Pkg}} is the {{.Name}} feature's operations.
 package {{.Pkg}}
 {{if .DB}}
-import "{{.Module}}/internal/sqlc"
+import "{{.Module}}/gen/db"
 
 type Deps struct {
-	DB *sqlc.DB
+	DB *db.DB
 }{{else}}
 type Deps struct{}{{end}}
 

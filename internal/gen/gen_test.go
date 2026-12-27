@@ -50,7 +50,7 @@ func TestQueriesWritesStubWithoutQueries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected stub %s/db.go: %v", layout.SQLCDir, err)
 	}
-	for _, want := range []string{"package sqlc", "type Queries struct", "func New(db DBTX) *Queries", "func (q *Queries) WithTx(tx pgx.Tx) *Queries"} {
+	for _, want := range []string{"package db", "type Queries struct", "func New(db DBTX) *Queries", "func (q *Queries) WithTx(tx pgx.Tx) *Queries"} {
 		if !strings.Contains(string(got), want) {
 			t.Errorf("stub db.go lacks %q:\n%s", want, got)
 		}

@@ -29,9 +29,9 @@ sql:
     schema: "db/migrations"
     queries: "db/queries/*.sql"
     gen:
-      go: { package: "sqlc", sql_package: "pgx/v5", emit_json_tags: true, emit_pointers_for_null_types: true, out: "internal/sqlc" }
+      go: { package: "db", sql_package: "pgx/v5", emit_json_tags: true, emit_pointers_for_null_types: true, out: "gen/db" }
     codegen:
-      - { plugin: "ts-db", out: "internal/sqlc" }
+      - { plugin: "ts-db", out: "gen/db" }
 plugins:
   - { name: "ts-db", process: { cmd: "ts" }, env: ["PATH"] }
 `

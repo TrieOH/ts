@@ -58,7 +58,7 @@ DROP TABLE todos;
 	if !strings.Contains(string(cfg), "codegen:\n      - { plugin: \"ts-db\"") {
 		t.Errorf("sqlc.yaml doesn't run ts's plugin:\n%s", cfg)
 	}
-	models, err := os.ReadFile(filepath.Join(root, "internal", "sqlc", "models.go")) //nolint:gosec // test output
+	models, err := os.ReadFile(filepath.Join(root, "gen", "db", "models.go")) //nolint:gosec // test output
 	if err != nil {
 		t.Fatal(err)
 	}

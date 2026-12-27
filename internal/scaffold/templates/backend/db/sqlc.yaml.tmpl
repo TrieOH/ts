@@ -6,11 +6,11 @@ sql:
     queries: "db/queries/*.sql"
     gen:
       go:
-        package: "sqlc"
+        package: "db"
         sql_package: "pgx/v5"
         emit_json_tags: true
         emit_pointers_for_null_types: true
-        out: "internal/sqlc"
+        out: "gen/db"
         # Plain Go types instead of pgtype.*, the ones the models have. "uuid"
         # is the standard library's uuid package. ts gen --fix adds the
         # columns whose models have a type of their own.
@@ -26,7 +26,7 @@ sql:
     # DB: the same queries with named errors and models, joining the context's
     # transaction (ts help queries).
     codegen:
-      - { plugin: "ts-db", out: "internal/sqlc" }
+      - { plugin: "ts-db", out: "gen/db" }
 
 plugins:
   - name: "ts-db"

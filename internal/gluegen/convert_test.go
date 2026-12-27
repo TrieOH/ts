@@ -12,7 +12,7 @@ func named(pkg *types.Package, name string, under types.Type) *types.Named {
 
 func TestConvert(t *testing.T) {
 	models := types.NewPackage("shopd/models", "models")
-	api := types.NewPackage("shopd/internal/openapi", "openapi")
+	api := types.NewPackage("shopd/gen/openapi", "openapi")
 	id := types.NewField(token.NoPos, models, "ID", types.Typ[types.Int64], false)
 	label := named(models, "Label", types.NewStruct([]*types.Var{id}, nil))
 	// type GetLabel200JSONResponse Label: the model's own shape, one field.

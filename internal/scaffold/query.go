@@ -163,7 +163,7 @@ func HasQuery(root, feature, name string) bool {
 }
 
 // AddQuery writes q's skeleton at the end of db/queries/<feature>.sql, at
-// column 1 and with @name params. ts gen makes it a method of internal/sqlc's
+// column 1 and with @name params. ts gen makes it a method of gen/db's
 // DB, which the operations call. It returns the file it changed.
 func AddQuery(root string, q Query) (string, error) {
 	err := CheckQueryName(q.Name)

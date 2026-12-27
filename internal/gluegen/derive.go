@@ -23,7 +23,7 @@ import (
 
 type world struct {
 	fset      *token.FileSet
-	api       *packages.Package // internal/openapi
+	api       *packages.Package // gen/openapi
 	module    string
 	pkgs      map[string]*packages.Package // feature dir (abs) → package
 	cmp       []cmpResult
@@ -76,10 +76,9 @@ func load(dir string) (*world, error) {
 type featPkg struct {
 	feat
 
-	pkg             *packages.Package
-	ops             types.Type // *Operations
-	hasHandlersType bool       // Handlers is declared by hand
-	handWritten     map[string]*ast.FuncDecl
+	pkg         *packages.Package
+	ops         types.Type // *Operations
+	handWritten map[string]*ast.FuncDecl
 }
 
 func (w *world) feature(f feat) (*featPkg, error) {
@@ -97,19 +96,13 @@ func (w *world) feature(f feat) (*featPkg, error) {
 			continue
 		}
 		for _, d := range file.Decls {
-			switch d := d.(type) {
-			case *ast.GenDecl:
-				for _, s := range d.Specs {
-					if ts, ok := s.(*ast.TypeSpec); ok && ts.Name.Name == "Handlers" {
-						fp.hasHandlersType = true
-					}
-				}
-			case *ast.FuncDecl:
-				if d.Recv != nil && recvName(d) == "Handlers" {
-					fp.handWritten[d.Name.Name] = d
-				}
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv != nil && recvName(fn) == "Handlers" {
+				fp.handWritten[fn.Name.Name] = fn
 			}
 		}
+	}
+	if len(fp.handWritten) > 0 && p.Types.Scope().Lookup("NewHandlers") == nil {
+		return nil, fmt.Errorf("%s has handlers written by hand and nothing makes them: add to its handlers.go\n\ttype Handlers struct{ ops *Operations }\n\n\tfunc NewHandlers(ops *Operations) *Handlers { return &Handlers{ops: ops} }", f.name)
 	}
 	return fp, nil
 }
@@ -151,10 +144,11 @@ type gen struct {
 	whole *source  // the body as a whole, when there is a JSON body
 	pre   []string // statements before the call: what fromPath fills
 	imps  map[string]string
+	own   bool // write it as the feature itself would, to compare with a hand-written one
 }
 
 func (g *gen) qual(p *types.Package) string {
-	if p == g.fp.pkg.Types {
+	if g.own && p == g.fp.pkg.Types {
 		return ""
 	}
 	g.imps[p.Path()] = p.Name()
@@ -163,12 +157,12 @@ func (g *gen) qual(p *types.Package) string {
 
 // derive writes the handler of an operation as a call to Operations.op, or
 // says why it can't be done exactly.
-func (w *world) derive(fp *featPkg, spec operation, op string) (*handler, error) {
+func (w *world) derive(fp *featPkg, spec operation, op string, own bool) (*handler, error) {
 	name := goName(spec.id)
 	if fp.ops == nil {
 		return nil, errors.New("the feature has no Operations type")
 	}
-	g := &gen{w: w, fp: fp, imps: map[string]string{}}
+	g := &gen{w: w, fp: fp, imps: map[string]string{}, own: own}
 	g.qual(w.api.Types)
 
 	success, empty, err := w.success(name)
@@ -187,10 +181,9 @@ func (w *world) derive(fp *featPkg, spec operation, op string) (*handler, error)
 	if err != nil {
 		return nil, err
 	}
-	for _, s := range g.srcs {
-		if !s.used {
-			return nil, fmt.Errorf("request input %s is not passed to Operations.%s", s.expr, op)
-		}
+	err = g.allUsed(op)
+	if err != nil {
+		return nil, err
 	}
 	ret, err := g.response(sig, success, op)
 	if err != nil {
@@ -215,7 +208,7 @@ func (w *world) derive(fp *featPkg, spec operation, op string) (*handler, error)
 	}
 	call := "h.ops." + op + "(" + strings.Join(args, ", ") + ")"
 	var b strings.Builder
-	fmt.Fprintf(&b, "func (h *Handlers) %s(ctx context.Context, %s %s.%sRequestObject) (%s.%sResponseObject, error) {\n", name, reqName, api, name, api, name)
+	fmt.Fprintf(&b, "func (h *%s) %s(ctx context.Context, %s %s.%sRequestObject) (%s.%sResponseObject, error) {\n", g.receiver(), name, reqName, api, name, api, name)
 	if caller != "" {
 		fmt.Fprintf(&b, "%s, err := %s\nif err != nil {\nreturn nil, err\n}\n", callerParam, caller)
 	}
@@ -237,7 +230,42 @@ func (w *world) derive(fp *featPkg, spec operation, op string) (*handler, error)
 	}
 	b.WriteString(hooks)
 	fmt.Fprintf(&b, "return %s, nil\n}\n", ret)
+	err = g.reachable(b.String(), op)
+	if err != nil {
+		return nil, err
+	}
 	return &handler{name: name, src: b.String(), imports: g.imps}, nil
+}
+
+// allUsed refuses a request input that no argument takes.
+func (g *gen) allUsed(op string) error {
+	for _, s := range g.srcs {
+		if !s.used {
+			return fmt.Errorf("request input %s is not passed to Operations.%s", s.expr, op)
+		}
+	}
+	return nil
+}
+
+// receiver is the type the handler is a method of.
+func (g *gen) receiver() string {
+	if g.own {
+		return "Handlers"
+	}
+	return layout.HandlersType(g.fp.name)
+}
+
+// reachable refuses a handler that names something only the feature's own
+// package can: it's written into another one.
+func (g *gen) reachable(src, op string) error {
+	if g.own {
+		return nil
+	}
+	private := regexp.MustCompile(`\b` + g.fp.pkg.Types.Name() + `\.[a-z]\w*`).FindString(src)
+	if private == "" {
+		return nil
+	}
+	return fmt.Errorf("operations.%s uses %s, which only its own package can: export it, or move it to models", op, private)
 }
 
 // success is the operation's one 2xx response type. An operation may also
@@ -302,7 +330,7 @@ func (g *gen) signature(op string) (*types.Signature, error) {
 func (g *gen) inputs(name string) error {
 	reqObj := g.w.api.Types.Scope().Lookup(name + "RequestObject")
 	if reqObj == nil {
-		return errors.New("no " + name + "RequestObject in internal/openapi")
+		return errors.New("no " + name + "RequestObject in gen/openapi")
 	}
 	for f := range reqObj.Type().Underlying().(*types.Struct).Fields() {
 		switch f.Name() {
@@ -544,7 +572,8 @@ func (w *world) isInput(t types.Type) bool {
 }
 
 func (w *world) render(fp *featPkg, gens []*handler) ([]byte, error) {
-	fileImports := map[string]string{}
+	pkg := fp.pkg.Types
+	fileImports := map[string]string{pkg.Path(): pkg.Name()}
 	if len(gens) > 0 {
 		fileImports["context"] = "context"
 	}
@@ -554,24 +583,23 @@ func (w *world) render(fp *featPkg, gens []*handler) ([]byte, error) {
 
 	var b bytes.Buffer
 	b.WriteString("// Code generated by ts gen (gluegen). DO NOT EDIT.\n\n")
-	fmt.Fprintf(&b, "package %s\n\n", fp.pkg.Types.Name())
+	b.WriteString("package server\n\n")
 	paths := make([]string, 0, len(fileImports))
 	for p := range fileImports {
 		paths = append(paths, p)
 	}
 	sort.Strings(paths)
-	if len(paths) > 0 {
-		b.WriteString("import (\n")
-		for _, p := range paths {
-			fmt.Fprintf(&b, "%q\n", p)
+	b.WriteString("import (\n")
+	for _, p := range paths {
+		if fileImports[p] != filepath.Base(p) {
+			b.WriteString(fileImports[p] + " ")
 		}
-		b.WriteString(")\n\n")
+		fmt.Fprintf(&b, "%q\n", p)
 	}
-	if !fp.hasHandlersType {
-		b.WriteString("// Handlers serves the feature's routes; every one only translates.\n")
-		b.WriteString("type Handlers struct {\nops *Operations\n}\n\n")
-		b.WriteString("func NewHandlers(ops *Operations) *Handlers { return &Handlers{ops: ops} }\n\n")
-	}
+	b.WriteString(")\n\n")
+	recv := layout.HandlersType(fp.name)
+	fmt.Fprintf(&b, "// %s serves the routes of %s; every one only translates.\n", recv, fp.name)
+	fmt.Fprintf(&b, "type %s struct {\nops *%s.Operations\n}\n\n", recv, pkg.Name())
 	sort.Slice(gens, func(i, j int) bool { return gens[i].name < gens[j].name })
 	for _, g := range gens {
 		b.WriteString(g.src + "\n")

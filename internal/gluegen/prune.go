@@ -57,7 +57,7 @@ func reproduced(dir string) (map[string][][2]int, error) {
 			if hand == nil || calledOp(hand) != name {
 				continue
 			}
-			gen, err := w.derive(fp, op, name)
+			gen, err := w.derive(fp, op, name, true)
 			if err != nil || canon(w.fset, hand) != canonSrc(gen.src) {
 				continue
 			}

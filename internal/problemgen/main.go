@@ -3,7 +3,7 @@
 // the Backend's directory, after sqlc and before oapi-codegen (ts gen runs
 // it):
 //
-//	Run("api-spec.yml", "api-spec.gen.yml", "internal/problems/problems.gen.go")
+//	Run("api-spec.yml", "gen/api-spec.yml", "gen/problems/problems.gen.go")
 //
 // The spec is split by feature: each feature's
 // internal/features/<name>/spec.yml declares its paths, the components only
@@ -42,8 +42,7 @@
 // (IntentStatusError), a struct with a field per member, and its detail a
 // template naming members in braces ({intent_status}). x-shared-errors
 // names errors answered by a shared problem the same way. Every one is
-// generated into the Backend's errs package (errs/errs.gen.go, next to the
-// spec) and Mapper answers it with its problem, so the Backend's own mapper
+// generated into the Backend's errs package (gen/errs) and Mapper answers it with its problem, so the Backend's own mapper
 // keeps only the errors the spec can't express. A detail that only repeats
 // the title fails: the detail says what went wrong and what to do.
 //
@@ -55,9 +54,6 @@ package problemgen
 import (
 	"context"
 	"errors"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -70,7 +66,7 @@ import (
 )
 
 // Run bundles the spec at specPath into specOut and writes the problems
-// package to goOut, the errs file next to the spec and, with the cloudflare
+// package to goOut, the errs package and, with the cloudflare
 // part on, the Worker's route list.
 func Run(specPath, specOut, goOut string) error {
 	b, err := load(specPath)
@@ -86,6 +82,10 @@ func Run(specPath, specOut, goOut string) error {
 		set(ensure(b.root, "info"), "version", node(v))
 	}
 	spec, err := b.bundle()
+	if err != nil {
+		return err
+	}
+	err = os.MkdirAll(filepath.Dir(specOut), 0o750)
 	if err != nil {
 		return err
 	}
@@ -203,7 +203,7 @@ func modulePath(dir string) (string, error) {
 }
 
 // NamedErrors are the errors the Backend at root can return by name: those
-// its problems declare, and the ones it declares by hand in errs/.
+// its problems declare.
 func NamedErrors(root string) (map[string]bool, error) {
 	b, err := load(filepath.Join(root, layout.SpecFile))
 	if err != nil {
@@ -217,30 +217,6 @@ func NamedErrors(root string) (map[string]bool, error) {
 	}
 	for _, e := range b.sharedErrors {
 		out[e.Error] = true
-	}
-	files, err := filepath.Glob(filepath.Join(root, layout.ErrsDir, "*.go"))
-	if err != nil {
-		return nil, err
-	}
-	for _, f := range files {
-		if filepath.Base(f) == filepath.Base(layout.ErrsGoFile) {
-			continue // what the problems declared last time
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), f, nil, parser.SkipObjectResolution)
-		if err != nil {
-			return nil, err
-		}
-		for _, d := range file.Decls {
-			gd, ok := d.(*ast.GenDecl)
-			if !ok || gd.Tok != token.VAR {
-				continue
-			}
-			for _, s := range gd.Specs {
-				for _, n := range s.(*ast.ValueSpec).Names {
-					out[n.Name] = true
-				}
-			}
-		}
 	}
 	return out, nil
 }

@@ -128,15 +128,14 @@ var sharedSentinels = []sentinel{
 }
 `
 
-// errsFile is where the Backend's generated named errors go, next to the
-// ones written by hand.
+// errsFile is where the Backend's named errors go.
 const errsFile = layout.ErrsGoFile
 
 func (b *bundler) goSource(spec []byte) ([]byte, error) {
 	var s strings.Builder
 	errsImport := ""
 	if b.hasErrors() {
-		errsImport = strconv.Quote(b.module + "/errs")
+		errsImport = strconv.Quote(b.module + "/" + layout.ErrsDir)
 	}
 	uuidImport := ""
 	if b.usesUUID() {
