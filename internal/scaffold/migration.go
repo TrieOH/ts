@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/TrieOH/ts/internal/layout"
+	"github.com/TrieOH/ts/kit/backend/jobs"
 )
 
 var (
@@ -64,4 +65,17 @@ func Migration(root, name string) (string, error) {
 		return "", err
 	}
 	return path, nil
+}
+
+// FailedJobs writes the migration of the job manager's failed_jobs table, and
+// returns its path.
+func FailedJobs(root string) (string, error) {
+	if HasTable(root, "failed_jobs") {
+		return "", fmt.Errorf("%w: a migration makes failed_jobs", ErrExists)
+	}
+	path, err := Migration(root, "failed_jobs")
+	if err != nil {
+		return "", err
+	}
+	return path, os.WriteFile(path, []byte(jobs.FailedMigration), 0o644) //nolint:gosec // source, readable like the rest of the tree
 }

@@ -14,6 +14,10 @@
 //	                                       (:batchexec); without it, its index
 //	-- @queue                              also write QueueX, which adds the
 //	                                       query to a pgx.Batch
+//	-- @cache 60s Todo(id)                 keep the result in memory that long,
+//	                                       under that name; without a name,
+//	                                       until it expires (:one, :many)
+//	-- @purge Todo(id)                     drop what is kept under that name
 //
 // Without @returns, a query that gives a table's whole row gives the model of
 // the same name (todos: models.Todo) when there is one, and any other query
@@ -28,8 +32,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/TrieOH/ts/internal/layout"
+	"github.com/TrieOH/ts/kit/cache"
 )
 
 // Query is one query and its annotations.
@@ -46,6 +52,9 @@ type Query struct {
 	Returns   string            // the model, like models.Todo, Row, or ""
 	Item      string            // the param that names a batch's item, or ""
 	Queue     bool              // can join a pgx.Batch
+	Cache     time.Duration     // how long its result is kept, 0 for not at all
+	About     string            // the name it's kept under, like Todo(id), or ""
+	Purges    []string          // the names it drops
 }
 
 // Row is @returns' value for sqlc's own row.
@@ -54,11 +63,20 @@ const Row = "row"
 // Where is the query's place, for an error.
 func (q *Query) Where() string { return fmt.Sprintf("%s:%d (%s)", q.File, q.Line, q.Name) }
 
+// CacheNames are the names the query's result is kept under and drops.
+func (q *Query) CacheNames() []string {
+	if q.About == "" {
+		return q.Purges
+	}
+	return append([]string{q.About}, q.Purges...)
+}
+
 var (
 	nameLine   = regexp.MustCompile(`^-- name:\s*(\w+)\s+:(\w+)`)
 	annotation = regexp.MustCompile(`^\s*--\s*@(\w+)\s*(.*?)\s*$`)
 	errName    = regexp.MustCompile(`^Err[A-Z]\w*$`)
 	modelName  = regexp.MustCompile(`^models\.[A-Z]\w*$`)
+	cacheFor   = regexp.MustCompile(`^(\d+[smh])(?:\s+(\S.*))?$`)
 	conflict   = regexp.MustCompile(`^(\w+)\s*=\s*(\w+)$`)
 	existsLine = regexp.MustCompile(`(?i)^SELECT\s+EXISTS\b`)
 )
@@ -192,6 +210,28 @@ var annotations = map[string]func(q *Query, value string, file bool) error{
 			return errors.New("@queue is for one :one, :many, :exec or :execrows query")
 		}
 		q.Queue = true
+		return nil
+	},
+	"cache": func(q *Query, value string, file bool) error {
+		if file || q.Kind != "one" && q.Kind != "many" {
+			return errors.New("@cache is for one :one or :many query")
+		}
+		m := cacheFor.FindStringSubmatch(value)
+		if m == nil {
+			return fmt.Errorf("@cache takes how long and a name, like 60s Todo(id), not %q", value)
+		}
+		keep, err := time.ParseDuration(m[1])
+		if err != nil || keep <= 0 || keep > cache.Longest {
+			return fmt.Errorf("@cache %s: between 1s and %s", m[1], cache.Longest)
+		}
+		q.Cache, q.About = keep, m[2]
+		return nil
+	},
+	"purge": func(q *Query, value string, file bool) error {
+		if file || value == "" {
+			return errors.New("@purge takes a name, like Todo(id), under one query")
+		}
+		q.Purges = append(q.Purges, value)
 		return nil
 	},
 	"item": func(q *Query, value string, file bool) error {

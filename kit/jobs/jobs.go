@@ -87,6 +87,9 @@ type Envelope struct {
 	// the job it queued and the email the job sent read as one trace. Empty
 	// for a job a scheduler fired.
 	Trace map[string]string `json:"trace,omitempty"`
+	// Scheduled marks a job the clock started, for a carrier that acts on what
+	// people do and not on that.
+	Scheduled bool `json:"scheduled,omitempty"`
 }
 
 // traceFormat is the wire format of Envelope.Trace. It's fixed here rather
@@ -101,6 +104,7 @@ func Encode(ctx context.Context, job Job) (Envelope, error) {
 		return Envelope{}, fmt.Errorf("encode job %s: %w", job.Kind(), err)
 	}
 	env := Envelope{Kind: job.Kind(), Args: args}
+	_, env.Scheduled = job.(scheduled)
 	carrier := propagation.MapCarrier{}
 	traceFormat.Inject(ctx, carrier)
 	if len(carrier) > 0 {
@@ -122,12 +126,14 @@ var ErrUnknownKind = errors.New("unknown job kind")
 
 type handler func(ctx context.Context, args json.RawMessage) error
 
-// kind is one registered kind: its work, and the job that records its
-// give-up.
+// kind is one registered kind: its work, and what it does when its
+// retries run out.
 type kind struct {
-	name   string
-	work   handler
-	giveUp func(args json.RawMessage) (Envelope, error)
+	name string
+	work handler
+	// fail is GiveUp's function, and every is how often it runs by itself.
+	fail  handler
+	every time.Duration
 }
 
 // Registry maps job kinds to their handlers, and holds the retry policy
@@ -135,6 +141,7 @@ type kind struct {
 type Registry struct {
 	kinds  map[string]*kind
 	policy Policy
+	failed FailedStore // nil unless the backend keeps them
 }
 
 // RegistryOption tunes a Registry.
@@ -153,25 +160,11 @@ func NewRegistry(opts ...RegistryOption) *Registry {
 	return r
 }
 
-// Option tunes one kind at Register.
+// Option tunes one kind, at On or Register.
 type Option[T any] func(*kind)
 
-// GiveUpWith declares the job that records the give-up of a T whose retries
-// ran out: Handle runs giveUp(job) in its place before dropping it. The
-// give-up's kind must be registered too.
-func GiveUpWith[T any](giveUp func(job T) Job) Option[T] {
-	return func(k *kind) {
-		k.giveUp = func(args json.RawMessage) (Envelope, error) {
-			job, err := decode[T](k.name, args)
-			if err != nil {
-				return Envelope{}, err
-			}
-			return Encode(context.Background(), giveUp(job))
-		}
-	}
-}
-
-// Register binds work to the kind of T. Registering a kind twice panics:
+// Register binds work to the kind of T, for a registry put together by hand. A
+// backend declares its jobs in lists (On) instead. Registering a kind twice panics:
 // it is a wiring bug, caught at boot.
 func Register[T Job](r *Registry, work func(ctx context.Context, job T) error, opts ...Option[T]) {
 	var zero T
@@ -227,6 +220,11 @@ func (r *Registry) Dispatch(ctx context.Context, env Envelope) error {
 	if !ok {
 		return fmt.Errorf("%w: %q", ErrUnknownKind, env.Kind)
 	}
+	return r.trace(ctx, env, env.Kind, k.work)
+}
+
+// trace runs work with env's args in a span called after what it does.
+func (r *Registry) trace(ctx context.Context, env Envelope, what string, work handler) error {
 	var opts []trace.SpanStartOption
 	parent := trace.SpanContextFromContext(traceFormat.Extract(context.Background(), propagation.MapCarrier(env.Trace)))
 	if parent.IsValid() {
@@ -236,10 +234,10 @@ func (r *Registry) Dispatch(ctx context.Context, env Envelope) error {
 		}
 		ctx = trace.ContextWithRemoteSpanContext(ctx, parent)
 	}
-	ctx, span := telemetry.StartSpan(ctx, "job "+env.Kind, opts...)
+	ctx, span := telemetry.StartSpan(ctx, "job "+what, opts...)
 	defer span.End()
 	span.SetAttributes(attribute.String("job.kind", env.Kind))
-	err := k.work(ctx, env.Args)
+	err := work(ctx, env.Args)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())

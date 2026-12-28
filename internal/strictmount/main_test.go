@@ -44,6 +44,8 @@ func TestServerSourceEmbedsEveryFeatureWithHandlers(t *testing.T) {
 	write(layout.FeaturesDir+"/crypto/repo.go", "package crypto\n\ntype Repo struct{}\n")
 	write(layout.FeaturesDir+"/crypto/handlers_test.go", "package crypto\n\ntype Handlers struct{}\n")
 
+	write(layout.FeaturesDir+"/sweeps/jobs.go", "package sweeps\n\nimport \"github.com/TrieOH/ts/kit/jobs\"\n\nfunc (o *Operations) Jobs() jobs.List { return jobs.List{} }\n")
+
 	features, err := findFeatures("Svc", dir)
 	if err != nil {
 		t.Fatal(err)
@@ -58,9 +60,11 @@ func TestServerSourceEmbedsEveryFeatureWithHandlers(t *testing.T) {
 		`storefront "Svc/internal/features/store"`,
 		"storeByHand    = storefront.Handlers",
 		"webhooksByHand = webhooks.Handlers",
-		"type Server struct {\n\t*apiKeysHandlers\n\t*storeByHand\n\t*webhooksHandlers\n\t*webhooksByHand\n}",
+		"type Server struct {\n\t*apiKeysHandlers\n\t*storeByHand\n\t*webhooksHandlers\n\t*webhooksByHand\n\n\tlisters []jobs.Lister\n}",
+		"[]jobs.Lister{sweepsOps},",
+		"func (s *Server) Jobs() jobs.List {",
 		"var _ openapi.StrictServerInterface = (*Server)(nil)",
-		"func New(\n\tapiKeysOps *api_keys.Operations,\n\tstoreOps *storefront.Operations,\n\twebhooksOps *webhooks.Operations,\n) *Server {",
+		"func New(\n\tapiKeysOps *api_keys.Operations,\n\tstoreOps *storefront.Operations,\n\tsweepsOps *sweeps.Operations,\n\twebhooksOps *webhooks.Operations,\n) *Server {",
 		"&apiKeysHandlers{ops: apiKeysOps},",
 		"storefront.NewHandlers(storeOps),",
 		"&webhooksHandlers{ops: webhooksOps},",
@@ -86,7 +90,7 @@ func TestServerSourceNoFeatures(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := string(src)
-	for _, want := range []string{"type Server struct {\n}", "func New() *Server {\n\treturn &Server{}\n}"} {
+	for _, want := range []string{"type Server struct {\n\tlisters []jobs.Lister\n}", "func New() *Server {\n\treturn &Server{\n\t\tlisters: []jobs.Lister{},\n\t}\n}"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("server.gen.go lacks %q:\n%s", want, got)
 		}

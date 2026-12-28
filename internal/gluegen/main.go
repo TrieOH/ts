@@ -27,6 +27,7 @@ import (
 	"sort"
 
 	"github.com/TrieOH/ts/internal/layout"
+	"github.com/TrieOH/ts/internal/queries"
 )
 
 // Prune deletes the hand-written handlers of the Backend at root that the
@@ -39,11 +40,7 @@ func Prune(root string) (int, error) { return pruneHandlers(root) }
 func Run(root string, compare bool) error { return run(root, compare) }
 
 func run(dir string, compare bool) error {
-	feats, err := readFeatures(dir)
-	if err != nil {
-		return err
-	}
-	w, err := load(dir)
+	feats, w, err := read(dir)
 	if err != nil {
 		return err
 	}
@@ -113,6 +110,27 @@ func run(dir string, compare bool) error {
 		}
 	}
 	return nil
+}
+
+// read loads the features, once the cache names they use are written.
+func read(dir string) ([]feat, *world, error) {
+	feats, err := readFeatures(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	qs, err := queries.Read(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	err = writeNames(dir, feats, qs)
+	if err != nil {
+		return nil, nil, err
+	}
+	w, err := load(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	return feats, w, w.checkNames(feats, qs)
 }
 
 // removeStale deletes the last run's handlers, some of a feature that may be

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -26,11 +27,11 @@ import (
 type DB struct {
 	q  *Queries
 	tx *database.Tx
-}
+%s}
 
 func NewDB(pool *pgxpool.Pool) *DB {
 	tx := database.TxDB(pool)
-	return &DB{q: New(tx), tx: tx}
+	return &DB{q: New(tx), tx: tx%s}
 }
 
 // WithTx runs fn in a transaction: every query fn runs with the context it's
@@ -45,7 +46,11 @@ func (d *DB) InTx[T any](ctx context.Context, fn func(ctx context.Context) (T, e
 }
 `
 
+// keptResults is how many results a DB keeps in memory at most.
+const keptResults = 10_000
+
 type renderer struct {
+	edge         map[string]bool // the cache names the edge knows
 	rows, models *source
 	module       string
 	tables       []string // the migrations'
@@ -55,8 +60,8 @@ type renderer struct {
 	problems     []error
 }
 
-func render(module string, tables []string, qs []queries.Query, rows, models *source) ([]byte, error) {
-	r := &renderer{rows: rows, models: models, module: module, tables: tables, mappers: map[string]string{}, uses: map[string]bool{}}
+func render(module string, tables []string, qs []queries.Query, rows, models *source, edge map[string]bool) ([]byte, error) {
+	r := &renderer{edge: edge, rows: rows, models: models, module: module, tables: tables, mappers: map[string]string{}, uses: map[string]bool{}}
 	for _, q := range qs {
 		m, ok := rows.methods[q.Name]
 		if !ok {
@@ -81,7 +86,12 @@ func render(module string, tables []string, qs []queries.Query, rows, models *so
 	if r.uses["orZero"] {
 		r.body.WriteString("\nfunc orZero[T any](p *T) (v T) {\n\tif p != nil {\n\t\tv = *p\n\t}\n\treturn v\n}\n")
 	}
-	src := fmt.Sprintf(header, r.imports()) + r.body.String()
+	field, value := "", ""
+	if r.uses["results"] {
+		field = "\n\tresults *cache.Results // what the queries with @cache returned\n"
+		value = ", results: cache.NewResults(" + strconv.Itoa(keptResults) + ")"
+	}
+	src := fmt.Sprintf(header, r.imports(), field, value) + r.body.String()
 	out, err := format.Source([]byte(src))
 	if err != nil {
 		return nil, fmt.Errorf("the generated DB doesn't parse: %w\n%s", err, src)
@@ -98,7 +108,11 @@ func (r *renderer) query(q queries.Query, m method) error {
 	}
 	call := "d.q." + q.Name + "(" + args + ")"
 	named := r.named(q)
-	fmt.Fprintf(&r.body, "\nfunc (d *DB) %s(%s) ", q.Name, params)
+	name, err := r.cached(q, m, params, args)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(&r.body, "\nfunc (d *DB) %s(%s) ", name, params)
 
 	switch q.Kind {
 	case "exec":
@@ -473,17 +487,21 @@ var qualified = regexp.MustCompile(`\b([a-z]\w*)\.[A-Z]`)
 // queries made it need, and the packages of the types in their signatures.
 func (r *renderer) imports() string {
 	paths := map[string]bool{
-		"context":                           true,
-		"github.com/TrieOH/ts/kit/database": true,
-		"github.com/jackc/pgx/v5/pgxpool":   true,
-		"errors":                            r.uses["errors"],
-		"fmt":                               r.uses["fmt"],
-		"strconv":                           r.uses["strconv"],
-		"github.com/jackc/pgx/v5":           r.uses["pgx"],
-		"github.com/jackc/pgx/v5/pgconn":    r.uses["pgconn"],
-		"github.com/TrieOH/ts/kit/xslices":  r.uses["xslices"],
-		r.module + "/" + layout.ErrsDir:     r.uses["errs"],
-		r.module + "/models":                r.uses["models"],
+		"context":                            true,
+		"github.com/TrieOH/ts/kit/database":  true,
+		"github.com/jackc/pgx/v5/pgxpool":    true,
+		"errors":                             r.uses["errors"],
+		"fmt":                                r.uses["fmt"],
+		"strconv":                            r.uses["strconv"],
+		"github.com/jackc/pgx/v5":            r.uses["pgx"],
+		"github.com/jackc/pgx/v5/pgconn":     r.uses["pgconn"],
+		"github.com/TrieOH/ts/kit/xslices":   r.uses["xslices"],
+		"github.com/TrieOH/ts/kit/cache":     r.uses["cache"],
+		"github.com/TrieOH/ts/kit/httpcache": r.uses["httpcache"],
+		r.module + "/" + layout.CacheTagsDir: r.uses["cachetags"],
+		"time":                               r.uses["time"],
+		r.module + "/" + layout.ErrsDir:      r.uses["errs"],
+		r.module + "/models":                 r.uses["models"],
 	}
 	for line := range strings.Lines(r.body.String()) {
 		if !strings.HasPrefix(line, "func (d *DB)") {

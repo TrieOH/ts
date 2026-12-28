@@ -786,7 +786,7 @@ func partsOp(root string, parts []string) op {
 	for _, n := range parts {
 		changes = append(changes, change{"+", filepath.Join(root, files[n]), partHints[n]})
 	}
-	changes = append(changes, change{"~", filepath.Join(root, "cmd", "…", "main.go"), "internal/config, Build, api-spec.yml, .example.env"})
+	changes = append(changes, change{"~", filepath.Join(root, "cmd", "…", "main.go"), "internal/app (Config, Build), api-spec.yml, .example.env"})
 	keep := []string{root}
 	if app, ok := scaffold.FindApp(root); ok && slices.Contains(parts, "db") {
 		changes = append(changes, change{"~", filepath.Join(app, scaffold.ComposeFile), "+ " + layout.Name(root) + "-db"})

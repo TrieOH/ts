@@ -12,7 +12,7 @@ import (
 )
 
 // Ruled is a type whose values all follow the same rules, in the words of a
-// validate tag, like values.Email. Its fields don't repeat them, and ts writes
+// validate tag, like types.Email. Its fields don't repeat them, and ts writes
 // them into the spec.
 type Ruled interface{ Rules() string }
 

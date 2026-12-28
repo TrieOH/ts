@@ -5,8 +5,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -122,5 +124,35 @@ func TestARevokedKeyIsForgotten(t *testing.T) {
 	now = now.Add(keyProjectTTL)
 	if got := project(); got != "" {
 		t.Fatalf("project = %q after the key was revoked", got)
+	}
+}
+
+// What is stored of a client is what the limits count it by: its server names
+// it only in its own project, and a Worker's shared address is nobody's.
+func TestClientAddress(t *testing.T) {
+	named := Client{Peer: "192.0.2.50:5555", Project: "a", IP: "198.51.100.4"}
+	throughWorker := Client{Peer: "2a06:98c0:3600::103", Project: "a", IP: "198.51.100.4"}
+	for name, tc := range map[string]struct {
+		client        Client
+		project, want string
+	}{
+		"its server's own users":    {named, "a", "198.51.100.4"},
+		"another project":           {named, "b", "192.0.2.50"},
+		"no project":                {named, "", "192.0.2.50"},
+		"a Worker, in its project":  {throughWorker, "a", "198.51.100.4"},
+		"a Worker, anywhere else":   {throughWorker, "b", ""},
+		"IPv4 written as IPv6":      {Client{Peer: "::ffff:203.0.113.7"}, "", "203.0.113.7"},
+		"no request, like in a job": {Client{}, "", ""},
+	} {
+		if got := tc.client.Address(tc.project); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+func TestUserAgentCanBeStored(t *testing.T) {
+	got := userAgent("Mozilla\x00/5.0\xff " + strings.Repeat("é", 600))
+	if strings.ContainsRune(got, 0) || !utf8.ValidString(got) || len([]rune(got)) != maxUserAgent {
+		t.Errorf("user agent not cleaned: %q", got)
 	}
 }

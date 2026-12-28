@@ -14,6 +14,8 @@ import (
 	"net"
 	"net/http"
 	"strings"
+
+	"github.com/TrieOH/ts/kit/cache"
 )
 
 // Response headers this package writes. TagHeader lists the tags a shared
@@ -42,9 +44,10 @@ const (
 )
 
 type state struct {
-	shared bool
-	tags   []string
-	purge  []string
+	shared  bool
+	private bool
+	tags    []string
+	purge   []string
 }
 
 type stateKey struct{}
@@ -63,8 +66,10 @@ func Tag(ctx context.Context, tags ...string) {
 }
 
 // Purge names what a write changed. The edge purges these tags once the
-// write succeeds (any 2xx); a failed write purges nothing.
+// write succeeds (any 2xx); a failed write purges nothing. What this process
+// keeps in memory about them goes too (cache.Results).
 func Purge(ctx context.Context, tags ...string) {
+	cache.Forget(ctx, tags...)
 	if s := from(ctx); s != nil {
 		s.purge = append(s.purge, tags...)
 	}
@@ -113,7 +118,7 @@ func (w *writer) apply(code int) {
 	w.written = true
 	h := w.Header()
 	if h.Get("Cache-Control") == "" {
-		if w.state.shared && code == http.StatusOK {
+		if w.state.shared && !w.state.private && code == http.StatusOK {
 			h.Set("Cache-Control", SharedClient)
 			h.Set("CDN-Cache-Control", SharedEdge)
 			if len(w.state.tags) > 0 {

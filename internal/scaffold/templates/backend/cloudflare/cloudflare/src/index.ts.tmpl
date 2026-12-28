@@ -6,11 +6,10 @@ import {
 	type Job,
 	containerEnv,
 	deliver,
-	enqueue,
 	jobsOutbound,
 	jobsSecret,
-	periodicJobs,
 	runJobs,
+	tick,
 } from "@trieoh/container-budget/jobs";
 {{- else}}
 import { containerEnv } from "@trieoh/container-budget/jobs";
@@ -29,13 +28,14 @@ const INSTANCES = 1;
 {{- if .Jobs}}
 
 // Queue names, as in wrangler.jsonc. Retries and give-ups are the
-// container's (internal/jobs); the dead-letter queue only catches jobs the
+// container's; the dead-letter queue only catches jobs the
 // container never answered for.
 const DEAD_LETTER_QUEUE = "{{.Name}}-jobs-dlq";
 
-// Periodic jobs by cron, mirroring jobs.Periodic in internal/jobs/jobs.go.
-// Keep these crons and wrangler.jsonc's triggers in step with it.
-const PERIODIC: Record<string, string[]> = {};
+// How often each cron of wrangler.jsonc is, as jobs.Every says it. The Worker
+// knows no job: the container has those of each interval. ts doctor says when
+// a job has an interval no cron here fires.
+const SCHEDULE: Record<string, string> = { "0 3 * * *": "24h" };
 {{- end}}
 
 export class {{.Title}}Container extends BudgetedContainer<Env> {
@@ -87,7 +87,7 @@ export default {
 	},
 
 	async scheduled(controller, env) {
-		await enqueue(env.JOBS, periodicJobs(PERIODIC, controller.cron));
+		await tick(env.JOBS, SCHEDULE, controller.cron);
 	},
 } satisfies ExportedHandler<Env, Job>;
 {{- else}}

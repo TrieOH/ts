@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/TrieOH/ts/kit/values"
+	kittypes "github.com/TrieOH/ts/kit/types"
 
 	"gopkg.in/yaml.v3"
 )
@@ -268,11 +268,12 @@ var known = map[string]*yaml.Node{
 
 // shared are the rules of the types every Backend has. All are texts.
 var shared = map[string]string{
-	"values.Email":    values.Email("").Rules(),
-	"values.URL":      values.URL("").Rules(),
-	"values.Image":    values.Image("").Rules(),
-	"values.Password": values.Password("").Rules(),
-	"values.Slug":     values.Slug("").Rules(),
+	"types.Email":     kittypes.Email("").Rules(),
+	"types.URL":       kittypes.URL("").Rules(),
+	"types.Image":     kittypes.Image("").Rules(),
+	"types.Password":  kittypes.Password("").Rules(),
+	"types.Slug":      kittypes.Slug("").Rules(),
+	"types.PlainText": kittypes.PlainText("").Rules(),
 }
 
 func (f *filler) expr(t ast.Expr, a args, request bool) (schema, error) {

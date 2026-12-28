@@ -3,6 +3,7 @@ package jobs_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -14,12 +15,6 @@ type flaky struct {
 }
 
 func (flaky) Kind() string { return "flaky" }
-
-type flakyGaveUp struct {
-	Err string `json:"err"`
-}
-
-func (flakyGaveUp) Kind() string { return "flaky.gave_up" }
 
 var policy = jobs.Policy{MaxAttempts: 3, Backoff: jobs.Exponential(time.Second, 3*time.Second)}
 
@@ -36,11 +31,10 @@ func handleRegistry(gaveUp *[]string, giveUpErr error) *jobs.Registry {
 		default:
 			return errors.New(j.Err)
 		}
-	}, jobs.GiveUpWith(func(j flaky) jobs.Job { return flakyGaveUp(j) }))
-	jobs.Register(reg, func(_ context.Context, j flakyGaveUp) error {
+	}, jobs.GiveUp(func(_ context.Context, j flaky) error {
 		*gaveUp = append(*gaveUp, j.Err)
 		return giveUpErr
-	})
+	}))
 	return reg
 }
 
@@ -103,5 +97,35 @@ func TestExponentialCaps(t *testing.T) {
 		if got := b(attempt); got != want {
 			t.Errorf("attempt %d: %v, want %v", attempt, got, want)
 		}
+	}
+}
+
+// GiveUp's function runs in the job's place once its retries end, with what
+// the job was about, and is tried again when it fails.
+func TestGiveUpRunsItsFunction(t *testing.T) {
+	var gaveUp []int
+	fails := true
+	reg, err := jobs.Collect([]jobs.Lister{jobs.List{jobs.On("add",
+		func(context.Context, int) error { return errors.New("no") },
+		jobs.GiveUp(func(_ context.Context, n int) error {
+			gaveUp = append(gaveUp, n)
+			if fails {
+				return errors.New("not now")
+			}
+			return nil
+		}))}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := delivery(t, jobs.New("add", 7), jobs.DefaultPolicy.MaxAttempts, false)
+	if res := reg.Handle(t.Context(), last); res.Outcome != jobs.Retry {
+		t.Fatalf("the give-up failed: %v, want a retry", res.Outcome)
+	}
+	fails = false
+	if res := reg.Handle(t.Context(), last); res.Outcome != jobs.Drop {
+		t.Fatalf("the give-up worked: %v, want a drop", res.Outcome)
+	}
+	if !slices.Equal(gaveUp, []int{7, 7}) {
+		t.Fatalf("gave up on %v, want 7 twice", gaveUp)
 	}
 }

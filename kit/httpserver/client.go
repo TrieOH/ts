@@ -4,8 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"net/http"
+	"net/netip"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // clientIPKeyHeader carries an IdentityX project's API key next to
@@ -26,6 +29,52 @@ type Client struct {
 	// it. Nothing proves the IP, so it only counts within Project.
 	Project string
 	IP      string
+	// UserAgent is what the caller says it is, cleaned to be stored, or "". It's
+	// a hint and never proof.
+	UserAgent string
+}
+
+// workerEgress is the address Cloudflare puts in CF-Connecting-IP when a
+// Worker of another zone makes the request. It's a front calling for its
+// user without its API key, so the user's address is unknown.
+//
+// https://developers.cloudflare.com/fundamentals/reference/http-headers/#cf-connecting-ip-in-worker-subrequests
+var workerEgress = netip.MustParseAddr("2a06:98c0:3600::103")
+
+// Address is this client's IP in what belongs to project, to store: the user's
+// when project's own server told it, else the address that made the call, as
+// Key counts it. It's "" when nobody knows it.
+func (c Client) Address(project string) string {
+	raw := c.Peer
+	if c.Project != "" && c.Project == project {
+		raw = c.IP
+	}
+	ip, err := netip.ParseAddr(raw)
+	if err != nil {
+		ap, err := netip.ParseAddrPort(raw)
+		if err != nil {
+			return ""
+		}
+		ip = ap.Addr()
+	}
+	ip = ip.Unmap()
+	if ip == workerEgress {
+		return ""
+	}
+	return ip.String()
+}
+
+// maxUserAgent bounds what is kept of a user agent, in runes.
+const maxUserAgent = 512
+
+func userAgent(raw string) string {
+	clean := []rune(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(raw, "")))
+	return string(clean[:min(len(clean), maxUserAgent)])
 }
 
 type clientKey struct{}
@@ -103,7 +152,7 @@ func (l *clientLimits) middleware(next http.Handler) http.Handler {
 // other for the address that made it. So does looking up a key not seen
 // lately, or anyone could send made-up keys and have each one looked up.
 func (l *clientLimits) admit(r *http.Request) (Client, bool) {
-	client := Client{Peer: r.RemoteAddr}
+	client := Client{Peer: r.RemoteAddr, UserAgent: userAgent(r.UserAgent())}
 	peer := limiterKey(client.Peer)
 
 	claim, claimed := r.Context().Value(ipClaimKey{}).(ipClaim)

@@ -41,6 +41,11 @@ const (
 	FeatureSpec = "spec.yml"
 	// OpenAPIDir is oapi-codegen's package.
 	OpenAPIDir = GenDir + "/openapi"
+	// QueueDir is the generated queue: a call for each job.
+	QueueDir = GenDir + "/jobs"
+	// JobsDir holds the jobs that involve several features. The others are in
+	// their feature.
+	JobsDir = "internal/jobs"
 	// ServerDir is the generated server: every feature's handlers, and New.
 	ServerDir = GenDir + "/server"
 	// ServerGoFile holds the Server type and New.
@@ -68,9 +73,10 @@ const (
 	SQLCFile = "sqlc.yaml"
 	// SQLCDir is the generated DB: sqlc's queries, and ts's DB over them.
 	SQLCDir = GenDir + "/db"
-	// CacheTagsDir is the package that names what the edge-cached reads
-	// hold, for x-cache-tags and x-cache-purge.
-	CacheTagsDir = "internal/cachetags"
+	// CacheTagsDir is the generated package that names what the cached reads
+	// hold: a function or a constant for each name in x-cache-tags and
+	// x-cache-purge.
+	CacheTagsDir = GenDir + "/cachetags"
 	// CloudflareDir holds the Backend's Worker. It turns the cloudflare
 	// part on.
 	CloudflareDir = "cloudflare"

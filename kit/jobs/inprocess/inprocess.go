@@ -46,7 +46,7 @@ type Runner struct {
 
 	mu       sync.RWMutex
 	stopped  bool
-	queue    chan jobs.Envelope
+	queue    chan jobs.Delivery
 	tickStop chan struct{}
 
 	// ctx is what handlers run under. It is cancelled only when Stop's
@@ -65,7 +65,7 @@ func New(registry *jobs.Registry, opts Options) *Runner {
 	return &Runner{
 		registry: registry,
 		opts:     opts,
-		queue:    make(chan jobs.Envelope, opts.QueueSize),
+		queue:    make(chan jobs.Delivery, opts.QueueSize),
 		tickStop: make(chan struct{}),
 		ctx:      ctx,
 		cancel:   cancel,
@@ -78,13 +78,17 @@ func (r *Runner) Enqueue(ctx context.Context, job jobs.Job) error {
 	if err != nil {
 		return err
 	}
+	return r.push(jobs.Delivery{Envelope: env, Attempt: 1})
+}
+
+func (r *Runner) push(d jobs.Delivery) error {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if r.stopped {
 		return ErrStopped
 	}
 	select {
-	case r.queue <- env:
+	case r.queue <- d:
 		return nil
 	default:
 		return ErrQueueFull
@@ -94,9 +98,6 @@ func (r *Runner) Enqueue(ctx context.Context, job jobs.Job) error {
 // EnqueueAfter queues a job once delay has passed. The wait is a timer in
 // memory, lost if the process stops first, like any queued work here.
 func (r *Runner) EnqueueAfter(ctx context.Context, job jobs.Job, delay time.Duration) error {
-	if delay > jobs.MaxDelay {
-		return jobs.ErrDelayTooLong
-	}
 	if delay <= 0 {
 		return r.Enqueue(ctx, job)
 	}
@@ -161,26 +162,34 @@ func (r *Runner) Stop(ctx context.Context) error {
 
 func (r *Runner) work() {
 	defer r.workers.Done()
-	for env := range r.queue {
-		r.run(env)
+	for d := range r.queue {
+		r.run(d)
 	}
 }
 
-// run hands env to the registry until it stops asking for a retry. The
-// wait between attempts is held here, so a retrying job keeps its worker.
-func (r *Runner) run(env jobs.Envelope) {
-	for attempt := 1; ; attempt++ {
-		res := r.registry.Handle(r.ctx, jobs.Delivery{Envelope: env, Attempt: attempt})
-		if res.Outcome != jobs.Retry {
-			return
-		}
-		select {
-		case <-time.After(res.After):
-		case <-r.ctx.Done():
-			telemetry.Log().ErrorContext(r.ctx, "job lost on shutdown", slog.String("kind", env.Kind), slog.Int("attempts", attempt))
-			return
-		}
+// run hands a job to the registry. One to retry waits outside the queue, so
+// it holds no worker meanwhile.
+func (r *Runner) run(d jobs.Delivery) {
+	res := r.registry.Handle(r.ctx, d)
+	if res.Outcome == jobs.Retry {
+		d.Attempt++
+		r.again(d, res.After)
 	}
+}
+
+// fullWait is how long a retry waits for room in a full queue.
+const fullWait = time.Second
+
+func (r *Runner) again(d jobs.Delivery, wait time.Duration) {
+	time.AfterFunc(wait, func() {
+		err := r.push(d)
+		switch {
+		case errors.Is(err, ErrQueueFull):
+			r.again(d, fullWait)
+		case err != nil:
+			telemetry.Log().ErrorContext(r.ctx, "job lost on shutdown", slog.String("kind", d.Kind), slog.Int("attempts", d.Attempt-1))
+		}
+	})
 }
 
 func (r *Runner) tick(p jobs.Periodic) {

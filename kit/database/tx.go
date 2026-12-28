@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/TrieOH/ts/kit/commit"
 	"github.com/TrieOH/ts/kit/telemetry"
 
 	"github.com/jackc/pgx/v5"
@@ -19,7 +20,8 @@ var TxKeyValue = TxKey{}
 // WithTx runs fn in a transaction with the database's default isolation,
 // read-write. It commits when fn returns nil and rolls back otherwise. The
 // queries fn runs with the context it's given join the transaction. One inside
-// another is refused, not flattened.
+// another is refused, not flattened. What commit.After holds back, like a job,
+// goes once it committed.
 func (t *Tx) WithTx(ctx context.Context, fn func(ctx context.Context) error) (err error) {
 	if ctx == nil {
 		return errors.New("transaction had nil context")
@@ -47,9 +49,9 @@ func (t *Tx) WithTx(ctx context.Context, fn func(ctx context.Context) error) (er
 		}
 	}()
 
-	ctx = context.WithValue(ctx, TxKeyValue, tx)
+	inside, release := commit.Hold(context.WithValue(ctx, TxKeyValue, tx))
 
-	err = fn(ctx)
+	err = fn(inside)
 	if err != nil {
 		rollback(ctx, tx, "error during tx rollback after usecase error")
 		return err
@@ -62,6 +64,7 @@ func (t *Tx) WithTx(ctx context.Context, fn func(ctx context.Context) error) (er
 		return fmt.Errorf("commit transaction: %w", err)
 	}
 	committed = true
+	release()
 	return nil
 }
 

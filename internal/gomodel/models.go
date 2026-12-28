@@ -14,7 +14,7 @@
 //	// @format password              a hint no validate rule gives
 //
 // A string or number type with a Rules method (kit/validator.Ruled) brings its
-// own rules, and so do the ones of kit/values.
+// own rules, and so do the ones of kit/types.
 //
 // Any other comment stays in Go, and so does a field with json:"-".
 package gomodel

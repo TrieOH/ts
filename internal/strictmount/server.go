@@ -14,19 +14,22 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/TrieOH/ts/internal/jobgen"
 	"github.com/TrieOH/ts/internal/layout"
 )
 
-// feature is one folder under internal/features that serves routes.
+// feature is one folder under internal/features that serves routes or has
+// jobs.
 type feature struct {
 	path string // import path
 	pkg  string // package name
 	name string // folder, e.g. api_keys
 	gen  bool   // ts generated handlers for it
 	hand bool   // it declares a Handlers type for the ones written by hand
+	jobs bool   // it declares jobs
 }
 
-// findFeatures lists the features of the Backend at root that serve routes,
+// findFeatures lists the features of the Backend at root the server needs,
 // sorted by folder, with import paths under module.
 func findFeatures(module, root string) ([]feature, error) {
 	dir := filepath.Join(root, layout.FeaturesDir)
@@ -48,10 +51,14 @@ func findFeatures(module, root string) ([]feature, error) {
 		}
 		_, err = os.Stat(filepath.Join(root, layout.HandlersFile(e.Name())))
 		gen := err == nil
-		if !hand && !gen {
+		jobs, err := jobgen.Lists(filepath.Join(dir, e.Name()))
+		if err != nil {
+			return nil, err
+		}
+		if !hand && !gen && !jobs {
 			continue
 		}
-		out = append(out, feature{path: module + "/" + layout.FeaturesDir + "/" + e.Name(), pkg: pkg, name: e.Name(), gen: gen, hand: hand})
+		out = append(out, feature{path: module + "/" + layout.FeaturesDir + "/" + e.Name(), pkg: pkg, name: e.Name(), gen: gen, hand: hand, jobs: jobs})
 	}
 	return out, nil
 }
@@ -117,11 +124,12 @@ import (
 		imports = append(imports, line)
 	}
 	imports = append(imports, fmt.Sprintf("\t%q\n", module+"/"+layout.OpenAPIDir))
+	imports = append(imports, "\t\"github.com/TrieOH/ts/kit/jobs\"\n")
 	slices.Sort(imports)
 	b.WriteString(strings.Join(imports, ""))
 	b.WriteString(")\n\n")
 
-	var fields, values, aliases strings.Builder
+	var fields, values, aliases, listers strings.Builder
 	for _, f := range features {
 		param := layout.Camel(f.name)
 		if f.gen {
@@ -129,12 +137,17 @@ import (
 			fmt.Fprintf(&fields, "\t*%s\n", typ)
 			fmt.Fprintf(&values, "\t\t%s: &%s{ops: %sOps},\n", typ, typ, param)
 		}
+		if f.jobs {
+			listers.WriteString(param + "Ops, ")
+		}
 		if f.hand {
 			fmt.Fprintf(&aliases, "\t%sByHand = %s.Handlers\n", param, f.pkg)
 			fmt.Fprintf(&fields, "\t*%sByHand\n", param)
 			fmt.Fprintf(&values, "\t\t%sByHand: %s.NewHandlers(%sOps),\n", param, f.pkg, param)
 		}
 	}
+	fields.WriteString("\n\tlisters []jobs.Lister\n")
+	fmt.Fprintf(&values, "\t\tlisters: []jobs.Lister{%s},\n", strings.TrimSuffix(listers.String(), ", "))
 	if aliases.Len() > 0 {
 		b.WriteString("// The handlers written by hand, in their features. Each needs a name of its\n// own to be embedded: all of them are called Handlers.\ntype (\n" + aliases.String() + ")\n\n")
 	}
@@ -158,6 +171,16 @@ func New(
 		fmt.Fprintf(&b, "\t%sOps *%s.Operations,\n", layout.Camel(f.name), f.pkg)
 	}
 	b.WriteString(") *Server {\n\treturn &Server{\n" + values.String() + "\t}\n}\n")
+	b.WriteString(`
+// Jobs are the jobs of every feature, for the job manager (d.Jobs.Start).
+func (s *Server) Jobs() jobs.List {
+	var all jobs.List
+	for _, l := range s.listers {
+		all = append(all, l.Jobs()...)
+	}
+	return all
+}
+`)
 	return format.Source(b.Bytes())
 }
 

@@ -51,7 +51,7 @@ var commands = []command{
 			partFlags,
 		},
 		writes: []string{
-			"api/<name>/: api-spec.yml, cmd/<name>/main.go, internal/app, internal/config, Dockerfile, .example.env, go.mod (pinning ts as a tool)",
+			"api/<name>/: api-spec.yml, cmd/<name>/main.go, internal/app, Dockerfile, .example.env, go.mod (pinning ts as a tool)",
 			"go.work: a use line; compose.yml: the backend's service, and <name>-db with the db part",
 		},
 		you: []string{
@@ -155,8 +155,56 @@ var commands = []command{
 		examples: []string{"ts add query todos ListTodos --route", "ts add query todos GetTodo"},
 	},
 	{
+		path: "add job", args: "<feature> <name>", summary: "a job: something the feature does on its own",
+		flags: []string{
+			"--with A:T    what code queues it with: an id (delivery_id:uuid), a string, an int, or a type of models",
+			"--daily       it runs every day instead",
+			"--every H     it runs that often instead, in hours: 6h",
+			"--give-up F   the function that runs once its retries end (with --with)",
+		},
+		writes: []string{
+			"the feature's jobs.go: the job's line in Jobs(), and its functions, empty",
+			"gen/jobs: the call that queues it",
+		},
+		you: []string{
+			"the functions: a job may run twice, so running it again has to be harmless",
+			"queue it, with o.Queue.<Feature><Name>(ctx, ...)",
+		},
+		examples: []string{
+			"ts add job webhooks webhook.deliver --with delivery_id:uuid --give-up fail",
+			"ts add job webhooks redrive --every 6h",
+		},
+	},
+	{
+		path: "add failed-jobs", summary: "the table where the job manager keeps jobs that failed for good (off by default)",
+		writes: []string{"a migration with the failed_jobs table"},
+		you: []string{
+			"turn it on in main.go, with how long they are kept: jobs.Module(cfg.Jobs, jobs.KeepFailed(30*24*time.Hour))",
+			"what a job was queued with can be private: it's kept until then, and never shown",
+		},
+		examples: []string{"ts add failed-jobs"},
+	},
+	{
+		path: "jobs", args: "[dir...]", summary: "every job, when it runs and where it is; or one thing done with them",
+		writes: []string{
+			"nothing. These start the backend you're in, with its .env, do one thing and stop:",
+			"ts jobs run <name> [JSON]: runs a job now, once, with what it's queued with",
+			"ts jobs failed: the jobs that failed for good (with ts add failed-jobs)",
+			"ts jobs retry <id>: runs one of those again",
+		},
+		examples: []string{"ts jobs", "ts jobs run webhook.redrive", `ts jobs run webhook.deliver '"0198c2d0-0000-7000-8000-000000000001"'`},
+	},
+	{
+		path: "cache", args: "[dir...]", summary: "what each backend caches, for how long, and what drops it",
+		writes: []string{
+			"nothing. It lists each name with what is kept under it, in memory (a query's @cache) and at the edge (a route's x-cache-tags),",
+			"and what drops it (@purge, x-cache-purge)",
+		},
+		examples: []string{"ts cache", "ts cache api/billing"},
+	},
+	{
 		path: "add", args: "[part...]", summary: "turn parts on in an existing backend",
-		writes: []string{"the part's files, internal/config, cmd/<name>/main.go, api-spec.yml and .example.env; with db, compose.yml's <name>-db"},
+		writes: []string{"the part's files, internal/app/config.go, cmd/<name>/main.go, api-spec.yml and .example.env; with db, compose.yml's <name>-db"},
 		you:    []string{"what it prints under By hand:", "copy the new variables from .example.env into .env"},
 		examples: []string{
 			"ts add db jobs",
@@ -192,12 +240,13 @@ var commands = []command{
 		flags: []string{"--json   the findings as JSON"},
 		writes: []string{
 			"nothing. It type-checks the generated backends, so run ts gen first, and it finds:",
-			"DEAD_CONFIG: a config.Config field nothing reads",
+			"DEAD_CONFIG: an app.Config field nothing reads",
 			"DEAD_DEPS: a Deps field its feature never uses",
 			"DEAD_PORT: an interface method nobody calls",
 			"DEAD_SQL: a query nothing outside tests runs",
 			"LEAKED_OPENAPI: gen/openapi imported outside Build and a feature's handlers.go",
 			"DOUBLE_HOP: an operation that only calls another one",
+			"NO_CLOCK: a job with a schedule that no cron of the Worker fires, so it never runs",
 			"STALE_ROUTES: a Worker's cloudflare/src/routes.ts that doesn't match the spec",
 		},
 		you:      []string{"delete what it names, or run ts gen for stale routes"},

@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"go/types"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/TrieOH/ts/internal/layout"
@@ -12,13 +14,13 @@ import (
 
 const httpcachePkg = "github.com/TrieOH/ts/kit/httpcache"
 
-// tagCall is one entry of x-cache-tags or x-cache-purge: a name of
-// internal/cachetags and, when it's a function, its arguments. Each is a
-// tagArg: a request input (edition_id) or a field of the result
-// (res.edition_id).
+// tagCall is one entry of x-cache-tags or x-cache-purge: a name, and what it's
+// about. Each argument is a tagArg: a request input (edition_id), a field of
+// the result (res.edition_id), or a word in quotes ("terms").
 var (
 	tagCall = regexp.MustCompile(`^([A-Z]\w*)(?:\((.+)\))?$`)
 	tagArg  = regexp.MustCompile(`^(res\.)?(\w+)$`)
+	tagWord = regexp.MustCompile(`^["']([\w-]+)["']$`)
 )
 
 // errTag is a cache tag the spec gets wrong. It fails the run: no handler
@@ -46,9 +48,6 @@ func (g *gen) cache(call string, entries []string, result types.Type) (string, e
 	if len(entries) == 0 {
 		return "", nil
 	}
-	if g.w.cachetags == nil {
-		return "", fmt.Errorf("%w: the backend has no %s", errTag, layout.CacheTagsDir)
-	}
 	args := []string{"ctx"}
 	for _, e := range entries {
 		arg, err := g.tag(e, result)
@@ -62,34 +61,19 @@ func (g *gen) cache(call string, entries []string, result types.Type) (string, e
 }
 
 func (g *gen) tag(entry string, result types.Type) (string, error) {
-	m := tagCall.FindStringSubmatch(entry)
-	if m == nil {
-		return "", errors.New(`write it as Name, Name(input) or Name(res.field), and in quotes when it has a comma: "Name(input, res.field)"`)
+	n, err := parseName(entry)
+	if err != nil {
+		return "", err
 	}
-	obj := g.w.cachetags.Scope().Lookup(m[1])
-	if obj == nil {
-		return "", fmt.Errorf("%s has no %s", layout.CacheTagsDir, m[1])
-	}
-	name := g.name(g.w.cachetags, m[1])
-	var given []string
-	if m[2] != "" {
-		given = strings.Split(m[2], ",")
-	}
-	fn, isFunc := obj.(*types.Func)
-	if !isFunc && given != nil {
-		return "", fmt.Errorf("%s takes no argument", m[1])
-	}
-	if !isFunc {
+	path := g.w.module + "/" + layout.CacheTagsDir
+	g.imps[path] = filepath.Base(path)
+	name := filepath.Base(path) + "." + n.name
+	if len(n.about) == 0 {
 		return name, nil
 	}
-	params := fn.Signature().Params()
-	if params.Len() != len(given) {
-		return "", fmt.Errorf("%s takes %d arguments, and this gives it %d", m[1], params.Len(), len(given))
-	}
-	args := make([]string, len(given))
-	for i, arg := range given {
-		var err error
-		args[i], err = g.tagArg(m[1], strings.TrimSpace(arg), params.At(i).Type(), result)
+	args := make([]string, len(n.about))
+	for i, arg := range n.about {
+		args[i], err = g.tagArg(n.name, arg, result)
 		if err != nil {
 			return "", err
 		}
@@ -97,12 +81,14 @@ func (g *gen) tag(entry string, result types.Type) (string, error) {
 	return name + "(" + strings.Join(args, ", ") + ")", nil
 }
 
-// tagArg is the expression of one argument of the tag called tag, which takes
-// a want.
-func (g *gen) tagArg(tag, arg string, want, result types.Type) (string, error) {
+// tagArg is the expression of one thing the name called tag is about.
+func (g *gen) tagArg(tag, arg string, result types.Type) (string, error) {
+	if m := tagWord.FindStringSubmatch(arg); m != nil {
+		return strconv.Quote(m[1]), nil
+	}
 	m := tagArg.FindStringSubmatch(arg)
 	if m == nil {
-		return "", fmt.Errorf("%q is neither an input nor a res.field", arg)
+		return "", fmt.Errorf("%q is neither an input, a res.field nor a word in quotes", arg)
 	}
 	candidates := g.srcs
 	if m[1] != "" {
@@ -112,15 +98,36 @@ func (g *gen) tagArg(tag, arg string, want, result types.Type) (string, error) {
 		if norm(s.name) != norm(m[2]) {
 			continue
 		}
-		switch fit(s.typ, want) {
-		case "as":
-			return s.expr, nil
-		case "addr":
-			return "&" + s.expr, nil
+		if !nameable(s.typ) {
+			return "", fmt.Errorf("%s is a %s, and %s takes an id, a number or a word", m[2], types.TypeString(s.typ, nil), tag)
 		}
-		return "", fmt.Errorf("%s is a %s, and %s takes a %s", m[2], types.TypeString(s.typ, nil), tag, types.TypeString(want, nil))
+		return s.expr, nil
 	}
 	return "", fmt.Errorf("neither the request nor the result has a %s", m[2])
+}
+
+// nameable reports whether a cache name can be about a t (httpcache.Key).
+func nameable(t types.Type) bool {
+	if p, ok := types.Unalias(t).(*types.Pointer); ok {
+		switch e := types.Unalias(p.Elem()).(type) {
+		case *types.Basic:
+			return nameable(e)
+		case *types.Named:
+			return types.TypeString(e, nil) == "uuid.UUID"
+		}
+		return false
+	}
+	switch u := t.Underlying().(type) {
+	case *types.Basic:
+		switch u.Kind() { //nolint:exhaustive // the others aren't httpcache.Key's
+		case types.String, types.Int, types.Int32, types.Int64:
+			return true
+		}
+	case *types.Array:
+		b, ok := u.Elem().Underlying().(*types.Basic)
+		return ok && b.Kind() == types.Byte && u.Len() == 16
+	}
+	return false
 }
 
 // resultFields are the fields of the operation's result, a struct or a

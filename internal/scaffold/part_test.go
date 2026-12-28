@@ -61,14 +61,16 @@ import (
 
 func Build(cfg config.Config) backend.BuildFunc {
 	return func(ctx context.Context, deps *backend.Deps, r chi.Router) error {
+		api := server.New(
+			todos.New(todos.Deps{}),
+		)
 		chains, err := deps.Chains(httpserver.Primitives{})
 		_ = chains
 		return err
 	}
 }
 `, func(e *goEdit) error {
-		e.imports = append(e.imports, "Svc/internal/jobs")
-		err := e.serveJobs()
+		err := e.startJobs()
 		if err != nil {
 			return err
 		}
@@ -78,8 +80,7 @@ func Build(cfg config.Config) backend.BuildFunc {
 		t.Fatal(err)
 	}
 	wantIn(t, got,
-		"error {\n\t\tdeps.Jobs.Serve(jobs.Registry(jobs.Deps{Enqueuer: deps.Jobs}), jobs.Periodic()...)\n\n\t\tchains, err := deps.Chains(deps.IDX.Auth)",
-		`"Svc/internal/jobs"`)
+		"\t\t)\n\t\terr := deps.Jobs.Start(api)\n\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n\t\tchains, err := deps.Chains(deps.IDX.Auth)")
 	if strings.Contains(got, "kit/httpserver") {
 		t.Errorf("the unused httpserver import stayed:\n%s", got)
 	}

@@ -430,6 +430,20 @@ func newWithParts(t *testing.T, tsBin, name string, parts []string) {
 	run(t, backend, tsBin, "add", "feature", "items", "-y")
 	run(t, backend, tsBin, "add", "route", "items", "GET", "/items/{item_id}", "--response", "Item", "-y")
 	check(t, backend)
+	if slices.Contains(parts, "jobs") {
+		run(t, backend, tsBin, "add", "job", "items", "sweep", "--daily")
+		run(t, backend, tsBin, "add", "job", "items", "item.tell", "--with", "item_id:uuid", "--give-up", "forget")
+		check(t, backend)
+		listed := run(t, backend, tsBin, "jobs")
+		for _, want := range []string{"items.sweep", "daily", "item.tell", "when queued"} {
+			if !strings.Contains(listed, want) {
+				t.Errorf("ts jobs lacks %q:\n%s", want, listed)
+			}
+		}
+		if queue := read(t, filepath.Join(backend, "gen", "jobs", "jobs.gen.go")); !strings.Contains(queue, "ItemTell(ctx context.Context, itemID uuid.UUID,") {
+			t.Errorf("gen/jobs lacks the call for item.tell:\n%s", queue)
+		}
+	}
 
 	gomod := read(t, filepath.Join(work, "go.work"))
 	if !strings.Contains(gomod, "./api/"+name) {

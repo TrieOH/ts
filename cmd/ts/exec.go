@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/TrieOH/ts/internal/layout"
 	"github.com/TrieOH/ts/internal/runlog"
 	"github.com/TrieOH/ts/internal/scaffold"
 )
@@ -33,8 +34,18 @@ func abs(p string) string {
 
 // run runs a command in dir with ts's own output.
 func run(ctx context.Context, dir, name string, args ...string) error {
+	return runEnv(ctx, dir, nil, name, args...)
+}
+
+// runWith starts the backend at root with more variables in its environment.
+func runWith(ctx context.Context, root string, env []string) error {
+	return runEnv(ctx, root, env, "go", "run", "./cmd/"+layout.Name(root))
+}
+
+func runEnv(ctx context.Context, dir string, env []string, name string, args ...string) error {
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // go itself, with ts's own arguments
 	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	err := cmd.Run()
