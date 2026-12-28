@@ -407,11 +407,7 @@ func (a *adder) sharedAuthProblems() error {
 }
 
 func (a *adder) jobs() error {
-	err := a.writePart("jobs")
-	if err != nil {
-		return err
-	}
-	err = a.editMain(func(e *goEdit) error {
+	err := a.editMain(func(e *goEdit) error {
 		e.imports = append(e.imports, KitModule+"/backend/jobs")
 		return e.module("jobs", "jobs.Module(cfg.Jobs)")
 	})
@@ -422,10 +418,7 @@ func (a *adder) jobs() error {
 	if err != nil {
 		return err
 	}
-	err = a.editBuild(func(e *goEdit) error {
-		e.imports = append(e.imports, a.d.Module+"/internal/jobs")
-		return e.serveJobs()
-	})
+	err = a.editBuild((*goEdit).startJobs)
 	if err != nil {
 		return err
 	}
@@ -1147,12 +1140,37 @@ func (e *goEdit) authChains() error {
 	return e.replace(arg, d+".IDX.Auth")
 }
 
-// serveJobs hands the jobs registry over first thing in Build.
-func (e *goEdit) serveJobs() error {
+// startJobs hands the features to the job manager, right after the server that
+// has them.
+func (e *goEdit) startJobs() error {
 	body, d := e.depsFunc()
-	serve := fmt.Sprintf("%s.Jobs.Serve(jobs.Registry(jobs.Deps{Enqueuer: %s.Jobs}), jobs.Periodic()...)", d, d)
-	if body == nil || e.line(body.Lbrace) == e.line(body.Rbrace) {
-		return byHand("call d.Jobs.Serve(jobs.Registry(jobs.Deps{Enqueuer: d.Jobs}), jobs.Periodic()...) in Build")
+	var made ast.Stmt
+	srv, known := "", false
+	if body != nil {
+		for _, st := range body.List {
+			as, ok := st.(*ast.AssignStmt)
+			if !ok {
+				continue
+			}
+			for _, l := range as.Lhs {
+				known = known || made == nil && isIdentName(l, "err")
+			}
+			if len(as.Lhs) == 1 && len(as.Rhs) == 1 && newOf(as.Rhs[0]) == "server" {
+				made, srv = st, as.Lhs[0].(*ast.Ident).Name
+			}
+		}
 	}
-	return e.insert(e.line(body.Lbrace)+1, serve, "")
+	if made == nil {
+		return byHand("call d.Jobs.Start(srv) in Build, with what server.New returns")
+	}
+	assign := ":="
+	if known {
+		assign = "="
+	}
+	return e.insert(e.line(made.End())+1, "err "+assign+" "+d+".Jobs.Start("+srv+")", "if err != nil {", "return err", "}")
+}
+
+func isIdentName(e ast.Expr, name string) bool {
+	id, ok := e.(*ast.Ident)
+	return ok && id.Name == name
 }

@@ -81,6 +81,10 @@ type Jobs struct {
 	// delivery to /_jobs. The API Worker sends it; nothing else can run a job
 	// even if the path were ever reachable from outside.
 	Secret string `env:"JOBS_SECRET"`
+	// Command makes the process do one thing with its jobs and stop, instead
+	// of serving: "run <name> [arg as JSON]", "failed" or "retry <id>". It's
+	// what ts jobs uses.
+	Command string `env:"JOBS_COMMAND"`
 }
 
 // SMTP is the outgoing mail block, unprefixed, for the backends that send

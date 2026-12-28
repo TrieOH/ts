@@ -3,6 +3,8 @@ package database
 import (
 	"context"
 
+	"github.com/TrieOH/ts/kit/commit"
+
 	"github.com/jackc/pgx/v5"
 )
 
@@ -27,5 +29,5 @@ func Queries[T TxQueries[T]](ctx context.Context, q T) T { //nolint:ireturn
 // prepared-statement cache (SQLSTATE 08P01). Detach the tx before handing the
 // context to any concurrent work so the queries fall back to the pool.
 func WithoutTx(ctx context.Context) context.Context {
-	return context.WithValue(ctx, TxKeyValue, nil)
+	return context.WithValue(commit.Now(ctx), TxKeyValue, nil)
 }

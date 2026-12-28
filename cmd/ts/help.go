@@ -442,6 +442,41 @@ mapping too, or they answer 500. Map them to a shared auth problem:
   ts add problem invalid-token --shared --error ErrInvalidSession --detail "invalid session"`,
 	},
 	{
+		name:    "jobs",
+		aliases: []string{"job", "queue", "schedule"},
+		body: `Jobs — what a feature does on its own
+
+A feature lists its jobs in jobs.go: each one's name, when it runs and the
+function that does it. It's the only place a job is declared.
+
+  func (o *Operations) Jobs() jobs.List {
+      return jobs.List{
+          jobs.On("webhook.deliver", o.Deliver, jobs.GiveUp(o.Fail)),
+          jobs.Every(6*time.Hour, "webhook.redrive", o.Redrive),
+          jobs.Daily("webhook.forget", o.Forget),
+      }
+  }
+
+ts add job writes the line and the empty functions. ts gen writes gen/jobs, a
+typed call for each: o.Queue.WebhookDeliver(ctx, id). A job queued inside a
+transaction goes once that commits; jobs.After(d) makes it wait, and
+jobs.BeforeCommit() sends it at once, so a queue that refuses it rolls the
+transaction back.
+
+A job that involves several features goes in internal/jobs, with a Jobs method
+of its own. Build hands them all to the job manager: d.Jobs.Start(srv, erase).
+
+A job may run twice, or out of order, so running it again has to be harmless.
+One that fails is retried 10 times over a few hours; jobs.Permanent(err) says
+that no retry can fix it.
+
+The name is how the queue knows a job. Renaming it loses the ones waiting, and
+renaming its function doesn't.
+
+Where jobs run is the deploy's to say: in the process (JOBS_URL empty), or on
+a queue outside, whose clock only sends how often: "24h". ts jobs lists them.`,
+	},
+	{
 		name:    "parts",
 		aliases: []string{"part"},
 		body: `Parts — optional backend capabilities
@@ -451,7 +486,7 @@ Turn parts on when creating a backend or add them later with ts add <part>:
   problems     RFC 9457 problem details (problems.yml, gen/errs)
   db           Postgres with goose migrations and sqlc (db/, sqlc.yaml)
   auth         IdentityX JWT/JWKS and API key securitySchemes
-  jobs         background job queue (internal/jobs/)
+  jobs         the job manager (ts help jobs)
   email        transactional email config and sender
   cloudflare   Cloudflare Worker gateway in front of the container (cloudflare/)
 

@@ -20,6 +20,7 @@ import (
 	"golang.org/x/mod/modfile"
 
 	"github.com/TrieOH/ts/internal/gluegen"
+	"github.com/TrieOH/ts/internal/jobgen"
 	"github.com/TrieOH/ts/internal/layout"
 	"github.com/TrieOH/ts/internal/problemgen"
 	"github.com/TrieOH/ts/internal/runlog"
@@ -220,7 +221,11 @@ func Prepare(ctx context.Context, root string) error {
 // re-running sqlc, problemgen or oapi-codegen).
 func Handlers(root string) error {
 	at := func(rel string) string { return filepath.Join(root, rel) }
-	err := Step("gluegen", func() error { return gluegen.Run(root, false) })
+	err := Step("jobgen", func() error { return jobgen.Run(root) })
+	if err != nil {
+		return fmt.Errorf("jobgen: %w", err)
+	}
+	err = Step("gluegen", func() error { return gluegen.Run(root, false) })
 	if err != nil {
 		return fmt.Errorf("gluegen: %w", err)
 	}

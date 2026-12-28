@@ -41,6 +41,11 @@ const (
 	FeatureSpec = "spec.yml"
 	// OpenAPIDir is oapi-codegen's package.
 	OpenAPIDir = GenDir + "/openapi"
+	// QueueDir is the generated queue: a call for each job.
+	QueueDir = GenDir + "/jobs"
+	// JobsDir holds the jobs that involve several features. The others are in
+	// their feature.
+	JobsDir = "internal/jobs"
 	// ServerDir is the generated server: every feature's handlers, and New.
 	ServerDir = GenDir + "/server"
 	// ServerGoFile holds the Server type and New.

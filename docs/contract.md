@@ -15,6 +15,9 @@ There is no manifest. A backend is the folder that holds `api-spec.yml`; the too
 | `internal/features/<name>/operations.go` | You: the feature's code. It calls the queries on `gen/db`'s `DB`. |
 | `internal/features/<name>/handlers.go` | You, only for a handler the generator can't write: methods of a `Handlers` type, with `NewHandlers(ops *Operations) *Handlers`. A hand-written handler always wins. |
 | `internal/app/build.go` | You: the wiring, in plain Go. |
+| `internal/features/<name>/jobs.go` | You, or `ts add job`: the feature's jobs, as a `Jobs() jobs.List` of its `Operations`. |
+| `internal/jobs` | You: the jobs that involve several features. |
+| `gen/jobs` | Generated (jobgen): `Queue`, with a typed call for each job. |
 | `gen/server` | Generated (gluegen, strictmount): the handlers that only translate between the request and the operation, the `Server` that embeds every feature's, and `New`, one parameter per feature, so a feature left out of `Build` is a compile error. |
 | `gen/openapi` | Generated (oapi-codegen, strictmount): types, routes, the strict server, `Mount`. |
 | `gen/api-spec.yml` | Generated (problemgen): the bundled spec. |
@@ -36,7 +39,7 @@ Everything generated is in `gen/`, which is never committed and never edited. `r
 | problems | `problems.yml` exists (a shared `../problems.yml` is read too when it exists) | problem constructors, the mapper, `x-problems` on operations and their check |
 | db | `db/` exists | sqlc and its `DB`, the postgres module |
 | auth | the spec declares a security scheme | the IdentityX module and its error cases in the mapper |
-| jobs, email | the module is listed in `main.go` | the jobs and email modules |
+| jobs, email | the module is listed in `main.go` | the job manager and the email module |
 | cloudflare | `cloudflare/` exists | the Worker and its route list |
 
 With problems off, a spec that lists `x-problems` or `x-before-handler` is refused, and every error is answered as a generic 500.
@@ -65,6 +68,14 @@ An interface is for what is outside the backend, and lives next to the code that
 gluegen calls the operation named after the `operationId`, and fills its parameters by name from the request. A parameter called `caller` is who is signed in: the generated handler reads it with the one `func(context.Context) (T, error)` of its type's package, on an operation whose `security` asks for someone.
 
 `x-cache-tags: [Todo(res.id), Todos]` names what a cached response holds and `x-cache-purge` what a write changed. `ts gen` writes the names to `gen/cachetags`, for code that needs one, and refuses a purge that no read has. Each argument is an input of the request, a field of the result or a word in quotes, and an entry with several goes in quotes: `"Page(list_id, res.kind)"`.
+
+## Jobs
+
+A job is a line in a feature's list: a name, when it runs, and a function. `ts gen` reads the lists from the source, so every entry is written out: a name in quotes, an interval like `6*time.Hour`, a method of the package. Code queues a job with an id or a type of `models`, because the typed call is in another package.
+
+`server.New` gathers the features' lists, and `Build` hands them to the job manager (`kit/backend/jobs`) with `d.Jobs.Start(srv)`. The manager refuses two jobs with one name, runs what the queue delivers, retries it, and runs the schedule. What carries the queue is the deploy's to say, and it knows no job: its clock only sends an interval.
+
+A job queued in a transaction goes once it commits (`kit/commit`).
 
 ## Dead code
 

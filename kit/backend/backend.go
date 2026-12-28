@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 
@@ -95,7 +96,7 @@ type Deps struct {
 	// email: the SMTP client (it satisfies email.Sender).
 	Email *email.Client
 
-	// jobs: enqueue right away; hand over the registry with Serve in Build.
+	// jobs: queue right away; hand over the features with Start in Build.
 	Jobs Jobs
 
 	// KeyProject answers which IdentityX project an API key belongs to, so
@@ -114,17 +115,22 @@ type IdentityX struct {
 	Auth   httpserver.Primitives
 }
 
-// Jobs is the background-work carrier the jobs module provides. Enqueue
-// works from the moment the module opens; Serve hands over the registry
-// (built in Build, from the Backend's repos and services) and starts
-// delivery — the in-process runner, or the /_jobs endpoint the kit mounts.
+// Jobs is the job manager the jobs module provides. Queueing works from the
+// moment the module opens; Start hands over what every feature declared and
+// begins delivery: the in-process runner, or the /_jobs endpoint the kit
+// mounts.
 type Jobs interface {
 	libjobs.DelayedEnqueuer
+	Start(lists ...libjobs.Lister) error
+	// Deprecated: declare the jobs in lists, and call Start.
 	Serve(registry *libjobs.Registry, periodic ...libjobs.Periodic)
-	// Served reports whether Serve ran; the kit refuses to start otherwise.
+	// Served reports whether delivery began; the kit refuses to start otherwise.
 	Served() bool
 	// Handler is the /_jobs endpoint, nil when jobs run in-process.
 	Handler() http.Handler
+	// Command does the one thing the process was started for (JOBS_COMMAND)
+	// and reports whether there was one, to stop instead of serving.
+	Command(ctx context.Context, out io.Writer) (bool, error)
 }
 
 // Chains resolves every spec operation's auth chain from the operation's
@@ -158,12 +164,12 @@ func Run(app App) error {
 }
 
 // start opens the modules, builds the router through Build, and returns the
-// handler with the shutdown that closes every module in reverse order.
-func start(ctx context.Context, app App, ops []openapispec.Operation) (http.Handler, func(context.Context) error, error) {
+// handler and what the modules opened, with the shutdown that closes every module in reverse order.
+func start(ctx context.Context, app App, ops []openapispec.Operation) (http.Handler, *Deps, func(context.Context) error, error) {
 	d := &Deps{ops: ops}
 	closeAll, err := openModules(ctx, d, app.Modules)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	mux, handler := httpserver.NewRouter(httpserver.Config{
@@ -191,9 +197,9 @@ func start(ctx context.Context, app App, ops []openapispec.Operation) (http.Hand
 	err = build(ctx, app, d, mux)
 	if err != nil {
 		_ = closeAll(ctx)
-		return nil, nil, fmt.Errorf("build: %w", err)
+		return nil, nil, nil, fmt.Errorf("build: %w", err)
 	}
-	return handler, closeAll, nil
+	return handler, d, closeAll, nil
 }
 
 // build runs the Backend's Build under its own boot span, then mounts the
@@ -269,7 +275,7 @@ func mountJobs(d *Deps, r chi.Router) error {
 		return nil
 	}
 	if !d.Jobs.Served() {
-		return errors.New("jobs module listed but Build never called d.Jobs.Serve")
+		return errors.New("jobs module listed but Build never called d.Jobs.Start")
 	}
 	if h := d.Jobs.Handler(); h != nil {
 		r.Method(http.MethodPost, httpjobs.Path, h)

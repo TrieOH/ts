@@ -70,5 +70,8 @@ type PurgeMessage struct {
 // Kind makes it something the queue carries.
 func (PurgeMessage) Kind() string { return PurgeKind }
 
+// ForCarrier says it's for whoever carries the queue (jobs.Signal).
+func (PurgeMessage) ForCarrier() {}
+
 // Purged is the message that purges the names given.
 func Purged(names ...string) PurgeMessage { return PurgeMessage{Tags: names} }

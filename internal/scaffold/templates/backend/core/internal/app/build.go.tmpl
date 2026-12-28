@@ -7,9 +7,6 @@ import (
 
 	"{{.Module}}/gen/openapi"
 	"{{.Module}}/gen/server"
-{{- if .Jobs}}
-	"{{.Module}}/internal/jobs"
-{{- end}}
 
 	"github.com/TrieOH/ts/kit/backend"
 {{- if not .Auth}}
@@ -19,10 +16,13 @@ import (
 )
 
 func Build(_ context.Context, d *backend.Deps, r chi.Router) error {
-{{- if .Jobs}}
-	d.Jobs.Serve(jobs.Registry(jobs.Deps{Enqueuer: d.Jobs}), jobs.Periodic()...)
-{{end}}
 	srv := server.New()
+{{- if .Jobs}}
+	err := d.Jobs.Start(srv)
+	if err != nil {
+		return err
+	}
+{{- end}}
 
 	chains, err := d.Chains({{if .Auth}}d.IDX.Auth{{else}}httpserver.Primitives{}{{end}})
 	if err != nil {

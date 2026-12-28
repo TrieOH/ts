@@ -79,7 +79,7 @@ func newWorld() *world {
 			}
 			return err
 		},
-		Jobs: w,
+		Queue: w,
 	}
 	return w
 }

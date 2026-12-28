@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/pprof"
+	"os"
 	"os/signal"
 	"syscall"
 	"time"
@@ -38,7 +39,7 @@ func boot(app App, ops []openapispec.Operation) error {
 	}
 
 	bootCtx, bootSpan := startBoot(ctx, app.Name)
-	handler, shutdown, err := start(bootCtx, app, ops)
+	handler, d, shutdown, err := start(bootCtx, app, ops)
 	if err != nil {
 		failBoot(bootSpan, err)
 		// Flush before exiting so the boot error reaches Grafana; bounded so
@@ -47,6 +48,16 @@ func boot(app App, ops []openapispec.Operation) error {
 		telemetry.Shutdown(flushCtx, shutdownTelemetry, app.Name)
 		cancel()
 		return fmt.Errorf("%s boot: %w", app.Name, err)
+	}
+
+	if d.Jobs != nil {
+		done, err := d.Jobs.Command(ctx, os.Stdout)
+		if done {
+			bootSpan.End()
+			err = errors.Join(err, shutdown(ctx))
+			telemetry.Shutdown(ctx, shutdownTelemetry, app.Name)
+			return err
+		}
 	}
 
 	if app.Server.ProfilePort != "" {

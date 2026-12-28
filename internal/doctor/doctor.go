@@ -10,13 +10,17 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"golang.org/x/tools/go/packages"
 
+	"github.com/TrieOH/ts/internal/jobgen"
 	"github.com/TrieOH/ts/internal/layout"
 	"github.com/TrieOH/ts/internal/queries"
 	"github.com/TrieOH/ts/kit/edgeroutes"
@@ -38,6 +42,9 @@ const (
 	LeakedOpenAPI = "LEAKED_OPENAPI"
 	// DoubleHop is an operation that only calls another one.
 	DoubleHop = "DOUBLE_HOP"
+	// NoClock is a job with a schedule that no cron of the Worker fires: it
+	// never runs in production.
+	NoClock = "NO_CLOCK"
 	// StaleRoutes is a Worker whose route list isn't the spec's: it answers
 	// 404 for a new path, or wakes the container for one that is gone.
 	StaleRoutes = "STALE_ROUTES"
@@ -85,7 +92,7 @@ func Check(root string) ([]Finding, error) {
 	for _, p := range pkgs {
 		d.declarations(p)
 	}
-	err = errors.Join(d.sql(), d.routes())
+	err = errors.Join(d.sql(), d.routes(), d.schedule())
 	if err != nil {
 		return nil, err
 	}
@@ -364,6 +371,43 @@ func (d *doctor) routes() error {
 	err = edgeroutes.Verify(spec, d.root)
 	if err != nil {
 		d.add(StaleRoutes, token.Position{Filename: filepath.Join(d.root, edgeroutes.FileName), Line: 1}, err.Error(), "run ts gen, and commit the file")
+	}
+	return nil
+}
+
+var (
+	workerSchedule = regexp.MustCompile(`(?s)\bSCHEDULE\b[^=]*=\s*\{(.*?)\}`)
+	workerEntry    = regexp.MustCompile(`"([^"]+)"\s*:\s*"([^"]+)"`)
+)
+
+// schedule checks that the Worker of a Backend that has one fires every
+// interval its jobs run at.
+func (d *doctor) schedule() error {
+	on, err := layout.HasCloudflare(d.root)
+	if err != nil || !on {
+		return err
+	}
+	found, err := jobgen.Read(d.root)
+	if err != nil {
+		return err
+	}
+	worker, err := os.ReadFile(filepath.Join(d.root, layout.CloudflareDir, "src", "index.ts"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	fired := map[time.Duration]bool{}
+	if m := workerSchedule.FindSubmatch(worker); m != nil {
+		for _, e := range workerEntry.FindAllSubmatch(m[1], -1) {
+			every, err := time.ParseDuration(string(e[2]))
+			if err == nil {
+				fired[every] = true
+			}
+		}
+	}
+	for _, j := range found {
+		if j.Every > 0 && !fired[j.Every] {
+			d.add(NoClock, j.Pos, j.Name+" runs "+j.When()+", and the Worker has no cron for that", fmt.Sprintf("add a cron to wrangler.jsonc, and to SCHEDULE in cloudflare/src/index.ts with %q", j.Every))
+		}
 	}
 	return nil
 }

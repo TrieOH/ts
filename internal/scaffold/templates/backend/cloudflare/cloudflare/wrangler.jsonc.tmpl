@@ -64,8 +64,8 @@
 		]
 	},
 
-	// Periodic jobs; must match PERIODIC in src/index.ts.
-	"triggers": { "crons": [] },
+	// The clock of the scheduled jobs; must match SCHEDULE in src/index.ts.
+	"triggers": { "crons": ["0 3 * * *"] },
 {{- end}}
 
 	// Every string binding, var or secret, reaches the container as an

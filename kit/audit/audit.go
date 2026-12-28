@@ -50,7 +50,7 @@ type Log[Event any, Entry slog.LogValuer] struct {
 	// Insert writes the row, on the context's transaction when it carries
 	// one. A row that is already there is no error, so a job can repeat it.
 	Insert func(ctx context.Context, entry Entry) error
-	Jobs   libjobs.Enqueuer
+	Queue  libjobs.Enqueuer
 }
 
 // Record writes the event in ctx's transaction, and fails without one. The
@@ -127,7 +127,7 @@ func (l *Log[Event, Entry]) observe(ctx context.Context, event Event, failed boo
 	}
 	level, msg := slog.LevelWarn, "audit entry queued: its write failed"
 	queueErr := within(ctx, enqueueTimeout, func(ctx context.Context) error {
-		return l.Jobs.Enqueue(ctx, libjobs.New(AppendJob, entry))
+		return l.Queue.Enqueue(ctx, libjobs.New(AppendJob, entry))
 	})
 	if queueErr != nil {
 		level, msg = slog.LevelError, "audit entry lost"
@@ -139,6 +139,12 @@ func within(ctx context.Context, d time.Duration, fn func(context.Context) error
 	ctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
 	return fn(ctx)
+}
+
+// Jobs is the job that writes the entries Observe left to it. A backend adds
+// it to a feature's list.
+func (l *Log[Event, Entry]) Jobs() libjobs.List {
+	return libjobs.List{libjobs.On(AppendJob, func(ctx context.Context, entry Entry) error { return l.Insert(ctx, entry) })}
 }
 
 // Register has reg write the entries Observe left to a job.

@@ -65,11 +65,13 @@ answers' defaults; -y takes them without asking.
   ts add problem [slug]                a problem, or an error a shared one answers
   ts add migration [name]              the next goose migration
   ts add query [feature] [Name]        a query skeleton
+  ts add job <feature> <name>          something the feature does on its own
   ts add [part...]                     turn parts on: problems db auth jobs email cloudflare
   ts gen [--fix] [dir...]              generate the backend you're in, or all below
   ts clean [dir...]                    strip stub markers from written operations
   ts status [--json] [dir...]          what's left or wrong in this app (read-only)
   ts doctor [--json] [dir...]          what the backends declare and nothing uses; fails when there is any
+  ts jobs [dir...]                     every job and when it runs; run <name>, failed, retry <id>
   ts contract [--against REF] [dir...] what this branch changes for the backends' clients (read-only)
   ts log [-n N] [--path]               ts's log of the latest run here (answers, tools' output, errors)
   ts version                           show ts's version
@@ -78,7 +80,7 @@ answers' defaults; -y takes them without asking.
   ts help <command> (or ts <command> --help) shows its flags, what ts
   writes and what's left for you, e.g. ts help add route.
 
-  Topics: workflow, env, routes, features, models, migrations, queries, operations, spec, problems, parts
+  Topics: workflow, env, routes, features, models, migrations, queries, operations, jobs, spec, problems, parts
 
   -y, --yes      never ask: take the arguments, flags and defaults; fail
                  when something required is missing. Without a terminal
@@ -181,9 +183,9 @@ type cli struct {
 }
 
 var (
-	valued   = []string{"module", "kit", "backend", "name", "op", "body", "response", "status", "title", "description", "error", "detail", "feature", "scope", "security", "tag", "n", "kind", "table", "against"}
+	valued   = []string{"module", "kit", "backend", "name", "op", "body", "response", "status", "title", "description", "error", "detail", "feature", "scope", "security", "tag", "n", "kind", "table", "against", "with", "every", "give-up"}
 	repeated = []string{"param", "query", "constraint"}
-	switches = append([]string{"spec-only", "fix", "shared", "one", "list", "optional", "cache", "path", "json", "route", "add-query"}, scaffold.PartNames...)
+	switches = append([]string{"spec-only", "fix", "shared", "one", "list", "optional", "cache", "path", "json", "route", "add-query", "daily"}, scaffold.PartNames...)
 )
 
 func parse(args []string) (*cli, error) {
@@ -321,8 +323,11 @@ func (c *cli) parts() any {
 // status, clean): where gen may run, or on the backends named.
 func backendCmd(c *cli, p *place) (bool, error) {
 	cmd, _ := c.arg(0).(string)
-	if !slices.Contains([]string{"gen", "status", "clean", "contract", "doctor", "check"}, cmd) {
-		return false, nil
+	if !slices.Contains([]string{"gen", "status", "clean", "contract", "doctor", "check", "jobs"}, cmd) {
+		return addCmd(c, cmd)
+	}
+	if cmd == "jobs" {
+		return true, jobsCmd(c.pos[1:])
 	}
 	if len(c.pos) == 1 {
 		err := p.allowed(flowGen)
@@ -415,6 +420,23 @@ func runCLI(args []string) error {
 	default:
 		return execute(p.plan(f, a))
 	}
+}
+
+// addCmd runs the ts add commands that ask nothing.
+func addCmd(c *cli, cmd string) (bool, error) {
+	what, _ := c.arg(1).(string)
+	if cmd != "add" {
+		return false, nil
+	}
+	switch what {
+	case "job":
+		ctx, stop := interruptible()
+		defer stop()
+		return true, addJob(ctx, c)
+	case "failed-jobs":
+		return true, addFailedJobs()
+	}
+	return false, nil
 }
 
 // request maps the command line to a flow and the answers it gives.

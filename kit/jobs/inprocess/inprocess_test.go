@@ -154,10 +154,26 @@ func TestEnqueueAfterWaits(t *testing.T) {
 	}
 }
 
-func TestEnqueueAfterRefusesLongDelays(t *testing.T) {
-	r := inprocess.New(jobs.NewRegistry(), inprocess.Options{})
-	err := r.EnqueueAfter(context.Background(), ping{}, jobs.MaxDelay+time.Second)
-	if !errors.Is(err, jobs.ErrDelayTooLong) {
-		t.Fatalf("err = %v, want ErrDelayTooLong", err)
+// A job that waits for its next try leaves its worker to the others: with one
+// worker, a job behind a failing one still runs.
+func TestARetryHoldsNoWorker(t *testing.T) {
+	reg := jobs.NewRegistry(jobs.WithPolicy(jobs.Policy{MaxAttempts: 3, Backoff: func(int) time.Duration { return time.Hour }}))
+	jobs.RegisterFunc(reg, "fails", func(context.Context, struct{}) error { return errors.New("not yet") })
+	ran := make(chan struct{})
+	jobs.Register(reg, func(context.Context, ping) error { close(ran); return nil })
+	r := inprocess.New(reg, inprocess.Options{Workers: 1})
+	r.Start()
+	defer func() { _ = r.Stop(context.Background()) }()
+
+	for _, job := range []jobs.Job{jobs.New("fails", nil), ping{}} {
+		err := r.Enqueue(t.Context(), job)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case <-ran:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the job behind a failing one never ran")
 	}
 }

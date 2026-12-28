@@ -128,6 +128,9 @@ type kind struct {
 	name   string
 	work   handler
 	giveUp func(args json.RawMessage) (Envelope, error)
+	// fail is GiveUp's function, and every is how often it runs by itself.
+	fail  handler
+	every time.Duration
 }
 
 // Registry maps job kinds to their handlers, and holds the retry policy
@@ -135,6 +138,7 @@ type kind struct {
 type Registry struct {
 	kinds  map[string]*kind
 	policy Policy
+	failed FailedStore // nil unless the backend keeps them
 }
 
 // RegistryOption tunes a Registry.
@@ -227,6 +231,11 @@ func (r *Registry) Dispatch(ctx context.Context, env Envelope) error {
 	if !ok {
 		return fmt.Errorf("%w: %q", ErrUnknownKind, env.Kind)
 	}
+	return r.trace(ctx, env, env.Kind, k.work)
+}
+
+// trace runs work with env's args in a span called after what it does.
+func (r *Registry) trace(ctx context.Context, env Envelope, what string, work handler) error {
 	var opts []trace.SpanStartOption
 	parent := trace.SpanContextFromContext(traceFormat.Extract(context.Background(), propagation.MapCarrier(env.Trace)))
 	if parent.IsValid() {
@@ -236,10 +245,10 @@ func (r *Registry) Dispatch(ctx context.Context, env Envelope) error {
 		}
 		ctx = trace.ContextWithRemoteSpanContext(ctx, parent)
 	}
-	ctx, span := telemetry.StartSpan(ctx, "job "+env.Kind, opts...)
+	ctx, span := telemetry.StartSpan(ctx, "job "+what, opts...)
 	defer span.End()
 	span.SetAttributes(attribute.String("job.kind", env.Kind))
-	err := k.work(ctx, env.Args)
+	err := work(ctx, env.Args)
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())

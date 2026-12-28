@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"slices"
 	"testing"
@@ -70,9 +71,11 @@ type fakeJobs struct {
 	handler http.Handler
 }
 
-func (f *fakeJobs) Serve(*libjobs.Registry, ...libjobs.Periodic) { f.served = true }
-func (f *fakeJobs) Served() bool                                 { return f.served }
-func (f *fakeJobs) Handler() http.Handler                        { return f.handler }
+func (f *fakeJobs) Start(...libjobs.Lister) error                    { f.served = true; return nil }
+func (f *fakeJobs) Serve(*libjobs.Registry, ...libjobs.Periodic)     { f.served = true }
+func (f *fakeJobs) Command(context.Context, io.Writer) (bool, error) { return false, nil }
+func (f *fakeJobs) Served() bool                                     { return f.served }
+func (f *fakeJobs) Handler() http.Handler                            { return f.handler }
 
 func TestMountJobsRefusesAnUnservedCarrier(t *testing.T) {
 	err := mountJobs(&Deps{Jobs: &fakeJobs{}}, chi.NewRouter())
