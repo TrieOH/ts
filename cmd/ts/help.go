@@ -143,8 +143,8 @@ says so, and also when it's no pointer and has no omitempty. Say required in
 the tag only if 0, false and "" are wrong too: the validator refuses them.
 
 A type can carry its own rules, so its fields only say required. The kit has
-values.Email, URL, Image, Password and Slug (kit/values). Declare the ones only
-this backend has in models/values.go:
+types.Email, URL, Image, Password and Slug (kit/types). Declare the ones only
+this backend has in models/types.go:
 
   type Handle string
 

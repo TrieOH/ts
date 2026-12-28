@@ -12,9 +12,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
-
-	"golang.org/x/tools/go/ast/astutil"
 
 	"github.com/TrieOH/ts/internal/jobgen"
 	"github.com/TrieOH/ts/internal/layout"
@@ -184,15 +183,64 @@ func insertJob(path string, src []byte, entry, funcs string, imports []string) (
 		head = append(slices.Clip(head), ',')
 	}
 	edited := string(head) + "\n" + entry + "\n" + string(src[at:]) + funcs
-	fset = token.NewFileSet()
-	file, err = parser.ParseFile(fset, path, edited, parser.ParseComments)
+	out, err := regroupImports(path, edited, imports)
 	if err != nil {
 		return nil, fmt.Errorf("%s with the job: %w", path, err)
 	}
-	for _, imp := range imports {
-		astutil.AddImport(fset, file, imp)
+	return out, nil
+}
+
+// regroupImports adds imports to the source, and writes them all as one block:
+// the standard library and the module's own, then the rest.
+func regroupImports(path, src string, more []string) ([]byte, error) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, path, src, parser.ParseComments)
+	if err != nil {
+		return nil, err
 	}
-	var out bytes.Buffer
-	err = format.Node(&out, fset, file)
-	return out.Bytes(), err
+	lines := map[bool][]string{} // whether the path has a domain → the lines
+	add := func(name, path string) {
+		line := "\t" + strconv.Quote(path)
+		if name != "" {
+			line = "\t" + name + " " + strconv.Quote(path)
+		}
+		domain := strings.Contains(strings.Split(path, "/")[0], ".")
+		if !slices.Contains(lines[domain], line) {
+			lines[domain] = append(lines[domain], line)
+		}
+	}
+	start, end := len(src), 0
+	for _, d := range file.Decls {
+		gd, ok := d.(*ast.GenDecl)
+		if !ok || gd.Tok != token.IMPORT {
+			continue
+		}
+		start, end = min(start, fset.Position(gd.Pos()).Offset), max(end, fset.Position(gd.End()).Offset)
+		for _, spec := range gd.Specs {
+			imp := spec.(*ast.ImportSpec)
+			p, err := strconv.Unquote(imp.Path.Value)
+			if err != nil {
+				return nil, err
+			}
+			name := ""
+			if imp.Name != nil {
+				name = imp.Name.Name
+			}
+			add(name, p)
+		}
+	}
+	if end == 0 {
+		return nil, errors.New("no imports")
+	}
+	for _, p := range more {
+		add("", p)
+	}
+	var groups []string
+	for _, domain := range []bool{false, true} {
+		if len(lines[domain]) > 0 {
+			slices.Sort(lines[domain])
+			groups = append(groups, strings.Join(lines[domain], "\n"))
+		}
+	}
+	return format.Source([]byte(src[:start] + "import (\n" + strings.Join(groups, "\n\n") + "\n)" + src[end:]))
 }

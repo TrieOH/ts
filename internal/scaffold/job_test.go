@@ -33,7 +33,7 @@ func TestAddJob(t *testing.T) {
 		"func (o *Operations) Fail(ctx context.Context, deliveryID uuid.UUID) error {",
 		"func (o *Operations) Redrive(ctx context.Context) error {",
 		"func (o *Operations) Tell(ctx context.Context, notice *models.Notice) error {",
-		`"Svc/models"`, `"time"`, `"uuid"`,
+		"import (\n\t\"Svc/models\"\n\t\"context\"\n\t\"errors\"\n\t\"time\"\n\t\"uuid\"\n\n\t\"github.com/TrieOH/ts/kit/jobs\"\n)",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("jobs.go lacks %q:\n%s", want, got)

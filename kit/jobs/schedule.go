@@ -38,11 +38,14 @@ func (r *Registry) Schedule(q Enqueuer) {
 		}
 		var failed []error
 		for _, name := range names {
-			failed = append(failed, q.Enqueue(ctx, New(name, nil)))
+			failed = append(failed, q.Enqueue(ctx, scheduled{funcJob{kind: name}}))
 		}
 		return errors.Join(failed...)
 	})
 }
+
+// scheduled is a job the clock started.
+type scheduled struct{ funcJob }
 
 // laterKind carries a job through a queue that can't hold a message for as
 // long as the job waits: it is queued again until its time comes.

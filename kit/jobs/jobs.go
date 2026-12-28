@@ -87,6 +87,9 @@ type Envelope struct {
 	// the job it queued and the email the job sent read as one trace. Empty
 	// for a job a scheduler fired.
 	Trace map[string]string `json:"trace,omitempty"`
+	// Scheduled marks a job the clock started, for a carrier that acts on what
+	// people do and not on that.
+	Scheduled bool `json:"scheduled,omitempty"`
 }
 
 // traceFormat is the wire format of Envelope.Trace. It's fixed here rather
@@ -101,6 +104,7 @@ func Encode(ctx context.Context, job Job) (Envelope, error) {
 		return Envelope{}, fmt.Errorf("encode job %s: %w", job.Kind(), err)
 	}
 	env := Envelope{Kind: job.Kind(), Args: args}
+	_, env.Scheduled = job.(scheduled)
 	carrier := propagation.MapCarrier{}
 	traceFormat.Inject(ctx, carrier)
 	if len(carrier) > 0 {

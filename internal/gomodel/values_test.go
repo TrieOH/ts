@@ -20,13 +20,13 @@ func (SKU) Rules() string { return "min=2,max=9" }
 func (SKU) Validate() error { return nil }
 
 type NewWidget struct {
-	Email  values.Email               ` + "`json:\"email\" validate:\"required\"`" + `
-	Backup *values.Email              ` + "`json:\"backup\"`" + `
-	Slug   values.Slug                ` + "`json:\"slug\" validate:\"required\"`" + `
-	Site   values.URL                 ` + "`json:\"site,omitempty\"`" + `
-	Logo   patch.Field[values.Image]  ` + "`json:\"logo\"`" + `
-	Photos []values.Image             ` + "`json:\"photos\"`" + `
-	Secret values.Password            ` + "`json:\"secret\" validate:\"required\"`" + `
+	Email  types.Email               ` + "`json:\"email\" validate:\"required\"`" + `
+	Backup *types.Email              ` + "`json:\"backup\"`" + `
+	Slug   types.Slug                ` + "`json:\"slug\" validate:\"required\"`" + `
+	Site   types.URL                 ` + "`json:\"site,omitempty\"`" + `
+	Logo   patch.Field[types.Image]  ` + "`json:\"logo\"`" + `
+	Photos []types.Image             ` + "`json:\"photos\"`" + `
+	Secret types.Password            ` + "`json:\"secret\" validate:\"required\"`" + `
 	Price  Cents                      ` + "`json:\"price\"`" + `
 	Code   SKU                       ` + "`json:\"sku\" validate:\"required\"`" + `
 }

@@ -377,7 +377,7 @@ func (d *doctor) routes() error {
 
 var (
 	workerSchedule = regexp.MustCompile(`(?s)\bSCHEDULE\b[^=]*=\s*\{(.*?)\}`)
-	workerEntry    = regexp.MustCompile(`"([^"]+)"\s*:\s*"([^"]+)"`)
+	workerEntry    = regexp.MustCompile(`:\s*"([^"]+)"`)
 )
 
 // schedule checks that the Worker of a Backend that has one fires every
@@ -398,7 +398,7 @@ func (d *doctor) schedule() error {
 	fired := map[time.Duration]bool{}
 	if m := workerSchedule.FindSubmatch(worker); m != nil {
 		for _, e := range workerEntry.FindAllSubmatch(m[1], -1) {
-			every, err := time.ParseDuration(string(e[2]))
+			every, err := time.ParseDuration(string(e[1]))
 			if err == nil {
 				fired[every] = true
 			}
