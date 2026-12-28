@@ -36,26 +36,21 @@ func Wire(root string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	path, fset, call, made, err := findServerCall(filepath.Join(root, layout.AppDir))
+	path, fset, file, call, made, err := findServerCall(filepath.Join(root, layout.AppDir))
 	if err != nil {
 		return nil, err
 	}
-	passed := map[string]int{} // pkg → arg index
-	for i, a := range call.Args {
-		pkg := featureOf(a, made)
-		if pkg == "" {
-			return nil, unknownArg(fset, a, len(params)-len(call.Args), path)
-		}
-		passed[pkg] = i
-	}
-	var missing []int
-	for i, p := range params {
-		if _, ok := passed[p.pkg]; !ok {
-			missing = append(missing, i)
-		}
+	passed, missing, err := unwired(fset, call, params, made, path)
+	if err != nil {
+		return nil, err
 	}
 	if len(missing) == 0 {
 		return nil, nil
+	}
+	if len(call.Args) > 0 {
+		if _, ok := call.Args[0].(*ast.SelectorExpr); ok {
+			return wireFields(root, path, fset, file, call, params, passed, missing)
+		}
 	}
 	src, err := os.ReadFile(path) //nolint:gosec // the Backend's own source
 	if err != nil {
@@ -108,6 +103,25 @@ func Wire(root string) ([]string, error) {
 		imports = append(imports, module+"/"+layout.SQLCDir)
 	}
 	return writeWired(path, []byte(strings.Join(edited, "\n")), params, missing, imports)
+}
+
+// unwired says which argument passes each feature (package → index), and which
+// parameters have none.
+func unwired(fset *token.FileSet, call *ast.CallExpr, params []param, made map[string]string, path string) (passed map[string]int, missing []int, err error) {
+	passed = map[string]int{}
+	for i, a := range call.Args {
+		pkg := featureOf(a, made)
+		if pkg == "" {
+			return nil, nil, unknownArg(fset, a, len(params)-len(call.Args), path)
+		}
+		passed[pkg] = i
+	}
+	for i, p := range params {
+		if _, ok := passed[p.pkg]; !ok {
+			missing = append(missing, i)
+		}
+	}
+	return passed, missing, nil
 }
 
 func leadingSpace(line string) string { return line[:len(line)-len(strings.TrimLeft(line, " \t"))] }
@@ -258,11 +272,11 @@ func serverParams(path string) ([]param, error) {
 
 // findServerCall finds the one server.New call in the app package's
 // hand-written files, and the variables of its file that hold a feature:
-// name → package, from name := pkg.New(...).
-func findServerCall(dir string) (path string, fset *token.FileSet, call *ast.CallExpr, made map[string]string, err error) {
+// name → package, from name := pkg.New(...), and fields, from f.name = pkg.New(...).
+func findServerCall(dir string) (path string, fset *token.FileSet, file *ast.File, call *ast.CallExpr, made map[string]string, err error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return "", nil, nil, nil, err
+		return "", nil, nil, nil, nil, err
 	}
 	found := 0
 	for _, e := range entries {
@@ -273,9 +287,9 @@ func findServerCall(dir string) (path string, fset *token.FileSet, call *ast.Cal
 		fs := token.NewFileSet()
 		f, err := parser.ParseFile(fs, filepath.Join(dir, name), nil, parser.ParseComments)
 		if err != nil {
-			return "", nil, nil, nil, err
+			return "", nil, nil, nil, nil, err
 		}
-		vars := map[string]string{}
+		vars, _ := builtFields(f)
 		ast.Inspect(f, func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.AssignStmt:
@@ -287,16 +301,16 @@ func findServerCall(dir string) (path string, fset *token.FileSet, call *ast.Cal
 			case *ast.CallExpr:
 				if newOf(n) == "server" {
 					found++
-					path, fset, call, made = filepath.Join(dir, name), fs, n, vars
+					path, fset, file, call, made = filepath.Join(dir, name), fs, f, n, vars
 				}
 			}
 			return true
 		})
 	}
 	if found != 1 {
-		return "", nil, nil, nil, fmt.Errorf("%w: found %d server.New calls in %s, want one", ErrWireByHand, found, dir)
+		return "", nil, nil, nil, nil, fmt.Errorf("%w: found %d server.New calls in %s, want one", ErrWireByHand, found, dir)
 	}
-	return path, fset, call, made, nil
+	return path, fset, file, call, made, nil
 }
 
 // newOf is the package of a pkg.New(...) call, or "".
@@ -317,10 +331,13 @@ func newOf(e ast.Expr) string {
 }
 
 // featureOf is the package of the feature an argument passes: pkg.New(...), or
-// a variable made from it.
+// a variable or a field made from it.
 func featureOf(arg ast.Expr, made map[string]string) string {
-	if id, ok := arg.(*ast.Ident); ok {
-		return made[id.Name]
+	switch arg := arg.(type) {
+	case *ast.Ident:
+		return made[arg.Name]
+	case *ast.SelectorExpr:
+		return made[arg.Sel.Name]
 	}
 	return newOf(arg)
 }
@@ -331,7 +348,7 @@ func unknownArg(fset *token.FileSet, arg ast.Expr, missing int, path string) err
 	if missing <= 0 {
 		return nil
 	}
-	return fmt.Errorf("%w: %s:%d passes server.New something other than <feature>.New(...) or a variable made from it, so ts can't tell which feature is missing",
+	return fmt.Errorf("%w: %s:%d passes server.New something other than <feature>.New(...) or a variable or field made from it, so ts can't tell which feature is missing",
 		ErrWireByHand, path, fset.Position(arg.Pos()).Line)
 }
 
