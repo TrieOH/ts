@@ -32,6 +32,7 @@ import (
 	"github.com/TrieOH/ts/kit/jobs/httpjobs"
 	"github.com/TrieOH/ts/kit/openapispec"
 	"github.com/TrieOH/ts/kit/telemetry"
+	"github.com/TrieOH/ts/kit/validator"
 
 	idx "github.com/TrieOH/TheTree/sdk/go/IdentityX"
 
@@ -148,17 +149,39 @@ func Run(app App) error {
 	if app.Build == nil {
 		return fmt.Errorf("%s: backend.App.Build is required", app.Name)
 	}
+	ops, err := prepare(app)
+	if err != nil {
+		return err
+	}
+	return boot(app, ops)
+}
+
+// prepare reads the spec's operations, and sets how the process answers errors.
+func prepare(app App) ([]openapispec.Operation, error) {
 	ops := app.Operations
 	if ops == nil {
 		var err error
 		ops, err = openapispec.Operations(app.Spec)
 		if err != nil {
-			return fmt.Errorf("%s: read the spec: %w", app.Name, err)
+			return nil, fmt.Errorf("%s: read the spec: %w", app.Name, err)
 		}
 	}
 	httpserver.UseProblems(app.Errors, app.Server.APIURL)
 	httpserver.UseOperationProblems(ops, app.Server.DebugMode)
-	return boot(app, ops)
+	return ops, nil
+}
+
+// Open puts the Backend together as Run does, and returns what would serve it.
+// It's for tests, which send requests to the handler and call closeAll at the
+// end: it starts no telemetry and listens on no port.
+func Open(ctx context.Context, app App) (handler http.Handler, closeAll Close, err error) {
+	validator.SetupValidator()
+	ops, err := prepare(app)
+	if err != nil {
+		return nil, nil, err
+	}
+	handler, _, shutdown, err := start(ctx, app, ops)
+	return handler, shutdown, err
 }
 
 // start opens the modules, builds the router through Build, and returns the

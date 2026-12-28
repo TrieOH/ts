@@ -209,3 +209,54 @@ func Build() {
 		t.Errorf("an argument ts can't read: got %v, want it named", err)
 	}
 }
+
+// A Backend that keeps its features in a struct gets a field, the line that
+// builds it and the argument.
+func TestWireAddsAFieldWhenFeaturesAreFields(t *testing.T) {
+	root := wireRoot(t, `package app
+
+import (
+	"Svc/internal/features/alpha"
+	gam "Svc/internal/features/gamma"
+)
+
+type features struct {
+	db *db.DB
+
+	alpha *alpha.Operations
+	gamma *gam.Operations
+}
+
+func newFeatures(p *parts) *features {
+	f := &features{}
+	f.gamma = gam.New(gam.Deps{})
+	f.alpha = alpha.New(alpha.Deps{DB: p.db, Gamma: f.gamma})
+	return f
+}
+
+func (f *features) server() *server.Server {
+	return server.New(
+		f.alpha,
+		f.gamma,
+	)
+}
+`)
+	wired, err := Wire(root)
+	if err != nil || len(wired) != 1 || wired[0] != "beta" {
+		t.Fatalf("wired %v, %v", wired, err)
+	}
+	got, err := os.ReadFile(filepath.Join(root, layout.AppDir, "build.go")) //nolint:gosec // the test's own file
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"	gamma *gam.Operations\n	beta  *beta.Operations\n}",
+		"Gamma: f.gamma})\n	f.beta = beta.New(beta.Deps{DB: p.db})\n	return f",
+		"		f.alpha,\n		f.beta,\n		f.gamma,\n",
+		`"Svc/internal/features/beta"`,
+	} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("no %q in:\n%s", want, got)
+		}
+	}
+}
