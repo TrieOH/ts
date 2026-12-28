@@ -141,13 +141,8 @@ func within(ctx context.Context, d time.Duration, fn func(context.Context) error
 	return fn(ctx)
 }
 
-// Jobs is the job that writes the entries Observe left to it. A backend adds
-// it to a feature's list.
+// Jobs is the job that writes the entries Observe left to it. A backend gives
+// the log to Deps.Jobs.Start, next to its server.
 func (l *Log[Event, Entry]) Jobs() libjobs.List {
 	return libjobs.List{libjobs.On(AppendJob, func(ctx context.Context, entry Entry) error { return l.Insert(ctx, entry) })}
-}
-
-// Register has reg write the entries Observe left to a job.
-func (l *Log[Event, Entry]) Register(reg *libjobs.Registry) {
-	libjobs.RegisterFunc(reg, AppendJob, func(ctx context.Context, entry Entry) error { return l.Insert(ctx, entry) })
 }

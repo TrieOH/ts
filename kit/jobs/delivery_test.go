@@ -16,12 +16,6 @@ type flaky struct {
 
 func (flaky) Kind() string { return "flaky" }
 
-type flakyGaveUp struct {
-	Err string `json:"err"`
-}
-
-func (flakyGaveUp) Kind() string { return "flaky.gave_up" }
-
 var policy = jobs.Policy{MaxAttempts: 3, Backoff: jobs.Exponential(time.Second, 3*time.Second)}
 
 // handleRegistry fails a flaky job with its Err ("permanent" marks it so),
@@ -37,11 +31,10 @@ func handleRegistry(gaveUp *[]string, giveUpErr error) *jobs.Registry {
 		default:
 			return errors.New(j.Err)
 		}
-	}, jobs.GiveUpWith(func(j flaky) jobs.Job { return flakyGaveUp(j) }))
-	jobs.Register(reg, func(_ context.Context, j flakyGaveUp) error {
+	}, jobs.GiveUp(func(_ context.Context, j flaky) error {
 		*gaveUp = append(*gaveUp, j.Err)
 		return giveUpErr
-	})
+	}))
 	return reg
 }
 

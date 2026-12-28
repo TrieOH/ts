@@ -126,12 +126,11 @@ var ErrUnknownKind = errors.New("unknown job kind")
 
 type handler func(ctx context.Context, args json.RawMessage) error
 
-// kind is one registered kind: its work, and the job that records its
-// give-up.
+// kind is one registered kind: its work, and what it does when its
+// retries run out.
 type kind struct {
-	name   string
-	work   handler
-	giveUp func(args json.RawMessage) (Envelope, error)
+	name string
+	work handler
 	// fail is GiveUp's function, and every is how often it runs by itself.
 	fail  handler
 	every time.Duration
@@ -161,25 +160,11 @@ func NewRegistry(opts ...RegistryOption) *Registry {
 	return r
 }
 
-// Option tunes one kind at Register.
+// Option tunes one kind, at On or Register.
 type Option[T any] func(*kind)
 
-// GiveUpWith declares the job that records the give-up of a T whose retries
-// ran out: Handle runs giveUp(job) in its place before dropping it. The
-// give-up's kind must be registered too.
-func GiveUpWith[T any](giveUp func(job T) Job) Option[T] {
-	return func(k *kind) {
-		k.giveUp = func(args json.RawMessage) (Envelope, error) {
-			job, err := decode[T](k.name, args)
-			if err != nil {
-				return Envelope{}, err
-			}
-			return Encode(context.Background(), giveUp(job))
-		}
-	}
-}
-
-// Register binds work to the kind of T. Registering a kind twice panics:
+// Register binds work to the kind of T, for a registry put together by hand. A
+// backend declares its jobs in lists (On) instead. Registering a kind twice panics:
 // it is a wiring bug, caught at boot.
 func Register[T Job](r *Registry, work func(ctx context.Context, job T) error, opts ...Option[T]) {
 	var zero T

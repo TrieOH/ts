@@ -160,8 +160,10 @@ func TestObserveHandsAFailedWriteToAJob(t *testing.T) {
 					t.Fatal(err)
 				}
 				w.insert = func(context.Context) error { return nil }
-				reg := libjobs.NewRegistry()
-				w.log.Register(reg)
+				reg, err := libjobs.Collect([]libjobs.Lister{w.log})
+				if err != nil {
+					t.Fatal(err)
+				}
 				err = reg.Dispatch(t.Context(), env)
 				if err != nil || len(w.wrote) != 1 || w.wrote[0] != (entry{ID: "login", IP: "203.0.113.7"}) {
 					t.Fatalf("err = %v, wrote %v", err, w.wrote)

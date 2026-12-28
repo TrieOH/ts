@@ -21,35 +21,7 @@ type ping struct{}
 
 func (ping) Kind() string { return "ping" }
 
-func TestInProcessRunsAfterServe(t *testing.T) {
-	c, err := newCarrier("", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ran := make(chan struct{}, 1)
-	reg := libjobs.NewRegistry()
-	libjobs.Register(reg, func(context.Context, ping) error {
-		ran <- struct{}{}
-		return nil
-	})
-	c.Serve(reg)
-	defer func() { _ = c.close(context.Background()) }()
-
-	if !c.Served() || c.Handler() != nil {
-		t.Fatalf("served = %v, handler = %v; want served with no handler in-process", c.Served(), c.Handler())
-	}
-	err = c.Enqueue(context.Background(), ping{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-ran:
-	case <-time.After(2 * time.Second):
-		t.Fatal("job did not run")
-	}
-}
-
-func TestHTTPEnqueuesBeforeServeAndHandlesAfter(t *testing.T) {
+func TestHTTPEnqueuesBeforeStartAndHandlesAfter(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 	}))
@@ -61,29 +33,29 @@ func TestHTTPEnqueuesBeforeServeAndHandlesAfter(t *testing.T) {
 	}
 	err = c.Enqueue(context.Background(), ping{})
 	if err != nil {
-		t.Fatalf("enqueue before Serve over HTTP: %v", err)
+		t.Fatalf("enqueue before Start over HTTP: %v", err)
 	}
 	if c.Handler() != nil {
-		t.Fatal("handler set before Serve")
+		t.Fatal("handler set before Start")
 	}
-	c.Serve(libjobs.NewRegistry())
+	_ = c.Start()
 	if c.Handler() == nil {
-		t.Fatal("no handler after Serve")
+		t.Fatal("no handler after Start")
 	}
 }
 
-func TestServeTwicePanics(t *testing.T) {
+func TestStartTwicePanics(t *testing.T) {
 	c, err := newCarrier("http://example.invalid", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Serve(libjobs.NewRegistry())
+	_ = c.Start()
 	defer func() {
 		if recover() == nil {
-			t.Fatal("expected a panic on the second Serve")
+			t.Fatal("expected a panic on the second Start")
 		}
 	}()
-	c.Serve(libjobs.NewRegistry())
+	_ = c.Start()
 }
 
 // started is a manager in this process with the jobs given.

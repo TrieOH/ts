@@ -206,14 +206,6 @@ func (c *carrier) Start(lists ...libjobs.Lister) error {
 	return nil
 }
 
-// Serve is Start for a registry and a schedule the backend put together
-// itself.
-//
-// Deprecated: declare the jobs in lists, and call Start.
-func (c *carrier) Serve(registry *libjobs.Registry, periodic ...libjobs.Periodic) {
-	c.serve(registry, periodic...)
-}
-
 // serve starts delivery. Doing it twice is a wiring bug and panics.
 func (c *carrier) serve(registry *libjobs.Registry, periodic ...libjobs.Periodic) {
 	c.mu.Lock()

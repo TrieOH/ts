@@ -122,8 +122,6 @@ type IdentityX struct {
 type Jobs interface {
 	libjobs.DelayedEnqueuer
 	Start(lists ...libjobs.Lister) error
-	// Deprecated: declare the jobs in lists, and call Start.
-	Serve(registry *libjobs.Registry, periodic ...libjobs.Periodic)
 	// Served reports whether delivery began; the kit refuses to start otherwise.
 	Served() bool
 	// Handler is the /_jobs endpoint, nil when jobs run in-process.
@@ -268,7 +266,7 @@ type namedClose struct {
 }
 
 // mountJobs mounts the jobs endpoint when the jobs module is listed. Build
-// must have called Serve: a Backend that lists the module and never hands
+// must have called Start: a Backend that lists the module and never hands
 // over its registry would silently drop every job.
 func mountJobs(d *Deps, r chi.Router) error {
 	if d.Jobs == nil {

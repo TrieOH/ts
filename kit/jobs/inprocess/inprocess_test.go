@@ -17,10 +17,6 @@ func (ping) Kind() string { return "ping" }
 
 var fast = jobs.WithPolicy(jobs.Policy{MaxAttempts: 3, Backoff: jobs.Exponential(time.Millisecond, 10*time.Millisecond)})
 
-type giveUp struct{}
-
-func (giveUp) Kind() string { return "ping.give_up" }
-
 // A job out of attempts runs its give-up, as on any carrier.
 func TestGivesUpAfterTheAttempts(t *testing.T) {
 	reg := jobs.NewRegistry(fast)
@@ -29,11 +25,10 @@ func TestGivesUpAfterTheAttempts(t *testing.T) {
 	jobs.Register(reg, func(context.Context, ping) error {
 		calls.Add(1)
 		return errors.New("down")
-	}, jobs.GiveUpWith(func(ping) jobs.Job { return giveUp{} }))
-	jobs.Register(reg, func(context.Context, giveUp) error {
+	}, jobs.GiveUp(func(context.Context, ping) error {
 		close(gaveUp)
 		return nil
-	})
+	}))
 	r := inprocess.New(reg, inprocess.Options{})
 	r.Start()
 	defer func() { _ = r.Stop(context.Background()) }()

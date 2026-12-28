@@ -116,21 +116,8 @@ func (r *Registry) Handle(ctx context.Context, d Delivery) Result {
 	}
 }
 
-// runGiveUp does what e's kind declared for a job that is given up: the
-// function of GiveUp, or the job of GiveUpWith.
-func (r *Registry) runGiveUp(ctx context.Context, e *kind, env Envelope) error {
-	if e.fail != nil {
-		return r.trace(ctx, env, e.name+" gave up", e.fail)
-	}
-	g, err := e.giveUp(env.Args)
-	if err != nil {
-		return err
-	}
-	g.Trace = env.Trace
-	return r.Dispatch(ctx, g)
-}
-
-// giveUp runs env's give-up job, if its kind has one, and drops env. A
+// giveUp runs what env's kind does when its retries ran out (GiveUp), if
+// anything, and drops env. A
 // give-up that fails retries env, which gives up again on its next delivery.
 func (r *Registry) giveUp(ctx context.Context, env Envelope, attempt int, cause error) Result {
 	attrs := []any{slog.String("kind", env.Kind), slog.Int("attempts", attempt)}
@@ -139,11 +126,11 @@ func (r *Registry) giveUp(ctx context.Context, env Envelope, attempt int, cause 
 	}
 	telemetry.Log().ErrorContext(ctx, "job given up", attrs...)
 	e, ok := r.kinds[env.Kind]
-	if !ok || e.giveUp == nil && e.fail == nil {
+	if !ok || e.fail == nil {
 		r.lost(ctx, env, attempt, cause)
 		return Result{Outcome: Drop}
 	}
-	err := r.runGiveUp(ctx, e, env)
+	err := r.trace(ctx, env, e.name+" gave up", e.fail)
 	if err != nil && !IsPermanent(err) {
 		after := r.policy.Backoff(attempt)
 		telemetry.Log().ErrorContext(ctx, "job give-up failed, retrying", slog.String("kind", env.Kind), slog.Duration("backoff", after), telemetry.Err(err))
