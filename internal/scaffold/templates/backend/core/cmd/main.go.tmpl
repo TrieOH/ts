@@ -6,7 +6,6 @@ import (
 	"{{.Module}}/db"
 {{- end}}
 	"{{.Module}}/internal/app"
-	"{{.Module}}/internal/config"
 {{- if .Problems}}
 	"{{.Module}}/gen/problems"
 {{- end}}
@@ -29,7 +28,7 @@ import (
 )
 
 func main() {
-	cfg := libconfig.Load[config.Config]()
+	cfg := libconfig.Load[app.Config]()
 	errx.Exit(backend.Run(backend.App{
 		Name:   cfg.AppName,
 		Spec:   spec.OpenAPISpec,

@@ -6,7 +6,7 @@
 //
 // The list is committed as cloudflare/src/routes.ts, next to the Worker
 // (each API's deploy job has no Go to generate it). `ts gen` writes it from the
-// bundled spec (api-spec.gen.yml, whose paths come from the features), and
+// bundled spec (gen/api-spec.yml, whose paths come from the features), and
 // `ts doctor` fails when the committed list no longer matches it.
 package edgeroutes
 
@@ -70,7 +70,7 @@ func Render(spec []byte) ([]byte, error) {
 		return nil, err
 	}
 	var b strings.Builder
-	b.WriteString("// Code generated from api-spec.gen.yml by `just gen`. DO NOT EDIT.\n")
+	b.WriteString("// Code generated from gen/api-spec.yml by `just gen`. DO NOT EDIT.\n")
 	b.WriteString("//\n")
 	b.WriteString("// The first path segments this API serves. The Worker answers any other\n")
 	b.WriteString("// path with 404 without starting the container.\n")

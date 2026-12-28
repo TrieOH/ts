@@ -1,6 +1,4 @@
-// Package config is {{.Title}}'s configuration, read from the environment
-// (.example.env lists every variable).
-package config
+package app
 
 import (
 {{- if .Auth}}
@@ -9,6 +7,8 @@ import (
 	libconfig "github.com/TrieOH/ts/kit/config"
 )
 
+// Config is {{.Title}}'s configuration, read from the environment (.example.env
+// lists every variable).
 type Config struct {
 	libconfig.Server
 	libconfig.CORS

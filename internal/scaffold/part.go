@@ -29,7 +29,7 @@ type PartResult struct {
 
 // The Go files ts add <part> edits, relative to the Backend's root.
 const (
-	configDir = "internal/config"
+	configDir = layout.AppDir
 	buildDir  = layout.AppDir
 )
 
@@ -97,7 +97,7 @@ func mainFile(root string) (string, error) {
 }
 
 // AddPart turns a part on in the Backend at root: the part's own files, the
-// lines it needs in main.go, internal/config, internal/app and the spec,
+// lines it needs in main.go, internal/app (Config and Build) and the spec,
 // and its block in .example.env. Where a file doesn't have the shape it
 // knows, it leaves the file alone and lists the lines in ByHand. The
 // caller generates and tidies afterwards (ts add <part> does).

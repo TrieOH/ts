@@ -77,7 +77,7 @@ Pick the parts you want during `ts new app` / `ts new backend`, or turn them on 
 | `problems` | RFC 9457 problem responses, `gen/errs`, `problems.yml`, and static `problemgen check` verification |
 | `db` | PostgreSQL (`pgx/v5`), goose migrations (`db/migrations/`), `sqlc` (`db/queries/` → `gen/db`'s `DB`, with named errors and models) |
 | `auth` | Authentication & authorization middleware (`x-before-handler.scopes`, security schemes) |
-| `jobs` | Background job runner (`internal/jobs/`) |
+| `jobs` | Background jobs, declared in each feature's `jobs.go` |
 | `email` | SMTP / transactional email wiring |
 | `cloudflare` | Cloudflare Worker gateway & Container deployment config (`cloudflare/`) |
 

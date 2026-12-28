@@ -51,7 +51,7 @@ var commands = []command{
 			partFlags,
 		},
 		writes: []string{
-			"api/<name>/: api-spec.yml, cmd/<name>/main.go, internal/app, internal/config, Dockerfile, .example.env, go.mod (pinning ts as a tool)",
+			"api/<name>/: api-spec.yml, cmd/<name>/main.go, internal/app, Dockerfile, .example.env, go.mod (pinning ts as a tool)",
 			"go.work: a use line; compose.yml: the backend's service, and <name>-db with the db part",
 		},
 		you: []string{
@@ -204,7 +204,7 @@ var commands = []command{
 	},
 	{
 		path: "add", args: "[part...]", summary: "turn parts on in an existing backend",
-		writes: []string{"the part's files, internal/config, cmd/<name>/main.go, api-spec.yml and .example.env; with db, compose.yml's <name>-db"},
+		writes: []string{"the part's files, internal/app/config.go, cmd/<name>/main.go, api-spec.yml and .example.env; with db, compose.yml's <name>-db"},
 		you:    []string{"what it prints under By hand:", "copy the new variables from .example.env into .env"},
 		examples: []string{
 			"ts add db jobs",
@@ -240,7 +240,7 @@ var commands = []command{
 		flags: []string{"--json   the findings as JSON"},
 		writes: []string{
 			"nothing. It type-checks the generated backends, so run ts gen first, and it finds:",
-			"DEAD_CONFIG: a config.Config field nothing reads",
+			"DEAD_CONFIG: an app.Config field nothing reads",
 			"DEAD_DEPS: a Deps field its feature never uses",
 			"DEAD_PORT: an interface method nobody calls",
 			"DEAD_SQL: a query nothing outside tests runs",

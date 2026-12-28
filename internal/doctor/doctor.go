@@ -28,7 +28,7 @@ import (
 
 // What each finding is about.
 const (
-	// DeadConfig is a field of config.Config nothing reads: its variable is
+	// DeadConfig is a field of app.Config nothing reads: its variable is
 	// asked for on every deploy and changes nothing.
 	DeadConfig = "DEAD_CONFIG"
 	// DeadDeps is a field of a Deps struct its package never uses.
@@ -218,7 +218,7 @@ func (d *doctor) typeSpec(p *packages.Package, dir string, ts *ast.TypeSpec) {
 	switch t := ts.Type.(type) {
 	case *ast.StructType:
 		switch {
-		case ts.Name.Name == "Config" && dir == "internal/config":
+		case ts.Name.Name == "Config" && dir == layout.AppDir:
 			d.fields(p, t, func(name string, pos token.Position) {
 				d.add(DeadConfig, pos, "Config."+name+" is never read", "delete it, its line in .example.env and wherever it is set")
 			})

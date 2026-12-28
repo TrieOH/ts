@@ -87,6 +87,9 @@ func source(found []Job) ([]byte, error) {
 type Queue struct{ to kit.DelayedEnqueuer }
 
 func NewQueue(to kit.DelayedEnqueuer) *Queue { return &Queue{to: to} }
+
+// Signal tells whoever carries the queue something, like httpcache.Purged.
+func (q *Queue) Signal(ctx context.Context, s kit.Signal) error { return q.to.Enqueue(ctx, s) }
 `)
 	b.WriteString(calls.String())
 	return format.Source(b.Bytes())

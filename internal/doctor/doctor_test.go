@@ -15,7 +15,7 @@ var module = map[string]string{
 	"gen/api-spec.yml": "paths:\n  /todos: {}\n",
 	// Written before the spec had /todos.
 	"cloudflare/src/routes.ts": "export const ROUTES: ReadonlySet<string> = new Set([]);\n",
-	"internal/config/config.go": `package config
+	"internal/app/config.go": `package app
 
 type Config struct {
 	Port    int
@@ -106,12 +106,11 @@ func TestTodo(t *testing.T) { _ = New(Deps{}).DB.TestedTodo() }
 	"internal/app/build.go": `package app
 
 import (
-	"todo/internal/config"
 	"todo/internal/features/todos"
 	"todo/gen/openapi"
 )
 
-func Build(cfg config.Config) (openapi.Todo, int) {
+func Build(cfg Config) (openapi.Todo, int) {
 	cfg.OnlySet = "x"
 	_ = todos.New(todos.Deps{Unused: "set and never read"})
 	return openapi.Todo{}, cfg.Port
@@ -145,8 +144,8 @@ func TestCheck(t *testing.T) {
 		"cloudflare/src/routes.ts:1: STALE_ROUTES: edgeroutes: the route list is out of date with the spec",
 		"db/queries/todos.sql:4: DEAD_SQL: DeadTodo is never run",
 		"db/queries/todos.sql:7: DEAD_SQL: TestedTodo is never run",
-		"internal/config/config.go:5: DEAD_CONFIG: Config.Unread is never read",
-		"internal/config/config.go:6: DEAD_CONFIG: Config.OnlySet is never read",
+		"internal/app/config.go:5: DEAD_CONFIG: Config.Unread is never read",
+		"internal/app/config.go:6: DEAD_CONFIG: Config.OnlySet is never read",
 		"internal/features/todos/operations.go:4: LEAKED_OPENAPI: hand-written code imports gen/openapi",
 		"internal/features/todos/operations.go:10: DEAD_PORT: todos.Mailer.Unsent is never called",
 		"internal/features/todos/operations.go:16: DEAD_DEPS: todos.Deps.Unused is never used",

@@ -21,14 +21,14 @@ type rule struct {
 }
 
 // mapperRules reads the mapper problems.Mapper builds, in the order it
-// tries them: the Backend's own errmap.Problem, then the generated typed
+// tries them: the Backend's own app.Problem, then the generated typed
 // and named errors, then the shared cases.
 func mapperRules(module string, pkgs []*packages.Package, slugOf map[string]string) ([]rule, error) {
-	var errmap, probs *packages.Package
+	var app, probs *packages.Package
 	packages.Visit(pkgs, nil, func(p *packages.Package) {
 		switch p.PkgPath {
-		case module + "/" + layout.AppDir + "/errmap":
-			errmap = p
+		case module + "/" + layout.AppDir:
+			app = p
 		case module + "/" + layout.ProblemsDir:
 			probs = p
 		}
@@ -37,7 +37,7 @@ func mapperRules(module string, pkgs []*packages.Package, slugOf map[string]stri
 		return nil, fmt.Errorf("%s/%s isn't generated: run problemgen first", module, layout.ProblemsDir)
 	}
 	r := &ruleReader{slugOf: slugOf, probsPath: probs.PkgPath, funcs: map[string]*ast.FuncDecl{}}
-	for _, p := range []*packages.Package{errmap, probs} {
+	for _, p := range []*packages.Package{app, probs} {
 		if p == nil {
 			continue
 		}
@@ -50,8 +50,8 @@ func mapperRules(module string, pkgs []*packages.Package, slugOf map[string]stri
 		}
 	}
 	var rules []rule
-	if errmap != nil {
-		rules = append(rules, r.function(errmap, "Problem")...)
+	if app != nil {
+		rules = append(rules, r.function(app, "Problem")...)
 	}
 	rules = append(rules, r.function(probs, "typed")...)
 	rules = append(rules, r.table(probs, "named")...)
