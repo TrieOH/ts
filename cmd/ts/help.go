@@ -263,6 +263,17 @@ query's -- name line, and above the first query they are the file's default:
   -- @item todo_id                  the param that names a failed item
                                     (:batchexec)
   -- @queue                         also write QueueX, to send it in a batch
+  -- @cache 60s Todo(id)            keep the result in memory that long, under
+                                    that name (:one, :many); without a name,
+                                    until it expires
+  -- @purge Todo(id)                drop what is kept under that name, here and
+                                    at the edge, once the transaction commits
+
+A name is one of yours, about params of the query, res.fields of its row or
+words in quotes. The same name in a spec's x-cache-tags and x-cache-purge is the
+same thing: ts cache lists them all. Every process has its own memory, so the
+time you give is how long another one may be wrong. A write that changes the data
+and has no @purge isn't noticed.
 
 ts gen refuses an error no problem declares and a constraint no migration
 does. In a model, db:"column" names a field's column when they differ, and

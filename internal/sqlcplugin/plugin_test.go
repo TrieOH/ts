@@ -219,6 +219,14 @@ func TestGenerateRefuses(t *testing.T) {
 			get + "-- @returns models.Todo\nSELECT id, title FROM todos WHERE id = @id;\n", nil,
 			"has nothing for models.Todo.Status",
 		},
+		"a cache name about something else": {
+			get + "-- @cache 60s Todo(owner)\nSELECT * FROM todos WHERE id = @id;\n", nil,
+			"@cache Todo(owner): GetTodo has no owner",
+		},
+		"a cache that never ends": {
+			get + "-- @cache 48h Todo(id)\nSELECT * FROM todos WHERE id = @id;\n", nil,
+			"@cache 48h: between 1s and 24h",
+		},
 		"a sqlc.yaml without the plain types": {
 			get + "SELECT * FROM todos WHERE id = @id;\n",
 			map[string]string{layout.SQLCFile: strings.Replace(config, `db_type: "jsonb", nullable: true`, `db_type: "json", nullable: true`, 1)},
@@ -231,6 +239,48 @@ func TestGenerateRefuses(t *testing.T) {
 				t.Fatalf("err = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// A query keeps its result, and another one drops it. The edge is told only of
+// the names it knows, the ones in a spec.
+func TestGenerateCaches(t *testing.T) {
+	src, err := Generate(t.Context(), backend(t, `-- name: GetTodo :one
+-- @cache 60s Todo(id)
+SELECT * FROM todos WHERE id = @id;
+
+-- name: ListTitles :many
+-- @cache 2h
+SELECT title FROM todos;
+
+-- name: RenameTodo :exec
+-- @purge Todo(id)
+UPDATE todos SET title = @title WHERE id = @id;
+
+-- name: ClaimTodo :one
+-- @optional
+-- @purge Todo(id)
+-- @purge Owner(res.owner_id)
+UPDATE todos SET owner_id = @owner_id WHERE id = @id AND owner_id IS NULL RETURNING *;
+`, map[string]string{"internal/features/todos/spec.yml": "paths:\n  /owners:\n    get:\n      operationId: getOwner\n      x-cache-tags: [Owner(owner_id)]\n"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(strings.Fields(string(src)), " ")
+	for name, want := range map[string]string{
+		"the DB keeps results":              `return &DB{q: New(tx), tx: tx, results: cache.NewResults(10000)}`,
+		"a kept row, copied for the caller": `func (d *DB) GetTodo(ctx context.Context, id uuid.UUID) (*models.Todo, error) { out, err := cache.Read(ctx, d.results, cache.Key("GetTodo", id), 1*time.Minute, []string{cachetags.Todo(id)}, func(ctx context.Context) (*models.Todo, error) { return d.runGetTodo(ctx, id) }) if err != nil { return out, err } return cache.Copy(out), nil }`,
+		"a list that only expires":          `cache.Read(ctx, d.results, cache.Key("ListTitles"), 2*time.Hour, nil,`,
+		"a list is the caller's own":        `return append([]string{}, out...), nil`,
+		"a write drops it":                  `func (d *DB) RenameTodo(ctx context.Context, arg RenameTodoParams) error { err := d.runRenameTodo(ctx, arg) if err != nil { return err } cache.Forget(ctx, cachetags.Todo(arg.ID)) return nil }`,
+		"and tells the edge what it knows":  `if out != nil { cache.Forget(ctx, cachetags.Todo(arg.ID)) httpcache.Purge(ctx, cachetags.Owner(out.OwnerID)) } return out, nil }`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%s: the DB lacks\n%s", name, want)
+		}
+	}
+	if t.Failed() {
+		t.Logf("%s", src)
 	}
 }
 

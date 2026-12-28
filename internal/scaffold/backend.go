@@ -329,8 +329,8 @@ func makeBackendData(w *Workspace, dir, self, name, module string, parts Parts, 
 	return d, err
 }
 
-// renderParts renders the core and the parts that are on. email has no
-// files of its own, only lines in the core's.
+// renderParts renders the core and the parts that are on. email and
+// jobs have no files of their own, only lines in the core's.
 func renderParts(d backendData) (map[string][]byte, error) {
 	files := map[string][]byte{}
 	for _, part := range []struct {
@@ -340,7 +340,6 @@ func renderParts(d backendData) (map[string][]byte, error) {
 		{"core", true},
 		{"problems", d.Problems},
 		{"db", d.DB},
-		{"jobs", d.Jobs},
 		{"cloudflare", d.Cloudflare},
 	} {
 		if !part.on {

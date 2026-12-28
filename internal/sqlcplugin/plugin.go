@@ -25,6 +25,7 @@ import (
 	"github.com/sqlc-dev/plugin-sdk-go/plugin"
 	"gopkg.in/yaml.v3"
 
+	"github.com/TrieOH/ts/internal/gluegen"
 	"github.com/TrieOH/ts/internal/layout"
 	"github.com/TrieOH/ts/internal/problemgen"
 	"github.com/TrieOH/ts/internal/queries"
@@ -79,7 +80,11 @@ func Generate(ctx context.Context, root string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return render(module, scaffold.MigrationTables(root), qs, rows, models)
+	edge, err := gluegen.EdgeNames(root)
+	if err != nil {
+		return nil, err
+	}
+	return render(module, scaffold.MigrationTables(root), qs, rows, models, edge)
 }
 
 // check refuses an annotation that names an error no problem declares, or a

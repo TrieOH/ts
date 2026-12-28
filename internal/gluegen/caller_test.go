@@ -11,8 +11,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/tools/go/packages"
+
+	"github.com/TrieOH/ts/internal/queries"
 )
 
 // checked is a package type-checked from its source.
@@ -138,7 +141,7 @@ func TestCacheNames(t *testing.T) {
 			{id: "editTodo", purges: []string{"Todo(todo_id)", "Todos", "Doc(list_id, kind)"}},
 		}},
 	}
-	names, err := cacheNames(feats)
+	names, err := cacheNames(feats, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +160,7 @@ func TestCacheNames(t *testing.T) {
 	}
 
 	feats[0].ops = append(feats[0].ops, operation{id: "dropTodo", purges: []string{"Todo(list_id, todo_id)"}})
-	_, err = cacheNames(feats)
+	_, err = cacheNames(feats, nil)
 	if err == nil || !strings.Contains(err.Error(), "todos.DropTodo") || !strings.Contains(err.Error(), "2 things here and 1 elsewhere") {
 		t.Errorf("one name about two things: err = %v", err)
 	}
@@ -165,7 +168,7 @@ func TestCacheNames(t *testing.T) {
 
 // A purge that no read has clears nothing. A read may say what it holds in its
 // operation; saying it in a purge doesn't count.
-func TestUnreadPurges(t *testing.T) {
+func TestCheckNames(t *testing.T) {
 	const src = `package todos
 
 func list(ctx any) {
@@ -183,14 +186,29 @@ func list(ctx any) {
 		{id: "getTodo", tags: []string{"Todo(todo_id)"}},
 		{id: "editTodo", purges: []string{"Todo(todo_id)", "Held"}},
 	}}}
-	err = w.unreadPurges(feats)
+	err = w.checkNames(feats, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	feats[0].ops = append(feats[0].ops, operation{id: "dropTodo", purges: []string{"Tood(todo_id)", "OnlyPurged"}})
-	err = w.unreadPurges(feats)
-	if err == nil || !strings.Contains(err.Error(), "todos.DropTodo purges OnlyPurged\n  todos.DropTodo purges Tood") {
+	err = w.checkNames(feats, nil)
+	if err == nil || !strings.Contains(err.Error(), "todos.DropTodo purges OnlyPurged, and nothing holds it\n  todos.DropTodo purges Tood,") {
 		t.Errorf("err = %v, want both purges that clear nothing", err)
+	}
+
+	// A query's result counts the same: it holds its name, and needs something
+	// that purges it, a query, a route or an operation.
+	feats[0].ops = []operation{{id: "editTodo", purges: []string{"Todo(todo_id)"}}}
+	kept := func(name string) queries.Query {
+		return queries.Query{Name: "Get" + name, Kind: "one", About: name, Cache: time.Minute}
+	}
+	err = w.checkNames(feats, []queries.Query{kept("Todo"), kept("OnlyPurged"), kept("Count"), {Name: "AddTodo", Purges: []string{"Count"}}, {Name: "GetClock", Cache: time.Minute}})
+	if err != nil {
+		t.Errorf("each is purged, or only expires: %v", err)
+	}
+	err = w.checkNames(feats, []queries.Query{kept("Todo"), kept("Stale")})
+	if err == nil || !strings.Contains(err.Error(), "(GetStale) is kept as Stale, and nothing purges it") {
+		t.Errorf("err = %v, want the result that stays wrong", err)
 	}
 }
 

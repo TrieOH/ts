@@ -77,6 +77,17 @@ A job is a line in a feature's list: a name, when it runs, and a function. `ts g
 
 A job queued in a transaction goes once it commits (`kit/commit`).
 
+## Caching
+
+One set of names says what is cached and what drops it, wherever it's kept:
+
+- **At the edge:** a route's `x-cache-tags` and `x-cache-purge`.
+- **In memory:** a query's `-- @cache 60s Todo(id)` and `-- @purge Todo(id)`. The generated DB keeps the result over [Otter](https://github.com/maypok86/otter) (`kit/cache`).
+
+Purging a name drops it in both. In a transaction that waits for the commit, and a cached query reads the database and keeps nothing.
+
+`ts gen` refuses a name that is purged and nothing holds, and a result kept under a name nothing purges. `@cache 60s` without a name says that expiring is enough. `ts cache` lists everything.
+
 ## Dead code
 
 `ts doctor` type-checks the generated backend and fails when it declares something nothing uses: a config field, a `Deps` field, an interface method, a query. It also finds `gen/openapi` in hand-written code, operations that only call another one, and a Worker (`cloudflare/`) whose committed route list no longer matches the spec.

@@ -14,6 +14,8 @@ import (
 	"net"
 	"net/http"
 	"strings"
+
+	"github.com/TrieOH/ts/kit/cache"
 )
 
 // Response headers this package writes. TagHeader lists the tags a shared
@@ -64,8 +66,10 @@ func Tag(ctx context.Context, tags ...string) {
 }
 
 // Purge names what a write changed. The edge purges these tags once the
-// write succeeds (any 2xx); a failed write purges nothing.
+// write succeeds (any 2xx); a failed write purges nothing. What this process
+// keeps in memory about them goes too (cache.Results).
 func Purge(ctx context.Context, tags ...string) {
+	cache.Forget(ctx, tags...)
 	if s := from(ctx); s != nil {
 		s.purge = append(s.purge, tags...)
 	}

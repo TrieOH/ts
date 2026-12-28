@@ -27,6 +27,7 @@ import (
 	"sort"
 
 	"github.com/TrieOH/ts/internal/layout"
+	"github.com/TrieOH/ts/internal/queries"
 )
 
 // Prune deletes the hand-written handlers of the Backend at root that the
@@ -117,7 +118,11 @@ func read(dir string) ([]feat, *world, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	err = writeNames(dir, feats)
+	qs, err := queries.Read(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	err = writeNames(dir, feats, qs)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -125,7 +130,7 @@ func read(dir string) ([]feat, *world, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return feats, w, w.unreadPurges(feats)
+	return feats, w, w.checkNames(feats, qs)
 }
 
 // removeStale deletes the last run's handlers, some of a feature that may be

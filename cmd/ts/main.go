@@ -72,6 +72,7 @@ answers' defaults; -y takes them without asking.
   ts status [--json] [dir...]          what's left or wrong in this app (read-only)
   ts doctor [--json] [dir...]          what the backends declare and nothing uses; fails when there is any
   ts jobs [dir...]                     every job and when it runs; run <name>, failed, retry <id>
+  ts cache [dir...]                    what is cached, for how long, and what drops it
   ts contract [--against REF] [dir...] what this branch changes for the backends' clients (read-only)
   ts log [-n N] [--path]               ts's log of the latest run here (answers, tools' output, errors)
   ts version                           show ts's version
@@ -323,11 +324,14 @@ func (c *cli) parts() any {
 // status, clean): where gen may run, or on the backends named.
 func backendCmd(c *cli, p *place) (bool, error) {
 	cmd, _ := c.arg(0).(string)
-	if !slices.Contains([]string{"gen", "status", "clean", "contract", "doctor", "check", "jobs"}, cmd) {
+	if !slices.Contains([]string{"gen", "status", "clean", "contract", "doctor", "check", "jobs", "cache"}, cmd) {
 		return addCmd(c, cmd)
 	}
-	if cmd == "jobs" {
+	switch cmd {
+	case "jobs":
 		return true, jobsCmd(c.pos[1:])
+	case "cache":
+		return true, cacheCmd(c.pos[1:])
 	}
 	if len(c.pos) == 1 {
 		err := p.allowed(flowGen)

@@ -195,6 +195,14 @@ var commands = []command{
 		examples: []string{"ts jobs", "ts jobs run webhook.redrive", `ts jobs run webhook.deliver '"0198c2d0-0000-7000-8000-000000000001"'`},
 	},
 	{
+		path: "cache", args: "[dir...]", summary: "what each backend caches, for how long, and what drops it",
+		writes: []string{
+			"nothing. It lists each name with what is kept under it, in memory (a query's @cache) and at the edge (a route's x-cache-tags),",
+			"and what drops it (@purge, x-cache-purge)",
+		},
+		examples: []string{"ts cache", "ts cache api/billing"},
+	},
+	{
 		path: "add", args: "[part...]", summary: "turn parts on in an existing backend",
 		writes: []string{"the part's files, internal/config, cmd/<name>/main.go, api-spec.yml and .example.env; with db, compose.yml's <name>-db"},
 		you:    []string{"what it prints under By hand:", "copy the new variables from .example.env into .env"},

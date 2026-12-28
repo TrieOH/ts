@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/TrieOH/ts/internal/layout"
+	"github.com/TrieOH/ts/internal/queries"
 )
 
 // cacheName is one name in x-cache-tags or x-cache-purge, with what it's about
@@ -36,24 +37,39 @@ func parseName(entry string) (cacheName, error) {
 	return n, nil
 }
 
-// cacheNames are the names in the features' specs, each once, sorted. A name
-// is about the same number of things everywhere.
-func cacheNames(feats []feat) ([]cacheName, error) {
+// cacheNames are the names in the features' specs and the queries, each once,
+// sorted. A name is about the same number of things everywhere.
+func cacheNames(feats []feat, qs []queries.Query) ([]cacheName, error) {
 	byName := map[string]cacheName{}
+	add := func(where, entry string) error {
+		n, err := parseName(entry)
+		if err != nil {
+			return fmt.Errorf("%s: %w %s: %w", where, errTag, entry, err)
+		}
+		seen, ok := byName[n.name]
+		if ok && len(seen.about) != len(n.about) {
+			return fmt.Errorf("%s: %w %s: it's about %d things here and %d elsewhere", where, errTag, entry, len(n.about), len(seen.about))
+		}
+		if !ok || !allInputs(seen.about) && allInputs(n.about) {
+			byName[n.name] = n // the plainest spelling names the parameters
+		}
+		return nil
+	}
 	for _, f := range feats {
 		for _, op := range f.ops {
 			for _, entry := range slices.Concat(op.tags, op.purges) {
-				n, err := parseName(entry)
+				err := add(f.name+"."+goName(op.id), entry)
 				if err != nil {
-					return nil, fmt.Errorf("%s.%s: %w %s: %w", f.name, goName(op.id), errTag, entry, err)
+					return nil, err
 				}
-				seen, ok := byName[n.name]
-				if ok && len(seen.about) != len(n.about) {
-					return nil, fmt.Errorf("%s.%s: %w %s: it's about %d things here and %d elsewhere", f.name, goName(op.id), errTag, entry, len(n.about), len(seen.about))
-				}
-				if !ok || !allInputs(seen.about) && allInputs(n.about) {
-					byName[n.name] = n // the plainest spelling names the parameters
-				}
+			}
+		}
+	}
+	for _, q := range qs {
+		for _, entry := range q.CacheNames() {
+			err := add(q.Where(), entry)
+			if err != nil {
+				return nil, err
 			}
 		}
 	}
@@ -72,8 +88,8 @@ func allInputs(about []string) bool {
 // writeNames writes gen/cachetags: a constant for each name about nothing, a
 // function for each other one. It runs before the features load, because they
 // use it too.
-func writeNames(root string, feats []feat) error {
-	names, err := cacheNames(feats)
+func writeNames(root string, feats []feat, qs []queries.Query) error {
+	names, err := cacheNames(feats, qs)
 	if err != nil {
 		return err
 	}
@@ -138,58 +154,108 @@ func kebab(name string) string {
 	return strings.Join(words, "-")
 }
 
-// unreadPurges refuses a name that writes purge and no read ever has: it
-// clears nothing, so it's a typo or a read that lost its tag. A read says
-// what it holds in x-cache-tags, or in its operation, when that depends on
-// what it found.
-func (w *world) unreadPurges(feats []feat) error {
-	read := map[string]bool{}
-	purged := map[string]string{} // name → an operation that purges it
+// checkNames refuses a name that is purged and nothing holds: it clears
+// nothing, so it's a typo or a read that lost its name. It also refuses a
+// result kept under a name nothing purges, which stays wrong until it expires.
+//
+// A read says what it holds in x-cache-tags or @cache, or in its operation when
+// that depends on what it found; a write in x-cache-purge or @purge, or in its
+// operation.
+func (w *world) checkNames(feats []feat, qs []queries.Query) error {
+	read, purged := w.namesInCode()
+	purgedBy := map[string]string{} // name → what purges it
 	for _, f := range feats {
 		for _, op := range f.ops {
 			for _, e := range op.tags {
-				n, _ := parseName(e) // read before, by cacheNames
-				read[n.name] = true
+				read[nameOf(e)] = true
 			}
 			for _, e := range op.purges {
-				n, _ := parseName(e)
-				purged[n.name] = f.name + "." + goName(op.id)
+				purgedBy[nameOf(e)] = f.name + "." + goName(op.id)
 			}
 		}
 	}
+	for _, q := range qs {
+		if q.About != "" {
+			read[nameOf(q.About)] = true
+		}
+		for _, e := range q.Purges {
+			purgedBy[nameOf(e)] = q.Where()
+		}
+	}
+	var wrong []string
+	for name, by := range purgedBy {
+		if !read[name] {
+			wrong = append(wrong, fmt.Sprintf("%s purges %s, and nothing holds it", by, name))
+		}
+	}
+	for _, q := range qs {
+		if name := nameOf(q.About); name != "" && purgedBy[name] == "" && !purged[name] {
+			wrong = append(wrong, fmt.Sprintf("%s is kept as %s, and nothing purges it (without a name, @cache %s only expires)", q.Where(), name, q.Cache))
+		}
+	}
+	if len(wrong) == 0 {
+		return nil
+	}
+	slices.Sort(wrong)
+	return fmt.Errorf("%w:\n  %s", errTag, strings.Join(wrong, "\n  "))
+}
+
+// nameOf is an entry's name; cacheNames read every entry before.
+func nameOf(entry string) string {
+	n, _ := parseName(entry)
+	return n.name
+}
+
+// namesInCode are the names the features' operations say they hold, and the
+// ones they purge.
+func (w *world) namesInCode() (read, purged map[string]bool) {
+	read, purged = map[string]bool{}, map[string]bool{}
 	for _, p := range w.pkgs {
 		for _, file := range p.Syntax {
 			if strings.HasSuffix(w.fset.Position(file.Pos()).Filename, "_test.go") {
 				continue
 			}
-			ast.Inspect(file, func(n ast.Node) bool {
+			into := read
+			var visit func(n ast.Node) bool
+			visit = func(n ast.Node) bool {
 				if call, ok := n.(*ast.CallExpr); ok && purges(call) {
+					into = purged
+					for _, a := range call.Args {
+						ast.Inspect(a, visit)
+					}
+					into = read
 					return false
 				}
 				if sel, ok := n.(*ast.SelectorExpr); ok && isPkg(sel.X, "cachetags") {
-					read[sel.Sel.Name] = true
+					into[sel.Sel.Name] = true
 				}
 				return true
-			})
+			}
+			ast.Inspect(file, visit)
 		}
 	}
-	var unread []string
-	for name, op := range purged {
-		if !read[name] {
-			unread = append(unread, fmt.Sprintf("%s purges %s", op, name))
-		}
+	return read, purged
+}
+
+// EdgeNames are the names the edge cache knows: the ones in the features'
+// specs. A query that purges one has to tell the edge too.
+func EdgeNames(root string) (map[string]bool, error) {
+	feats, err := readFeatures(root)
+	if err != nil {
+		return nil, err
 	}
-	if len(unread) == 0 {
-		return nil
+	names, err := cacheNames(feats, nil)
+	out := map[string]bool{}
+	for _, n := range names {
+		out[n.name] = true
 	}
-	slices.Sort(unread)
-	return fmt.Errorf("%w: no read has these, so purging them clears nothing:\n  %s", errTag, strings.Join(unread, "\n  "))
+	return out, err
 }
 
 // purges reports whether a call says what a write changed.
 func purges(call *ast.CallExpr) bool {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
-	return ok && isPkg(sel.X, "httpcache") && (sel.Sel.Name == "Purge" || sel.Sel.Name == "Purged")
+	return ok && (isPkg(sel.X, "httpcache") && (sel.Sel.Name == "Purge" || sel.Sel.Name == "Purged") || isPkg(sel.X, "cache") && sel.Sel.Name == "Forget")
 }
 
 func isPkg(e ast.Expr, name string) bool {
