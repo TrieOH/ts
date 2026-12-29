@@ -1,8 +1,9 @@
 // Package frontgen writes what a front end uses of its Backend's API, from
-// the bundled spec: today its queries, a read or a write for each operation
-// (gen/<api>/queries.ts). They call the TypeScript client, which another tool
+// the bundled spec, in gen/<api>: queries.ts, a read or a write for each
+// operation; errors.ts, the errors it declares; and forms.ts, a form for each
+// write with a body. They call the TypeScript client, which another tool
 // writes, and need nothing else from the front end: what they give fits any
-// useQuery and useMutation.
+// useQuery and useMutation. Only the forms use Solid.
 package frontgen
 
 import (
@@ -25,7 +26,7 @@ const frontDir = "front"
 
 // runtime is what the queries are made of, written at the top of their file.
 //
-//go:embed runtime.ts
+//go:embed queries.ts
 var runtime string
 
 // front is a front end that uses a Backend.
@@ -35,9 +36,17 @@ type front struct {
 	client string
 }
 
-// Run writes the queries of the Backend at root into every front end that
-// uses it, and returns those front ends' folders. The spec has to be bundled.
-func Run(root string) ([]string, error) {
+// Result is what Run did for a front end.
+type Result struct {
+	// Dir is the front end's folder.
+	Dir string
+	// MissingTexts are the errors the front end can get and has no text for.
+	MissingTexts []string
+}
+
+// Run writes what every front end uses of the Backend at root. The spec has
+// to be bundled.
+func Run(root string) ([]Result, error) {
 	app, ok := layout.FindApp(root)
 	if !ok {
 		return nil, nil
@@ -51,24 +60,38 @@ func Run(root string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	ops, err := readOperations(raw)
+	ops, problems, err := readSpec(raw)
 	if err != nil {
 		return nil, err
 	}
-	dirs := make([]string, 0, len(fronts))
+	out := make([]Result, 0, len(fronts))
 	for _, f := range fronts {
+		forms, err := formsSource(f.client, ops, problems)
+		if err != nil {
+			return nil, err
+		}
 		dir := filepath.Join(f.dir, layout.GenDir, api)
 		err = os.MkdirAll(dir, 0o750)
 		if err != nil {
 			return nil, err
 		}
-		err = os.WriteFile(filepath.Join(dir, "queries.ts"), queriesSource(api, f.client, ops), 0o644) //nolint:gosec // generated source, readable like the rest of the tree
+		for name, src := range map[string][]byte{
+			"queries.ts": queriesSource(api, f.client, ops),
+			"errors.ts":  errorsSource(problems),
+			"forms.ts":   forms,
+		} {
+			err = os.WriteFile(filepath.Join(dir, name), src, 0o644) //nolint:gosec // generated source, readable like the rest of the tree
+			if err != nil {
+				return nil, err
+			}
+		}
+		missing, err := missingTexts(f.dir, ops)
 		if err != nil {
 			return nil, err
 		}
-		dirs = append(dirs, f.dir)
+		out = append(out, Result{Dir: f.dir, MissingTexts: missing})
 	}
-	return dirs, nil
+	return out, nil
 }
 
 // findFronts lists the front ends of the app that use the Backend called api:
@@ -126,7 +149,7 @@ func queriesSource(api, client string, ops []operation) []byte {
 	for _, op := range ops {
 		b.WriteString("\n")
 		if op.summary != "" {
-			fmt.Fprintf(&b, "/** %s */\n", strings.ReplaceAll(strings.TrimSuffix(op.summary, ".")+".", "*/", "* /"))
+			fmt.Fprintf(&b, "/** %s */\n", comment(strings.TrimSuffix(op.summary, ".")+"."))
 		}
 		unwrap := "dataOf"
 		if op.items {
