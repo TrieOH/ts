@@ -4,6 +4,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/TrieOH/ts/internal/layout"
@@ -34,6 +36,16 @@ paths:
         content: {application/json: {schema: {$ref: '#/components/schemas/CreateItemRequest'}}}
       responses:
         "201": {content: {application/json: {schema: {$ref: '#/components/schemas/Item'}}}}
+  /items/{item_id}:
+    patch:
+      operationId: patchItem
+      tags: [items]
+      x-problems: [item-code-taken, shop-closed]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/PatchItemRequest'}}}
+      responses:
+        "200": {content: {application/json: {schema: {$ref: '#/components/schemas/Item'}}}}
   /shops:
     get:
       operationId: listShops
@@ -46,7 +58,23 @@ components:
   schemas:
     Kind: {type: string, enum: [new, used]}
     Item: {type: object, properties: {id: {type: string}}}
-    CreateItemRequest: {type: object}
+    CreateItemRequest:
+      type: object
+      required: [name, amount, sealed]
+      properties:
+        name: {type: string, minLength: 2, maxLength: 5}
+        amount: {type: integer, minimum: 1}
+        sealed: {type: boolean}
+        note: {type: [string, "null"]}
+        opens_at: {type: [string, "null"], format: date-time}
+    PatchItemRequest:
+      type: object
+      properties:
+        name: {type: string, minLength: 2, maxLength: 5}
+        code: {type: string}
+        note: {type: [string, "null"]}
+    ItemCodeTakenProblem: {x-problem: {slug: item-code-taken, status: 409, description: Another item has this code.}}
+    ShopClosedProblem: {x-problem: {slug: shop-closed, status: 409, description: The shop is closed.}}
 `
 
 func write(t *testing.T, path, content string) {
@@ -72,16 +100,22 @@ func TestRunWritesTheFrontsOfTheBackend(t *testing.T) {
 	}
 	pkg("market-solid", "market", `"solid-js": "2", "@acme/market-api": "1"`)
 	pkg("market", "market", `"react": "19", "@acme/market-api": "1"`)
+	src := filepath.Join(app, "front", "market-solid", "src")
+	write(t, filepath.Join(src, "errors.ts"), `export const texts = { "shop-closed": "Fechada." }`)
+	write(t, filepath.Join(src, "page.tsx"), `const form = usePatchItemForm(() => item)`)
 	pkg("other", "other", `"solid-js": "2", "@acme/market-api": "1"`)
 
-	dirs, err := Run(root)
+	fronts, err := Run(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(dirs) != 1 || filepath.Base(dirs[0]) != "market-solid" {
-		t.Fatalf("wrote %v, want only market-solid: the others use React or have another name", dirs)
+	if len(fronts) != 1 || filepath.Base(fronts[0].Dir) != "market-solid" {
+		t.Fatalf("wrote %v, want only market-solid: the others use React or have another name", fronts)
 	}
-	raw, err := os.ReadFile(filepath.Join(dirs[0], "gen", "market", "queries.ts"))
+	if !slices.Equal(fronts[0].MissingTexts, []string{"item-code-taken"}) {
+		t.Errorf("missing texts: %v, want only item-code-taken", fronts[0].MissingTexts)
+	}
+	raw, err := os.ReadFile(filepath.Join(fronts[0].Dir, "gen", "market", "queries.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,6 +136,11 @@ export const listItemsQuery = read(
   (shopId: string, kind: "new" | "used", params?: t.ListItemsParams) => api.listItems(shopId, kind, params, { public: true }).then(itemsOf),
 );
 
+export const patchItemMutation = write(
+  ["market", "items"],
+  ({ itemId, data }: { itemId: string; data: t.PatchItemRequest }) => api.patchItem(itemId, data).then(dataOf),
+);
+
 export const closeShopsMutation = write(
   ["market", "shops"],
   () => api.closeShops().then(dataOf),
@@ -117,29 +156,65 @@ export const listShopsQuery = read(
 	}
 }
 
-// TestQueriesRun runs the written file against a fake client.
-func TestQueriesRun(t *testing.T) {
+// runScript runs a script next to the files written for testSpec, with a fake
+// client and a Solid that only remembers.
+func runScript(t *testing.T, script string) {
+	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("needs node")
 	}
-	ops, err := readOperations([]byte(testSpec))
+	ops, problems, err := readSpec([]byte(testSpec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	forms, err := formsSource("@acme/market-api", ops, problems)
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	client := filepath.Join(dir, "node_modules", "@acme", "market-api")
-	write(t, filepath.Join(client, "package.json"), `{"name": "@acme/market-api", "type": "module", "exports": "./index.js"}`)
-	write(t, filepath.Join(client, "index.js"), `
-export const listItems = async (...args) => ({ status: 200, data: { items: args } });
-export const listShops = async () => ({ status: 200, data: {} });
-export const closeShops = async () => { throw new Error("refused"); };
-export const createItem = async (...args) => ({ status: 201, data: args });
+	pkg := func(name, src string) {
+		at := filepath.Join(dir, "node_modules", filepath.FromSlash(name))
+		write(t, filepath.Join(at, "package.json"), `{"name": "`+name+`", "type": "module", "exports": "./index.js"}`)
+		write(t, filepath.Join(at, "index.js"), src)
+	}
+	pkg("solid-js", `
+export const createSignal = (value) => [() => value, (next) => (value = next(value))];
+export const untrack = (fn) => fn();
+`)
+	pkg("@acme/market-api", `
+export const calls = [];
+export const refuse = { with: undefined };
+const answer = (status, name) => async (...args) => {
+  calls.push([name, ...args]);
+  if (refuse.with) throw refuse.with;
+  return { status, data: name === "listItems" ? { items: args } : args };
+};
+export const listItems = answer(200, "listItems");
+export const listShops = answer(200, "listShops");
+export const closeShops = answer(204, "closeShops");
+export const createItem = answer(201, "createItem");
+export const patchItem = answer(200, "patchItem");
 `)
 	write(t, filepath.Join(dir, "package.json"), `{"type": "module"}`)
-	write(t, filepath.Join(dir, "queries.ts"), string(queriesSource("market", "@acme/market-api", ops)))
-	write(t, filepath.Join(dir, "run.ts"), `
-import assert from "node:assert/strict";
+	for name, src := range map[string][]byte{
+		"queries.ts": queriesSource("market", "@acme/market-api", ops), "errors.ts": errorsSource(problems), "forms.ts": forms,
+	} {
+		// Node wants the extension a bundler leaves out.
+		out := strings.NewReplacer(`"./errors"`, `"./errors.ts"`, `"./queries"`, `"./queries.ts"`).Replace(string(src))
+		write(t, filepath.Join(dir, name), out)
+	}
+	write(t, filepath.Join(dir, "run.ts"), "import assert from \"node:assert/strict\";\nimport { calls, refuse } from \"@acme/market-api\";\n"+script)
+	cmd := exec.CommandContext(t.Context(), node, "--experimental-strip-types", filepath.Join(dir, "run.ts")) //nolint:gosec // the test's own script
+	cmd.Env = append(os.Environ(), "TZ=America/Sao_Paulo")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func TestQueriesRun(t *testing.T) {
+	runScript(t, `
 import { closeShopsMutation, createItemMutation, listItemsQuery, listShopsQuery } from "./queries.ts";
 
 const old = [];
@@ -158,11 +233,147 @@ assert.deepEqual(
   await refreshed(createItemMutation(client, { refresh: [listShopsQuery, list] }).mutationFn(input)),
   ["market/shops/listShops", "market/items/listItems/s/new"],
 );
+refuse.with = new Error("refused");
 assert.deepEqual(await refreshed(closeShopsMutation(client).mutationFn()), []);
 await assert.rejects(closeShopsMutation(client).mutationFn(), /refused/);
 `)
-	out, err := exec.CommandContext(t.Context(), node, "--experimental-strip-types", filepath.Join(dir, "run.ts")).CombinedOutput() //nolint:gosec // the test's own script
-	if err != nil {
-		t.Fatalf("%v\n%s", err, out)
+}
+
+func TestErrorsRun(t *testing.T) {
+	runScript(t, `
+import { errorTexts, readError } from "./errors.ts";
+
+const problem = { type: "https://api.test/problems/shop-closed", status: 409, detail: "closed", errors: [{ field: "name", message: "m" }] };
+const thrown = [
+  problem,
+  Object.assign(new Error("x"), { envelope: { code: 409, error_id: "shop-closed" } }),
+  Object.assign(new Error("x"), { cause: problem }),
+];
+for (const error of thrown) assert.deepEqual([readError(error).name, readError(error).status], ["shop-closed", 409]);
+assert.deepEqual(readError(problem).fields, [{ field: "name", message: "m" }]);
+assert.equal(readError(problem).detail, "closed");
+for (const error of [undefined, null, "x", new TypeError("Failed to fetch"), { error_id: "unheard-of" }]) assert.equal(readError(error).name, undefined);
+const loop = {}; loop.cause = loop;
+assert.equal(readError(loop).name, undefined);
+
+const textOf = errorTexts({ "shop-closed": "Fechada.", "item-code-taken": (f) => "Ocupado " + f.status }, "Algo deu errado.");
+assert.equal(textOf(problem), "Fechada.");
+assert.equal(textOf({ error_id: "item-code-taken", status: 409 }), "Ocupado 409");
+assert.equal(textOf(new Error("x")), "Algo deu errado.");
+`)
+}
+
+func TestFormsRun(t *testing.T) {
+	runScript(t, `
+import { errorTexts } from "./errors.ts";
+import { configureForms, useCreateItemForm, usePatchItemForm } from "./forms.ts";
+
+const type = (form, name, value) => form.field(name).onInput({ currentTarget: { value } });
+const last = () => calls.at(-1);
+
+// It needs the app's client, and says so.
+await assert.rejects(usePatchItemForm(() => ({ id: "1" })).submit(), /QueryClient/);
+
+const old = [];
+configureForms({
+  client: { invalidateQueries: ({ queryKey }) => void old.push(queryKey.join("/")) },
+  errors: errorTexts({ "item-code-taken": "Já existe.", "shop-closed": "Fechada." }, "Algo deu errado."),
+  rules: { required: "Preencha.", tooShort: (n) => "Mínimo " + n },
+});
+
+// Creating: checked like the API does, then sent whole.
+let saved;
+const create = useCreateItemForm(() => ({ shopId: "s", kind: "new" }), { onSuccess: (item) => void (saved = item) });
+create.field("name"); create.field("amount");
+assert.equal(create.field("name").value, "");
+assert.equal(await create.submit(), false);
+assert.equal(calls.length, 0);
+assert.equal(create.error("name"), "Preencha.");
+type(create, "name", " a ");
+assert.equal(create.error("name"), "Mínimo 2");
+type(create, "name", " 👩é ");
+assert.equal(create.error("name"), undefined);
+type(create, "amount", "abc");
+assert.equal(create.check("amount"), false);
+type(create, "amount", "0");
+assert.equal(create.error("amount"), "The lowest is 1.");
+type(create, "amount", "3");
+type(create, "note", "  ");
+type(create, "opens_at", "2026-01-02T10:00");
+assert.equal(await create.submit({ preventDefault() {} }), true);
+assert.deepEqual(last(), ["createItem", "s", "new", { name: "👩é", amount: 3, sealed: false, opens_at: "2026-01-02T13:00:00.000Z" }]);
+assert.ok(saved);
+assert.deepEqual(old, ["market/items"]);
+assert.equal(create.field("name").value, "", "a new one starts empty again");
+
+// Changing: only what changed, and null empties a field.
+let item = { id: "1", name: "x", code: "a", note: "n", other: true };
+const patch = usePatchItemForm(() => item);
+const code = patch.field("code");
+assert.equal(code.value, "a");
+assert.equal(patch.changed(), false);
+type(patch, "code", "b"); type(patch, "note", "");
+assert.equal(patch.changed(), true);
+assert.equal(await patch.submit(), true, "name is too short, and it isn't this form that broke it");
+assert.deepEqual(last(), ["patchItem", "1", { code: "b", note: null }]);
+type(patch, "code", " a ");
+type(patch, "note", "n");
+assert.equal(patch.changed(), false);
+
+// Another item doesn't get the edits of this one.
+type(patch, "code", "mine");
+item = { id: "2", name: "pen", code: "c", note: null };
+assert.equal(code.value, "c");
+assert.equal(patch.changed(), false);
+type(patch, "note", "x"); type(patch, "note", "");
+assert.equal(patch.changed(), false, "null and empty are the same");
+
+// The API refuses it: on the field, or for the whole form.
+let told;
+const refused = usePatchItemForm(() => item, { onError: (_, text) => void (told = text) });
+type(refused, "code", "d");
+refuse.with = { error_id: "item-code-taken" };
+assert.equal(await refused.submit(), false);
+assert.deepEqual([refused.error("code"), refused.failure(), told, refused.saving()], ["Já existe.", undefined, "Já existe.", false]);
+type(refused, "code", "e");
+assert.equal(refused.error("code"), undefined);
+refuse.with = { error_id: "shop-closed" };
+await refused.submit();
+assert.deepEqual([refused.error("code"), refused.failure()], [undefined, "Fechada."]);
+refuse.with = { status: 400, errors: [{ field: "code[0].x", message: "bad" }] };
+await refused.submit();
+assert.deepEqual([refused.error("code"), refused.failure()], ["bad", undefined]);
+
+// An error about a field the page doesn't show isn't lost.
+const hidden = usePatchItemForm(() => item);
+hidden.set("code", "f");
+refuse.with = { error_id: "item-code-taken" };
+await hidden.submit();
+assert.equal(hidden.failure(), "Já existe.");
+hidden.set("name", "a");
+assert.equal(await hidden.submit(), false);
+assert.equal(hidden.failure(), "name: Mínimo 2");
+
+// Two clicks save once.
+refuse.with = undefined;
+const before = calls.length;
+hidden.reset();
+hidden.set("code", "g");
+assert.deepEqual(await Promise.all([hidden.submit(), hidden.submit()]), [true, false]);
+assert.equal(calls.length, before + 1);
+await assert.rejects(usePatchItemForm(() => null).submit(), /without itemId/);
+`)
+}
+
+func TestAnErrorIsAboutTheFieldItNames(t *testing.T) {
+	op := operation{fields: []field{{name: "code"}, {name: "item_code"}, {name: "slug"}, {name: "name"}}}
+	problems := []problem{{slug: "item-code-taken", status: 409}, {slug: "name-slug-clash", status: 409}, {slug: "slug-forbidden", status: 403}, {slug: "encoded", status: 400}}
+	for _, p := range problems {
+		op.problems = append(op.problems, p.slug)
+	}
+	got := aboutFields(op, problems)
+	want := [][2]string{{"item-code-taken", "item_code"}}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v: the longest name, never a guess between two, and only what the person can fix", got, want)
 	}
 }

@@ -62,12 +62,17 @@ func Spec(root string) error {
 	return nil
 }
 
-// Fronts writes the queries of the Backend at root into the front ends that
-// use it, from the spec that Spec bundled.
+// Fronts writes what the front ends of the Backend at root use of it, from
+// the spec that Spec bundled, and says which errors have no text there yet.
 func Fronts(root string) error {
-	_, err := frontgen.Run(root)
+	fronts, err := frontgen.Run(root)
 	if err != nil {
 		return fmt.Errorf("frontgen: %w", err)
+	}
+	for _, f := range fronts {
+		if len(f.MissingTexts) > 0 {
+			Notice(fmt.Sprintf("%s: src/errors.ts has no text for %s", filepath.Base(f.Dir), strings.Join(f.MissingTexts, ", ")))
+		}
 	}
 	return nil
 }

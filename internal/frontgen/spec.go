@@ -28,6 +28,12 @@ type operation struct {
 	items bool
 	// public is whether it takes no caller.
 	public bool
+	// problems are the names of the errors it can answer.
+	problems []string
+	// fields are those of its body.
+	fields []field
+	// answersID is whether what it answers has an id.
+	answersID bool
 }
 
 type param struct{ name, typ string }
@@ -35,8 +41,23 @@ type param struct{ name, typ string }
 type schema struct {
 	Ref        string             `yaml:"$ref"`
 	Type       any                `yaml:"type"`
-	Enum       []string           `yaml:"enum"`
+	Enum       []any              `yaml:"enum"`
 	Properties map[string]*schema `yaml:"properties"`
+	Required   []string           `yaml:"required"`
+	OneOf      []*schema          `yaml:"oneOf"`
+	Format     string             `yaml:"format"`
+	Pattern    string             `yaml:"pattern"`
+	MinLength  *float64           `yaml:"minLength"`
+	MaxLength  *float64           `yaml:"maxLength"`
+	Minimum    *float64           `yaml:"minimum"`
+	Maximum    *float64           `yaml:"maximum"`
+	MinItems   *float64           `yaml:"minItems"`
+	MaxItems   *float64           `yaml:"maxItems"`
+	Problem    *struct {
+		Slug        string `yaml:"slug"`
+		Status      int    `yaml:"status"`
+		Description string `yaml:"description"`
+	} `yaml:"x-problem"`
 }
 
 type specParam struct {
@@ -67,6 +88,7 @@ type specOp struct {
 	Summary     string              `yaml:"summary"`
 	Tags        []string            `yaml:"tags"`
 	Security    *[]map[string]any   `yaml:"security"`
+	Problems    []string            `yaml:"x-problems"`
 	Parameters  []specParam         `yaml:"parameters"`
 	Body        *requestBody        `yaml:"requestBody"`
 	Responses   map[string]response `yaml:"responses"`
@@ -89,12 +111,13 @@ const systemTag = "system"
 
 var pathParam = regexp.MustCompile(`\{([^}]+)\}`)
 
-// readOperations reads the operations of a bundled spec, by feature and name.
-func readOperations(raw []byte) ([]operation, error) {
+// readSpec reads the operations of a bundled spec, by feature and name, and
+// the problems it declares.
+func readSpec(raw []byte) ([]operation, []problem, error) {
 	var s spec
 	err := yaml.Unmarshal(raw, &s)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var out []operation
 	for route, item := range s.Paths {
@@ -102,7 +125,7 @@ func readOperations(raw []byte) ([]operation, error) {
 		if node, ok := item["parameters"]; ok {
 			err = node.Decode(&shared)
 			if err != nil {
-				return nil, fmt.Errorf("%s: parameters: %w", route, err)
+				return nil, nil, fmt.Errorf("%s: parameters: %w", route, err)
 			}
 		}
 		for method, node := range item {
@@ -112,7 +135,7 @@ func readOperations(raw []byte) ([]operation, error) {
 			var o specOp
 			err = node.Decode(&o)
 			if err != nil {
-				return nil, fmt.Errorf("%s %s: %w", strings.ToUpper(method), route, err)
+				return nil, nil, fmt.Errorf("%s %s: %w", strings.ToUpper(method), route, err)
 			}
 			if o.OperationID == "" || len(o.Tags) == 0 || o.Tags[0] == systemTag {
 				continue
@@ -124,13 +147,20 @@ func readOperations(raw []byte) ([]operation, error) {
 	slices.SortFunc(out, func(a, b operation) int {
 		return cmp.Or(strings.Compare(a.feature, b.feature), strings.Compare(a.id, b.id))
 	})
-	return out, nil
+	var problems []problem
+	for _, sc := range s.Components.Schemas {
+		if sc.Problem != nil {
+			problems = append(problems, problem{slug: sc.Problem.Slug, status: sc.Problem.Status, about: sc.Problem.Description})
+		}
+	}
+	slices.SortFunc(problems, func(a, b problem) int { return strings.Compare(a.slug, b.slug) })
+	return out, problems, nil
 }
 
 func (s *spec) operation(route, method string, o specOp) operation {
 	op := operation{
 		id: o.OperationID, method: method, summary: strings.Join(strings.Fields(o.Summary), " "),
-		feature: o.Tags[0], public: len(s.Security) == 0,
+		feature: o.Tags[0], public: len(s.Security) == 0, problems: o.Problems,
 	}
 	if o.Security != nil {
 		op.public = len(*o.Security) == 0
@@ -163,6 +193,7 @@ func (s *spec) operation(route, method string, o specOp) operation {
 			if json.Schema.Ref != "" {
 				op.body = pascal(refName(json.Schema.Ref))
 			}
+			op.fields = s.fields(json.Schema)
 		}
 	}
 	for _, code := range []string{"200", "201", "202"} {
@@ -174,6 +205,7 @@ func (s *spec) operation(route, method string, o specOp) operation {
 			r = s.Components.Responses[refName(r.Ref)]
 		}
 		answer := s.resolve(r.Content["application/json"].Schema)
+		op.answersID = answer != nil && answer.Properties["id"] != nil
 		op.items = answer != nil && len(answer.Properties) == 1 && answer.Properties["items"] != nil
 		break
 	}
@@ -186,7 +218,11 @@ func (s *spec) paramType(sc *schema) string {
 	if sc != nil && len(sc.Enum) > 0 {
 		values := make([]string, 0, len(sc.Enum))
 		for _, v := range sc.Enum {
-			values = append(values, strconv.Quote(v))
+			if text, ok := v.(string); ok {
+				values = append(values, strconv.Quote(text))
+				continue
+			}
+			values = append(values, fmt.Sprint(v))
 		}
 		return strings.Join(values, " | ")
 	}
@@ -194,6 +230,61 @@ func (s *spec) paramType(sc *schema) string {
 		return "number"
 	}
 	return "string"
+}
+
+// fields are the fields of a body, by name.
+func (s *spec) fields(body *schema) []field {
+	body = s.resolve(body)
+	if body == nil {
+		return nil
+	}
+	out := make([]field, 0, len(body.Properties))
+	for name, sc := range body.Properties {
+		r := s.rule(sc)
+		r.Required = slices.Contains(body.Required, name)
+		r.Raw = r.Format == "password" || strings.Contains(name, "password")
+		out = append(out, field{name: name, rule: r})
+	}
+	slices.SortFunc(out, func(a, b field) int { return strings.Compare(a.name, b.name) })
+	return out
+}
+
+// rule is what a field takes. The rules inside of a list or an object are
+// only checked by the API.
+func (s *spec) rule(sc *schema) rule {
+	r := rule{Type: "other"}
+	sc = s.resolve(sc)
+	if sc != nil && len(sc.OneOf) > 0 {
+		// A type of its own that can be null.
+		rest := slices.DeleteFunc(slices.Clone(sc.OneOf), func(o *schema) bool { return o.Type == "null" })
+		if len(rest) != 1 {
+			return r
+		}
+		r = s.rule(rest[0])
+		r.Nullable = r.Nullable || len(rest) < len(sc.OneOf)
+		return r
+	}
+	if sc == nil {
+		return r
+	}
+	types, _ := sc.Type.([]any)
+	if name, ok := sc.Type.(string); ok {
+		types = []any{name}
+	}
+	r.Nullable = slices.Contains(types, any("null"))
+	r.Values = slices.DeleteFunc(slices.Clone(sc.Enum), func(v any) bool { return v == nil })
+	switch {
+	case slices.Contains(types, any("string")):
+		r.Type, r.Min, r.Max, r.Format, r.Pattern = "string", sc.MinLength, sc.MaxLength, sc.Format, sc.Pattern
+	case slices.Contains(types, any("integer")), slices.Contains(types, any("number")):
+		r.Type, r.Min, r.Max = "number", sc.Minimum, sc.Maximum
+		r.Integer = slices.Contains(types, any("integer"))
+	case slices.Contains(types, any("boolean")):
+		r.Type = "boolean"
+	case slices.Contains(types, any("array")):
+		r.Min, r.Max = sc.MinItems, sc.MaxItems
+	}
+	return r
 }
 
 func (s *spec) resolve(sc *schema) *schema {
