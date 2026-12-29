@@ -2,6 +2,7 @@ package frontgen
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -88,30 +89,80 @@ func TestRunWritesTheFrontsOfTheBackend(t *testing.T) {
 
 import * as api from "@acme/market-api";
 import type * as t from "@acme/market-api/schemas";
-import { dataOf, defineMutation, defineQuery, itemsOf } from "@trieoh/front-core-solid/queries";
 
-export const createItemMutation = defineMutation(
+` + runtime + `
+export const createItemMutation = write(
   ["market", "items"],
   ({ shopId, kind, data }: { shopId: string; kind: "new" | "used"; data: t.CreateItemRequest }) => api.createItem(shopId, kind, data).then(dataOf),
 );
 
 /** List a shop's items. */
-export const listItemsQuery = defineQuery(
+export const listItemsQuery = read(
   ["market", "items", "listItems"],
   (shopId: string, kind: "new" | "used", params?: t.ListItemsParams) => api.listItems(shopId, kind, params, { public: true }).then(itemsOf),
 );
 
-export const closeShopsMutation = defineMutation(
+export const closeShopsMutation = write(
   ["market", "shops"],
   () => api.closeShops().then(dataOf),
 );
 
-export const listShopsQuery = defineQuery(
+export const listShopsQuery = read(
   ["market", "shops", "listShops"],
   (params: t.ListShopsParams) => api.listShops(params).then(dataOf),
 );
 `
 	if string(raw) != want {
 		t.Errorf("queries.ts:\n%s\nwant:\n%s", raw, want)
+	}
+}
+
+// TestQueriesRun runs the written file against a fake client.
+func TestQueriesRun(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("needs node")
+	}
+	ops, err := readOperations([]byte(testSpec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	client := filepath.Join(dir, "node_modules", "@acme", "market-api")
+	write(t, filepath.Join(client, "package.json"), `{"name": "@acme/market-api", "type": "module", "exports": "./index.js"}`)
+	write(t, filepath.Join(client, "index.js"), `
+export const listItems = async (...args) => ({ status: 200, data: { items: args } });
+export const listShops = async () => ({ status: 200, data: {} });
+export const closeShops = async () => { throw new Error("refused"); };
+export const createItem = async (...args) => ({ status: 201, data: args });
+`)
+	write(t, filepath.Join(dir, "package.json"), `{"type": "module"}`)
+	write(t, filepath.Join(dir, "queries.ts"), string(queriesSource("market", "@acme/market-api", ops)))
+	write(t, filepath.Join(dir, "run.ts"), `
+import assert from "node:assert/strict";
+import { closeShopsMutation, createItemMutation, listItemsQuery, listShopsQuery } from "./queries.ts";
+
+const old = [];
+const client = { invalidateQueries: ({ queryKey }) => void old.push(queryKey.join("/")) };
+const refreshed = async (work) => { old.length = 0; await work.catch(() => {}); return [...old]; };
+const input = { shopId: "s", kind: "new", data: { name: "pen" } };
+
+const list = listItemsQuery("s", "new", undefined);
+assert.deepEqual(list.queryKey, ["market", "items", "listItems", "s", "new"]);
+assert.deepEqual(await list.queryFn(), ["s", "new", undefined, { public: true }]);
+
+assert.deepEqual(await createItemMutation(client).mutationFn(input), ["s", "new", { name: "pen" }]);
+assert.deepEqual(await refreshed(createItemMutation(client).mutationFn(input)), ["market/items"]);
+assert.deepEqual(await refreshed(createItemMutation(client, { refresh: false }).mutationFn(input)), []);
+assert.deepEqual(
+  await refreshed(createItemMutation(client, { refresh: [listShopsQuery, list] }).mutationFn(input)),
+  ["market/shops/listShops", "market/items/listItems/s/new"],
+);
+assert.deepEqual(await refreshed(closeShopsMutation(client).mutationFn()), []);
+await assert.rejects(closeShopsMutation(client).mutationFn(), /refused/);
+`)
+	out, err := exec.CommandContext(t.Context(), node, "--experimental-strip-types", filepath.Join(dir, "run.ts")).CombinedOutput() //nolint:gosec // the test's own script
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }
