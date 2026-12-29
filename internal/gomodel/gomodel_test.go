@@ -13,6 +13,11 @@ import (
 // schemas once filled.
 func fill(t *testing.T, models, schemas string, requests ...string) (string, error) {
 	t.Helper()
+	return fillPatch(t, models, schemas, requests, nil)
+}
+
+func fillPatch(t *testing.T, models, schemas string, requests, patches []string) (string, error) {
+	t.Helper()
 	dir := t.TempDir()
 	err := os.WriteFile(filepath.Join(dir, "models.go"), []byte("package models\n\n"+models), 0o600)
 	if err != nil {
@@ -27,7 +32,7 @@ func fill(t *testing.T, models, schemas string, requests ...string) (string, err
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = Fill(m, doc.Content[0], "shop", requests)
+	err = Fill(m, doc.Content[0], "shop", requests, patches)
 	if err != nil {
 		return "", err
 	}
@@ -44,6 +49,7 @@ func fill(t *testing.T, models, schemas string, requests ...string) (string, err
 type fillCase struct {
 	models, schemas string
 	requests        []string
+	patches         []string
 	want            string
 }
 
@@ -153,6 +159,42 @@ type CreateInput struct {
     - owner
     - password
   x-go-type: models.CreateInput
+`,
+	},
+	"a PATCH: only a patch.Field takes null": {
+		models: `
+type Inner struct {
+	Note *string ` + "`json:\"note\"`" + `
+}
+
+type PatchInput struct {
+	Name  *string             ` + "`json:\"name\" validate:\"omitempty,min=1\"`" + `
+	About patch.Field[string] ` + "`json:\"about\"`" + `
+	Extra Inner               ` + "`json:\"extra\"`" + `
+}`,
+		schemas:  "PatchWidget: { x-go-type: models.PatchInput }",
+		requests: []string{"PatchWidget"},
+		patches:  []string{"PatchWidget"},
+		want: `PatchWidget:
+  type: object
+  properties:
+    name:
+      type: string
+      minLength: 1
+    about:
+      type:
+        - string
+        - "null"
+    extra:
+      type: object
+      properties:
+        note:
+          type:
+            - string
+            - "null"
+  required:
+    - extra
+  x-go-type: models.PatchInput
 `,
 	},
 	"enums: a schema of its own, inline, and fewer values": {
@@ -286,7 +328,7 @@ WidgetPage:
 func TestFill(t *testing.T) {
 	for name, c := range fillCases {
 		t.Run(name, func(t *testing.T) {
-			got, err := fill(t, c.models, c.schemas, c.requests...)
+			got, err := fillPatch(t, c.models, c.schemas, c.requests, c.patches)
 			if err != nil {
 				t.Fatal(err)
 			}

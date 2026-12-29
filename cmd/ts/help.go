@@ -138,6 +138,10 @@ ts gen writes the rest of it from the Go type:
                          (json.RawMessage is an object without it)
   // @format password    a hint that no validate rule gives
 
+In the body of a PATCH, a field left out stays as it is. Null clears a
+patch.Field (kit/patch) and does nothing to a pointer, so there the schema
+only lets null in a patch.Field.
+
 Any other comment is private. In a request, a field is required when its tag
 says so, and also when it's no pointer and has no omitempty. Say required in
 the tag only if 0, false and "" are wrong too: the validator refuses them.
@@ -301,7 +305,7 @@ A PATCH that keeps what it leaves out (kit/patch.Field) reads one flag for
 each field null can clear:
 
   SET description = CASE WHEN @set_description::bool
-                    THEN sqlc.narg('description')::text ELSE description END
+                    THEN @description ELSE description END
 
 sqlc.yaml already maps Postgres types to plain Go ones: uuid → uuid.UUID (the
 standard library's), int4 → int, timestamptz → time.Time, jsonb →

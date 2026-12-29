@@ -21,12 +21,14 @@ type filler struct {
 	schemas *yaml.Node
 	byType  map[string]string // a type's schema
 	request map[string]bool   // the schemas a request sends
+	patch   bool              // whether the schema being written is a PATCH's body
 	inside  []string          // the types being written, to catch one inside itself
 }
 
 // Fill completes every stub among a spec's schemas, for the Backend whose
-// module it is. requests are the schemas its operations take as a body.
-func Fill(m *Models, schemas *yaml.Node, module string, requests []string) error {
+// module it is. requests are the schemas its operations take as a body, and
+// patches the ones a PATCH takes.
+func Fill(m *Models, schemas *yaml.Node, module string, requests, patches []string) error {
 	f := &filler{Models: m, schemas: schemas, byType: map[string]string{}, request: map[string]bool{}}
 	for name, s := range pairs(schemas) {
 		t, ok := strings.CutPrefix(text(s, "x-go-type"), "models.")
@@ -44,6 +46,7 @@ func Fill(m *Models, schemas *yaml.Node, module string, requests []string) error
 		if t == "" {
 			continue
 		}
+		f.patch = slices.Contains(patches, name)
 		s, err := f.model(t, nil, f.request[name])
 		if err != nil {
 			problems = append(problems, fmt.Errorf("schema %s: %w", name, err))
@@ -159,7 +162,7 @@ func (f *filler) fields(s schema, st *ast.StructType, a args, request bool) erro
 			return err
 		}
 		omit := slices.Contains(strings.Split(opts, ","), "omitempty") || slices.Contains(strings.Split(opts, ","), "omitzero")
-		if p.null && !omit && (!request || !p.required) { // required refuses null
+		if !omit && f.takesNull(p, request) {
 			p.schema = p.orNull()
 		}
 		s.sub("properties").put(name, p.Node)
@@ -180,8 +183,17 @@ type property struct {
 	schema
 
 	null     bool // a pointer, or a patch.Field
+	clears   bool // a patch.Field
 	required bool // the tag refuses a request without it
 	optional bool // the tag lets it be empty
+}
+
+// takesNull is whether null means something in p. A request's required refuses
+// it. In a PATCH, null in a plain pointer looks like a field left out: only a
+// patch.Field takes it.
+func (f *filler) takesNull(p property, request bool) bool {
+	ignored := f.patch && len(f.inside) == 1 && !p.clears
+	return p.null && !ignored && (!request || !p.required)
 }
 
 func (f *filler) field(field *ast.Field, validate string, a args, request bool) (property, error) {
@@ -192,13 +204,13 @@ func (f *filler) field(field *ast.Field, validate string, a args, request bool) 
 	if example := tagOf(field).Get("example"); example != "" {
 		d.example = example
 	}
-	t, null := field.Type, false
+	t, null, clears := field.Type, false, false
 	if star, ok := t.(*ast.StarExpr); ok {
 		t, null = star.X, true
 	} else if ix, ok := t.(*ast.IndexExpr); ok && types.ExprString(ix.X) == "patch.Field" {
-		t, null = ix.Index, true
+		t, null, clears = ix.Index, true, true
 	}
-	p := property{null: null}
+	p := property{null: null, clears: clears}
 	if d.typ != "" {
 		p.schema = jsonType(d.typ)
 	} else {

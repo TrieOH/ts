@@ -31,6 +31,9 @@ type rule struct {
 	Format   string   `json:"format,omitempty"`
 	Pattern  string   `json:"pattern,omitempty"`
 	Values   []any    `json:"values,omitempty"`
+	// Fields are those of an object, and Items what each item of a list takes.
+	Fields map[string]rule `json:"fields,omitempty"`
+	Items  *rule           `json:"items,omitempty"`
 }
 
 func formName(id string) string { return "use" + pascal(id) + "Form" }
@@ -83,8 +86,8 @@ func writeForm(b *strings.Builder, op operation, problems []problem) error {
 	if op.summary != "" {
 		fmt.Fprintf(b, "/** %s */\n", comment(strings.TrimSuffix(op.summary, ".")+"."))
 	}
-	fmt.Fprintf(b, "export const %s = form<%s, %s, Answer<typeof q.%sMutation>>(\n  {\n    path: [%s],\n",
-		formName(op.id), body, strings.Join(input, " & "), op.id, strings.Join(path, ", "))
+	fmt.Fprintf(b, "export const %s = form<%s, %s, Sent<typeof q.%sMutation>, Answer<typeof q.%sMutation>>(\n  {\n    path: [%s],\n",
+		formName(op.id), body, strings.Join(input, " & "), op.id, op.id, strings.Join(path, ", "))
 	if id != "" {
 		fmt.Fprintf(b, "    id: %q,\n", id)
 	}

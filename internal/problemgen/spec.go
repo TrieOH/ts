@@ -635,7 +635,7 @@ func (b *bundler) bundle() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = gomodel.Fill(models, schemas, b.module, b.requests())
+	err = gomodel.Fill(models, schemas, b.module, b.requests(), b.patches())
 	if err != nil {
 		return nil, err
 	}
@@ -691,6 +691,26 @@ func (b *bundler) requests() []string {
 	}
 	walk(get(b.root, "paths"), false)
 	walk(get(b.root, "components"), false)
+	return out
+}
+
+// patches are the schemas a PATCH takes as its body.
+func (b *bundler) patches() []string {
+	var out []string
+	paths := get(b.root, "paths")
+	if paths == nil {
+		return nil
+	}
+	for i := 1; i < len(paths.Content); i += 2 {
+		body := get(get(paths.Content[i], "patch"), "requestBody")
+		if r := get(body, "$ref"); r != nil {
+			body = get(get(get(b.root, "components"), "requestBodies"), strings.TrimPrefix(r.Value, "#/components/requestBodies/"))
+		}
+		schema := get(get(get(body, "content"), "application/json"), "schema")
+		if r := get(schema, "$ref"); r != nil {
+			out = append(out, strings.TrimPrefix(r.Value, "#/components/schemas/"))
+		}
+	}
 	return out
 }
 
