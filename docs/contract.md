@@ -31,7 +31,7 @@ There is no manifest. A backend is the folder that holds `api-spec.yml`; the too
 
 A Solid front end in `front/` gets three files in `gen/<api>` (frontgen), when its package has the backend's name and depends on its TypeScript client, a package called `<api>-api`. They import that client, and the forms import Solid, and nothing else.
 
-- `queries.ts`: a query for each read, and a mutation for each write. A write refreshes the reads that share its first tag. The front end can choose others with `refresh`.
+- `queries.ts`: a query for each read, and a mutation for each write. A write refreshes the reads that share its first tag. The front end can choose others with `refresh`, or change what is loaded with `update` and `change`, without loading it again.
 - `errors.ts`: the name of every problem, `readError` to find it in what the client threw, and `errorTexts` for the app's own words. When the front end has a `src/errors.ts`, `ts gen` lists the errors of the routes it uses that have no text there.
 - `forms.ts`: a form for each write with a JSON body, with the rules of its schema. A `PATCH` sends only what changed. An emptied field is sent as null when null clears it, as `""` when it's a text that takes one, and is refused as required otherwise. An error whose name has a field's name in it, like `event-slug-taken`, shows on that field.
 

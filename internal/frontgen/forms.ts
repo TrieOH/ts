@@ -45,7 +45,7 @@ export function configureForms(options: Partial<FormSetup>) {
   Object.assign(setup, options);
 }
 
-export interface FormOptions<B, T> extends Partial<FormSetup>, WriteOptions {
+export interface FormOptions<B, V, T> extends Partial<FormSetup>, WriteOptions<V, T> {
   onSuccess?: (saved: T) => void;
   /** Runs when the API refuses it or can't be reached, with the error's text. */
   onError?: (error: unknown, text: string) => void;
@@ -188,14 +188,14 @@ const same = (a: unknown, b: unknown) =>
   (none(a) && none(b)) ||
   (typeof a === "object" && typeof b === "object" && JSON.stringify(a) === JSON.stringify(b));
 
-function form<B extends object, I extends object, T>(
+function form<B extends object, I extends object, V, T>(
   spec: Spec<B>,
   write: (
     client: FormSetup["client"],
-    options: WriteOptions,
-  ) => { mutationFn: (input: never) => Promise<T> },
+    options: WriteOptions<V, T>,
+  ) => { mutationFn: (input: V) => Promise<T> },
 ) {
-  return (start: () => I | null | undefined, options: FormOptions<B, T> = {}): Form<B> => {
+  return (start: () => I | null | undefined, options: FormOptions<B, V, T> = {}): Form<B> => {
     // Kept outside of Solid, and read again when the count changes: a signal
     // still has its old value right after it is set.
     let edits: Record<string, unknown> = {};
@@ -304,7 +304,7 @@ function form<B extends object, I extends object, T>(
       show();
       let saved: T;
       try {
-        saved = await write(client, { refresh: options.refresh }).mutationFn(input as never);
+        saved = await write(client, { refresh: options.refresh, update: options.update }).mutationFn(input as V);
       } catch (error) {
         saving = false;
         fail(error);
@@ -369,6 +369,10 @@ function form<B extends object, I extends object, T>(
     } satisfies Form<B>;
   };
 }
+
+type Sent<M extends (...args: never[]) => { mutationFn: (...args: never[]) => unknown }> = Parameters<
+  ReturnType<M>["mutationFn"]
+>[0];
 
 type Answer<M extends (...args: never[]) => { mutationFn: (...args: never[]) => unknown }> = Awaited<
   ReturnType<ReturnType<M>["mutationFn"]>

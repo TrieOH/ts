@@ -83,8 +83,8 @@ func writeForm(b *strings.Builder, op operation, problems []problem) error {
 	if op.summary != "" {
 		fmt.Fprintf(b, "/** %s */\n", comment(strings.TrimSuffix(op.summary, ".")+"."))
 	}
-	fmt.Fprintf(b, "export const %s = form<%s, %s, Answer<typeof q.%sMutation>>(\n  {\n    path: [%s],\n",
-		formName(op.id), body, strings.Join(input, " & "), op.id, strings.Join(path, ", "))
+	fmt.Fprintf(b, "export const %s = form<%s, %s, Sent<typeof q.%sMutation>, Answer<typeof q.%sMutation>>(\n  {\n    path: [%s],\n",
+		formName(op.id), body, strings.Join(input, " & "), op.id, op.id, strings.Join(path, ", "))
 	if id != "" {
 		fmt.Fprintf(b, "    id: %q,\n", id)
 	}

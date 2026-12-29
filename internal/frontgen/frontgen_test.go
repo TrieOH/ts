@@ -218,7 +218,7 @@ export const patchItem = answer(200, "patchItem");
 
 func TestQueriesRun(t *testing.T) {
 	runScript(t, `
-import { closeShopsMutation, createItemMutation, listItemsQuery, listShopsQuery } from "./queries.ts";
+import { change, closeShopsMutation, createItemMutation, listItemsQuery, listShopsQuery } from "./queries.ts";
 
 const old = [];
 const client = { invalidateQueries: ({ queryKey }) => void old.push(queryKey.join("/")) };
@@ -239,6 +239,30 @@ assert.deepEqual(
   await refreshed(createItemMutation(client, { refresh: [listShopsQuery, list] }).mutationFn(input)),
   ["market/shops/listShops", "market/items/listItems/s/new"],
 );
+// update changes what is loaded, and only loads again what was on its way.
+const loaded = [
+  { key: list.queryKey, data: ["ink"], busy: false },
+  { key: [...list.queryKey, { limit: 1 }], data: ["ink"], busy: true },
+  { key: listShopsQuery({ city: "x" }).queryKey, data: undefined, busy: false },
+];
+const has = (filter) => ({ key }) =>
+  filter.exact ? JSON.stringify(key) === JSON.stringify(filter.queryKey) : filter.queryKey.every((part, i) => part === key[i]);
+const cache = {
+  invalidateQueries: ({ predicate = () => true, ...filter }) =>
+    loaded.filter(has(filter)).filter((q) => predicate({ state: { fetchStatus: q.busy ? "fetching" : "idle" } })).forEach((q) => old.push(q.key.length)),
+  setQueriesData: (filter, edit) => loaded.filter(has(filter)).forEach((q) => void (q.data = edit(q.data) ?? q.data)),
+};
+const add = (query) => (sent, saved) => [change(query, (items) => [sent.data.name, saved[0], ...items]), change(listShopsQuery, (d) => d.none)];
+assert.deepEqual(await refreshed(createItemMutation(cache, { update: add(list) }).mutationFn(input)), []);
+assert.deepEqual(loaded.map((q) => q.data), [["pen", "s", "ink"], ["ink"], undefined], "one call, and nothing that isn't loaded");
+assert.deepEqual(await refreshed(createItemMutation(cache, { update: add(listItemsQuery) }).mutationFn(input)), [6]);
+assert.deepEqual(loaded[1].data, ["pen", "s", "ink"]);
+assert.deepEqual(await refreshed(createItemMutation(cache, { update: add(list), refresh: [listItemsQuery] }).mutationFn(input)), [5, 6]);
+const { error } = console;
+console.error = () => {};
+assert.deepEqual(await createItemMutation(cache, { update: () => { throw new Error("bug"); } }).mutationFn(input), ["s", "new", { name: "pen" }]);
+console.error = error;
+
 refuse.with = new Error("refused");
 assert.deepEqual(await refreshed(closeShopsMutation(client).mutationFn()), []);
 await assert.rejects(closeShopsMutation(client).mutationFn(), /refused/);
@@ -273,6 +297,7 @@ func TestFormsRun(t *testing.T) {
 	runScript(t, `
 import { errorTexts } from "./errors.ts";
 import { configureForms, useCreateItemForm, usePatchItemForm } from "./forms.ts";
+import { change, listItemsQuery } from "./queries.ts";
 
 const type = (form, name, value) => form.field(name).onInput({ currentTarget: { value } });
 const last = () => calls.at(-1);
@@ -325,6 +350,16 @@ assert.deepEqual(last(), ["patchItem", "1", { code: "b", note: null }]);
 type(patch, "code", " a ");
 type(patch, "note", "n");
 assert.equal(patch.changed(), false);
+
+// A form changes what is loaded too.
+let changed;
+const updating = usePatchItemForm(() => item, {
+  client: { setQueriesData: (_, edit) => void (changed = edit(["old"])), invalidateQueries() {} },
+  update: (sent) => [change(listItemsQuery, (items) => [...items, sent.itemId, sent.data.code])],
+});
+type(updating, "code", "z");
+assert.equal(await updating.submit(), true);
+assert.deepEqual(changed, ["old", "1", "z"]);
 
 // Another item doesn't get the edits of this one.
 type(patch, "code", "mine");
