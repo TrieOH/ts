@@ -73,6 +73,9 @@ components:
         name: {type: string, minLength: 2, maxLength: 5}
         code: {type: string}
         note: {type: [string, "null"]}
+        email: {type: [string, "null"], format: email, minLength: 3}
+        site: {type: string, format: uri}
+        fee: {type: integer, minimum: 0}
     ItemCodeTakenProblem: {x-problem: {slug: item-code-taken, status: 409, description: Another item has this code.}}
     ShopClosedProblem: {x-problem: {slug: shop-closed, status: 409, description: The shop is closed.}}
 `
@@ -133,7 +136,7 @@ export const createItemMutation = write(
 /** List a shop's items. */
 export const listItemsQuery = read(
   ["market", "items", "listItems"],
-  (shopId: string, kind: "new" | "used", params?: t.ListItemsParams) => api.listItems(shopId, kind, params, { public: true }).then(itemsOf),
+  (shopId: string, kind: "new" | "used", params?: t.ListItemsParams) => (options) => api.listItems(shopId, kind, params, { ...options, public: true }).then(itemsOf),
 );
 
 export const patchItemMutation = write(
@@ -148,7 +151,7 @@ export const closeShopsMutation = write(
 
 export const listShopsQuery = read(
   ["market", "shops", "listShops"],
-  (params: t.ListShopsParams) => api.listShops(params).then(dataOf),
+  (params: t.ListShopsParams) => (options) => api.listShops(params, options).then(dataOf),
 );
 `
 	if string(raw) != want {
@@ -225,6 +228,9 @@ const input = { shopId: "s", kind: "new", data: { name: "pen" } };
 const list = listItemsQuery("s", "new", undefined);
 assert.deepEqual(list.queryKey, ["market", "items", "listItems", "s", "new"]);
 assert.deepEqual(await list.queryFn(), ["s", "new", undefined, { public: true }]);
+const { signal } = new AbortController();
+assert.deepEqual(await list.queryFn({ signal, queryKey: list.queryKey }), ["s", "new", undefined, { signal, public: true }]);
+assert.deepEqual((await listShopsQuery({ city: "x" }).queryFn({ signal })), [{ city: "x" }, { signal }]);
 
 assert.deepEqual(await createItemMutation(client).mutationFn(input), ["s", "new", { name: "pen" }]);
 assert.deepEqual(await refreshed(createItemMutation(client).mutationFn(input)), ["market/items"]);
@@ -327,6 +333,37 @@ assert.equal(code.value, "c");
 assert.equal(patch.changed(), false);
 type(patch, "note", "x"); type(patch, "note", "");
 assert.equal(patch.changed(), false, "null and empty are the same");
+
+// Emptied: null where it clears, "" in a text, and refused where neither would.
+item = { id: "3", name: "pen", code: "c", note: "n", email: "a@b.c", site: "https://a.b", fee: 5 };
+const emptied = usePatchItemForm(() => item);
+for (const name of ["code", "note", "email"]) type(emptied, name, "");
+assert.equal(await emptied.submit(), true);
+assert.deepEqual(last(), ["patchItem", "3", { code: "", note: null, email: null }]);
+for (const name of ["name", "site", "fee"]) {
+  const before = calls.length;
+  emptied.reset();
+  emptied.field(name);
+  for (const nothing of ["", null, undefined]) {
+    emptied.set(name, nothing);
+    assert.equal(await emptied.submit(), false);
+    assert.equal(emptied.error(name), "Preencha.");
+  }
+  assert.equal(calls.length, before);
+}
+type(emptied, "fee", "0");
+assert.equal(await emptied.submit(), true);
+assert.deepEqual(last(), ["patchItem", "3", { fee: 0 }]);
+
+// A name in the URL that is typed in the page itself.
+let typed = "a";
+const kept = usePatchItemForm(() => ({ id: typed }), { keepEdits: true });
+type(kept, "code", "mine");
+typed = "ab";
+assert.equal(kept.value("code"), "mine");
+assert.equal(await kept.submit(), true);
+assert.deepEqual(last(), ["patchItem", "ab", { code: "mine" }]);
+item = { id: "2", name: "pen", code: "c", note: null };
 
 // The API refuses it: on the field, or for the whole form.
 let told;

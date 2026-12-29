@@ -33,7 +33,7 @@ A Solid front end in `front/` gets three files in `gen/<api>` (frontgen), when i
 
 - `queries.ts`: a query for each read, and a mutation for each write. A write refreshes the reads that share its first tag. The front end can choose others with `refresh`.
 - `errors.ts`: the name of every problem, `readError` to find it in what the client threw, and `errorTexts` for the app's own words. When the front end has a `src/errors.ts`, `ts gen` lists the errors of the routes it uses that have no text there.
-- `forms.ts`: a form for each write with a JSON body, with the rules of its schema. A `PATCH` sends only what changed. An error whose name has a field's name in it, like `event-slug-taken`, shows on that field.
+- `forms.ts`: a form for each write with a JSON body, with the rules of its schema. A `PATCH` sends only what changed. An emptied field is sent as null when null clears it, as `""` when it's a text that takes one, and is refused as required otherwise. An error whose name has a field's name in it, like `event-slug-taken`, shows on that field.
 
 Everything generated is in `gen/`, which is never committed and never edited. `routes.ts` is the one exception: it belongs to the Worker, and is committed. `ts gen` deletes what versions before `gen/` left elsewhere.
 

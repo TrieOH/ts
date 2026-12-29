@@ -51,6 +51,12 @@ export interface FormOptions<B, T> extends Partial<FormSetup>, WriteOptions {
   onError?: (error: unknown, text: string) => void;
   /** Which field an error is about. It adds to what ts found by their names. */
   about?: { [N in ErrorName]?: keyof B & string };
+  /**
+   * Keeps what was typed when the names in the URL change. Left out, the form
+   * takes that as another thing and starts over. For a page where the person
+   * types one of those names.
+   */
+  keepEdits?: boolean;
 }
 
 type Shown<V> = [NonNullable<V>] extends [string | number]
@@ -158,7 +164,10 @@ function sent(rule: Rule, value: unknown, changes: boolean): unknown {
     if (rule.required && rule.type === "boolean" && !changes) return false;
     if (rule.required) return value === "" ? "" : undefined;
     if (!changes) return undefined;
-    return rule.nullable ? null : value === null ? undefined : value;
+    // null clears the fields that can be null. In the others the API ignores
+    // it, and an empty text clears a text.
+    if (rule.nullable) return null;
+    return rule.type === "string" ? "" : undefined;
   }
   // A date and time picked without a zone is in the person's own.
   if (rule.format === "date-time" && typeof value === "string" && !/(z|[+-]\d\d:?\d\d)$/i.test(value)) {
@@ -167,6 +176,10 @@ function sent(rule: Rule, value: unknown, changes: boolean): unknown {
   }
   return value;
 }
+
+/** Whether a change can leave it empty. */
+const clears = (rule: Rule) =>
+  rule.nullable || (rule.type === "string" && !rule.values && !rule.format && !rule.pattern && !rule.min);
 
 const none = (value: unknown) => value === undefined || value === null || value === "";
 
@@ -208,7 +221,7 @@ function form<B extends object, I extends object, T>(
       const values = url();
       if (values.includes(undefined)) return;
       const next = JSON.stringify(values);
-      if (edited !== undefined && edited !== next) {
+      if (edited !== undefined && edited !== next && !options.keepEdits) {
         edits = {};
         errors = {};
         failure = undefined;
@@ -222,7 +235,10 @@ function form<B extends object, I extends object, T>(
     const problem = (name: string) => {
       // What nobody touched is as the API has it.
       if (spec.changes && !differs(name)) return undefined;
-      return broken(spec.fields[name]!, output(name), texts());
+      const rule = spec.fields[name]!;
+      const value = output(name);
+      if (spec.changes && none(value) && !clears(rule)) return texts().required;
+      return broken(rule, value, texts());
     };
 
     function set(name: string, value: unknown) {

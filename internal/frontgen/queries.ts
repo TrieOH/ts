@@ -14,13 +14,21 @@ export interface WriteOptions {
   refresh?: false | readonly { readonly queryKey: Key }[];
 }
 
+/** What useQuery gives a queryFn. The signal ends the request when nobody needs it anymore. */
+interface Context {
+  signal?: AbortSignal;
+}
+
 /** A read: call it with its parameters for its queryKey and queryFn. */
-function read<A extends unknown[], T>(key: Key, fetch: (...args: A) => Promise<T>) {
+function read<A extends unknown[], T>(key: Key, fetch: (...args: A) => (options: Context) => Promise<T>) {
   const query = (...args: A) => {
     // list() and list(undefined) are the same request, so the same key.
     let given = args.length;
     while (given > 0 && args[given - 1] === undefined) given--;
-    return { queryKey: [...key, ...args.slice(0, given)] as Key, queryFn: () => fetch(...args) };
+    return {
+      queryKey: [...key, ...args.slice(0, given)] as Key,
+      queryFn: ({ signal }: Context = {}) => fetch(...args)(signal ? { signal } : {}),
+    };
   };
   return Object.assign(query, { queryKey: key });
 }

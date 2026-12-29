@@ -179,9 +179,11 @@ func writeQuery(b *strings.Builder, api string, op operation, unwrap string) {
 		args = append(args, "params")
 	}
 	if op.public {
-		args = append(args, "{ public: true }")
+		args = append(args, "{ ...options, public: true }")
+	} else {
+		args = append(args, "options")
 	}
-	fmt.Fprintf(b, "export const %sQuery = read(\n  [%q, %q, %q],\n  (%s) => api.%s(%s).then(%s),\n);\n",
+	fmt.Fprintf(b, "export const %sQuery = read(\n  [%q, %q, %q],\n  (%s) => (options) => api.%s(%s).then(%s),\n);\n",
 		op.id, api, op.feature, op.id, strings.Join(params, ", "), op.id, strings.Join(args, ", "), unwrap)
 }
 
