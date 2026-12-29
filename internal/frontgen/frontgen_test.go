@@ -67,9 +67,24 @@ components:
         sealed: {type: boolean}
         note: {type: [string, "null"]}
         opens_at: {type: [string, "null"], format: date-time}
+        keys: {$ref: '#/components/schemas/Keys'}
+        parts:
+          type: array
+          maxItems: 3
+          items: {type: object, required: [part_id, count], properties: {part_id: {type: string, format: uuid}, count: {type: integer, minimum: 1}, note: {type: [string, "null"]}}}
+        meta: {type: object, additionalProperties: true}
+    Keys:
+      type: object
+      required: [client_id, secret]
+      properties:
+        client_id: {type: string, minLength: 1}
+        secret: {type: string, minLength: 3}
+        live: {type: boolean}
+        backup: {$ref: '#/components/schemas/Keys'}
     PatchItemRequest:
       type: object
       properties:
+        parts: {type: array, items: {type: object, required: [count], properties: {count: {type: integer, minimum: 1}}}}
         name: {type: string, minLength: 2, maxLength: 5}
         code: {type: string}
         note: {type: [string, "null"]}
@@ -434,6 +449,87 @@ hidden.set("code", "g");
 assert.deepEqual(await Promise.all([hidden.submit(), hidden.submit()]), [true, false]);
 assert.equal(calls.length, before + 1);
 await assert.rejects(usePatchItemForm(() => null).submit(), /without itemId/);
+`)
+}
+
+func TestFieldsInsideOfFields(t *testing.T) {
+	runScript(t, `
+import { configureForms, useCreateItemForm, usePatchItemForm } from "./forms.ts";
+
+const type = (form, name, value) => form.field(name).onInput({ currentTarget: { value } });
+configureForms({ client: { invalidateQueries() {}, setQueriesData() {} }, rules: { required: "Preencha.", tooSmall: (n) => "Menor é " + n } });
+const id = "0190a5c8-0000-7000-8000-000000000000";
+const start = () => ({ shopId: "s", kind: "new", name: "pen", amount: 1 });
+const data = () => calls.at(-1)[3];
+
+// Nobody filled the object in: it's left out, and nothing in it is missing.
+const form = useCreateItemForm(start);
+form.field("keys.client_id"); form.field("keys.secret");
+assert.equal(form.value("keys.client_id"), "");
+assert.equal(await form.submit(), true);
+assert.deepEqual(data(), { name: "pen", amount: 1, sealed: false });
+type(form, "keys.client_id", " a "); type(form, "keys.client_id", " ");
+assert.equal(await form.submit(), true);
+assert.equal("keys" in data(), false);
+
+// Started, it has to be whole.
+type(form, "keys.client_id", " a ");
+assert.equal(await form.submit(), false);
+assert.deepEqual([form.error("keys.client_id"), form.error("keys.secret"), form.failure()], [undefined, "Preencha.", undefined]);
+type(form, "keys.secret", "xyz");
+assert.equal(form.error("keys.secret"), undefined);
+form.set("meta", { any: " thing " });
+assert.equal(await form.submit(), true);
+assert.deepEqual(data().keys, { client_id: "a", secret: "xyz" });
+assert.deepEqual(data().meta, { any: " thing " });
+
+// Each item of a list has its own errors.
+const list = useCreateItemForm(start);
+const rows = [{ part_id: id, count: 2, note: "" }, { part_id: id, count: 0 }, {}];
+list.set("parts", rows);
+for (const i of [0, 1, 2]) { list.field("parts[" + i + "].count"); list.field("parts[" + i + "].part_id"); }
+assert.equal(await list.submit(), false);
+assert.deepEqual([0, 1, 2].map((i) => list.error("parts[" + i + "].count")), [undefined, "Menor é 1", "Preencha."]);
+assert.equal(list.error("parts[2].part_id"), "Preencha.");
+assert.equal(list.failure(), undefined);
+type(list, "parts[1].count", "4");
+assert.deepEqual([list.error("parts[1].count"), list.value("parts[1].count"), rows[1].count], [undefined, 4, 0]);
+assert.equal(list.check("parts[1].count"), true, "the third row isn't asked about");
+assert.equal(list.error("parts[2].count"), "Preencha.");
+list.set("parts", list.value("parts").slice(0, 2));
+assert.equal(list.error("parts[2].count"), undefined, "its row is gone");
+assert.equal(await list.submit(), true);
+assert.deepEqual(data().parts, [{ part_id: id, count: 2 }, { part_id: id, count: 4 }]);
+
+// An error the page has no place for shows on the closest one, or for the form.
+const outer = useCreateItemForm(start);
+outer.set("parts", [{ part_id: id, count: 0 }]);
+assert.equal(await outer.submit(), false);
+assert.equal(outer.failure(), "parts[0].count: Menor é 1");
+outer.error("parts");
+assert.equal(await outer.submit(), false);
+assert.deepEqual([outer.error("parts"), outer.failure()], ["Menor é 1", undefined]);
+
+// The API's own errors, with the whole name or only its end.
+for (const field of ["parts[0].count", "count"]) {
+  const refused = useCreateItemForm(start);
+  refused.set("parts", [{ part_id: id, count: 1 }]);
+  refused.field("parts[0].count");
+  refuse.with = { status: 400, errors: [{ field, message: "bad" }] };
+  assert.equal(await refused.submit(), false);
+  assert.equal(refused.error("parts[0].count"), "bad");
+}
+refuse.with = undefined;
+
+// A change sends the whole list, and only when something in it changed.
+const item = { id: "1", parts: [{ count: 1, name: "from the API" }, { count: 2 }] };
+const patch = usePatchItemForm(() => item);
+type(patch, "parts[1].count", "3"); type(patch, "parts[1].count", "2");
+assert.equal(patch.changed(), false);
+type(patch, "parts[1].count", "3");
+assert.equal(await patch.submit(), true);
+assert.deepEqual(calls.at(-1), ["patchItem", "1", { parts: [{ count: 1 }, { count: 3 }] }]);
+assert.equal(item.parts[1].count, 2, "what the page gave isn't touched");
 `)
 }
 

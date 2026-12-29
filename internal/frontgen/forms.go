@@ -31,6 +31,9 @@ type rule struct {
 	Format   string   `json:"format,omitempty"`
 	Pattern  string   `json:"pattern,omitempty"`
 	Values   []any    `json:"values,omitempty"`
+	// Fields are those of an object, and Items what each item of a list takes.
+	Fields map[string]rule `json:"fields,omitempty"`
+	Items  *rule           `json:"items,omitempty"`
 }
 
 func formName(id string) string { return "use" + pascal(id) + "Form" }

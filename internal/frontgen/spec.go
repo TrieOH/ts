@@ -44,6 +44,7 @@ type schema struct {
 	Enum       []any              `yaml:"enum"`
 	Properties map[string]*schema `yaml:"properties"`
 	Required   []string           `yaml:"required"`
+	Items      *schema            `yaml:"items"`
 	OneOf      []*schema          `yaml:"oneOf"`
 	Format     string             `yaml:"format"`
 	Pattern    string             `yaml:"pattern"`
@@ -239,19 +240,29 @@ func (s *spec) fields(body *schema) []field {
 		return nil
 	}
 	out := make([]field, 0, len(body.Properties))
-	for name, sc := range body.Properties {
-		r := s.rule(sc)
-		r.Required = slices.Contains(body.Required, name)
-		r.Raw = r.Format == "password" || strings.Contains(name, "password")
+	for name, r := range s.inner(body, []*schema{body}) {
 		out = append(out, field{name: name, rule: r})
 	}
 	slices.SortFunc(out, func(a, b field) int { return strings.Compare(a.name, b.name) })
 	return out
 }
 
-// rule is what a field takes. The rules inside of a list or an object are
-// only checked by the API.
-func (s *spec) rule(sc *schema) rule {
+// inner are the rules of an object's fields. in are the objects it is inside
+// of, itself included.
+func (s *spec) inner(of *schema, in []*schema) map[string]rule {
+	out := make(map[string]rule, len(of.Properties))
+	for name, sc := range of.Properties {
+		r := s.rule(sc, in)
+		r.Required = slices.Contains(of.Required, name)
+		r.Raw = r.Format == "password" || strings.Contains(name, "password")
+		out[name] = r
+	}
+	return out
+}
+
+// rule is what a field takes. Only the API checks an object whose fields the
+// spec doesn't give, or one inside of itself.
+func (s *spec) rule(sc *schema, in []*schema) rule {
 	r := rule{Type: "other"}
 	sc = s.resolve(sc)
 	if sc != nil && len(sc.OneOf) > 0 {
@@ -260,7 +271,7 @@ func (s *spec) rule(sc *schema) rule {
 		if len(rest) != 1 {
 			return r
 		}
-		r = s.rule(rest[0])
+		r = s.rule(rest[0], in)
 		r.Nullable = r.Nullable || len(rest) < len(sc.OneOf)
 		return r
 	}
@@ -282,7 +293,13 @@ func (s *spec) rule(sc *schema) rule {
 	case slices.Contains(types, any("boolean")):
 		r.Type = "boolean"
 	case slices.Contains(types, any("array")):
-		r.Min, r.Max = sc.MinItems, sc.MaxItems
+		r.Type, r.Min, r.Max = "list", sc.MinItems, sc.MaxItems
+		if item := s.rule(sc.Items, in); item.Type != "other" {
+			item.Required = true
+			r.Items = &item
+		}
+	case len(sc.Properties) > 0 && !slices.Contains(in, sc):
+		r.Type, r.Fields = "object", s.inner(sc, append(slices.Clone(in), sc))
 	}
 	return r
 }
