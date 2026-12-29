@@ -42,10 +42,11 @@ type Backend struct {
 	Skipped  []string  `json:"skipped,omitempty"` // checks that couldn't run, and why
 }
 
-// Report is the app's report: its tools, then each backend.
+// Report is the app's report: its tools, then each backend and front end.
 type Report struct {
 	Tools    []Finding `json:"tools"`
 	Backends []Backend `json:"backends"`
+	Fronts   []Backend `json:"fronts,omitempty"`
 }
 
 // Options are what Check needs from the CLI.

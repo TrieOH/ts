@@ -61,6 +61,36 @@ var commands = []command{
 		examples: []string{"ts new backend billing --db", "ts new backend services/orders --problems"},
 	},
 	{
+		path: "new front", args: "[name]", summary: "a front end in this app, in front/<name>: it runs, and has no look",
+		writes: []string{
+			"front/<name>/: Solid, its router and Vite, with one blank page; and it installs them",
+			"when a backend has that name, and the app has a client for it (<name>-api), it depends on the client",
+		},
+		you:      []string{"everything people see", "how it signs people in, how its requests travel, and where it's deployed"},
+		examples: []string{"ts new front shop"},
+	},
+	{
+		path: "add page", args: "[address]", summary: "a blank page in a front end; it isn't tied to a route of the API",
+		flags: []string{
+			"address: /events/:eventId, where :name is a part that changes",
+			"--title T   the page's title (default: from the address)",
+			"--front F   the front end, by its folder's name (default: the one you're in)",
+		},
+		writes:   []string{"front/<front>/src/routes/<address>/index.tsx, which is yours from then on"},
+		you:      []string{"the page"},
+		examples: []string{"ts add page /events/:eventId/members --title Membros"},
+	},
+	{
+		path: "add lib", args: "[what]", summary: "find a library by its name or by what it does, and install it in a front end",
+		flags: []string{"--front F   the front end, by its folder's name (default: the one you're in)"},
+		writes: []string{
+			"package.json, with the app's own package manager: from its catalog, or into it when it has one; and the library's types, when they come apart",
+			"the ones this app uses already come first, and one made for another framework or version can't be picked",
+			"what you look for is sent to registry.npmjs.org; -y takes an exact name",
+		},
+		examples: []string{"ts add lib qr code", "ts add lib qrcode -y"},
+	},
+	{
 		path: "add feature", args: "[name]", summary: "a feature (a vertical slice) with no routes yet",
 		writes: []string{
 			"internal/features/<name>/spec.yml, operations.go",
@@ -212,7 +242,7 @@ var commands = []command{
 		},
 	},
 	{
-		path: "gen", args: "[dir...]", summary: "generate each backend: the one you're in, every one below, or the ones named",
+		path: "gen", args: "[dir...]", summary: "generate each backend: the one you're in, every one below, or the ones named; or a front end's files",
 		flags: []string{
 			"--spec-only   only bundle the spec, and write the problems package and the front ends' files",
 			"--fix         propose the mechanical fixes (x-problems drift, a string enum with no Go type, a column whose model has a type of its own, an operation with a query of its name); shows a diff and asks first (-y applies)",
@@ -230,9 +260,10 @@ var commands = []command{
 		examples: []string{"ts clean"},
 	},
 	{
-		path: "status", args: "[dir...]", summary: "what's left or wrong in this app: read-only, fast, per backend",
-		flags:    []string{"--json   the report as JSON, for CI"},
-		writes:   []string{"nothing. It reports operations that still answer 501, stub markers left, queries nothing calls, constraints no problem maps (a violation answers 500), migrations the database hasn't applied (when it's reachable), empty models, migrations and query files, a .env missing variables, missing tools or ones off their tools.versions pin, and a running ts other than the one the backend pins; with the command that fixes each"},
+		path: "status", args: "[dir...]", summary: "what's left or wrong in this app: read-only, fast, per backend and front end",
+		flags: []string{"--json   the report as JSON, for CI"},
+		writes: []string{"nothing. It reports operations that still answer 501, stub markers left, queries nothing calls, constraints no problem maps (a violation answers 500), migrations the database hasn't applied (when it's reachable), empty models, migrations and query files, a .env missing variables, missing tools or ones off their tools.versions pin, and a running ts other than the one the backend pins; with the command that fixes each",
+			"in a front end: gen/ missing, errors with no text in src/errors.ts, and routes of the API it doesn't use"},
 		examples: []string{"ts status", "ts status --json"},
 	},
 	{
@@ -248,6 +279,9 @@ var commands = []command{
 			"DOUBLE_HOP: an operation that only calls another one",
 			"NO_CLOCK: a job with a schedule that no cron of the Worker fires, so it never runs",
 			"STALE_ROUTES: a Worker's cloudflare/src/routes.ts that doesn't match the spec",
+			"in a front end, only when you name it or are inside it:",
+			"DEAD_EXPORT: something exported that nothing uses",
+			"DEAD_LIB: a library nothing imports",
 		},
 		you:      []string{"delete what it names, or run ts gen for stale routes"},
 		examples: []string{"ts doctor", "ts doctor --json api/billing"},

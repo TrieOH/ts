@@ -16,12 +16,15 @@ const (
 	outside   where = iota // not in an app: an empty or foreign folder
 	atApp                  // in an app, outside its backends
 	inBackend              // inside a backend
+	inFront                // inside a front end
 )
 
 func (p *place) where() where {
 	switch {
 	case p.root != "":
 		return inBackend
+	case p.inFront():
+		return inFront
 	case p.app != "":
 		return atApp
 	}
@@ -43,6 +46,9 @@ var menus = map[where][]prompt.Option{
 		{Value: flowMigration, Label: "Add a migration", Hint: "in a backend"},
 		{Value: flowQuery, Label: "Add a query", Hint: "in a backend"},
 		{Value: flowParts, Label: "Turn on parts", Hint: "in a backend"},
+		{Value: flowNewFront, Label: "Create a new front end"},
+		{Value: flowPage, Label: "Add a page", Hint: "in a front end"},
+		{Value: flowLib, Label: "Add a library", Hint: "in a front end"},
 		{Value: flowGen, Label: "Generate code", Hint: "every backend"},
 		{Value: flowHelp, Label: "Show help"},
 	},
@@ -54,6 +60,12 @@ var menus = map[where][]prompt.Option{
 		{Value: flowQuery, Label: "Add a query"},
 		{Value: flowParts, Label: "Turn on parts"},
 		{Value: flowGen, Label: "Generate code", Hint: "sqlc, problemgen, oapi-codegen, gluegen, strictmount"},
+		{Value: flowHelp, Label: "Show help"},
+	},
+	inFront: {
+		{Value: flowPage, Label: "Add a page"},
+		{Value: flowLib, Label: "Add a library"},
+		{Value: flowGen, Label: "Generate code", Hint: "queries, errors and forms"},
 		{Value: flowHelp, Label: "Show help"},
 	},
 }
@@ -78,6 +90,10 @@ func (p *place) allowed(f flowName) error {
 		return fmt.Errorf("a backend never goes inside another: run ts new backend from the app root, %s", p.app)
 	case f == flowNewBE && w == inBackend:
 		return errors.New("a backend never goes inside another, and this one isn't in an app: run ts new app first")
+	case w == inFront:
+		return fmt.Errorf("this is a front end: run it from the app root, %s", p.app)
+	case w == inBackend && slices.Contains(frontFlows, f) && p.app != "":
+		return fmt.Errorf("this is a backend: run it from the app root, %s, or inside a front end", p.app)
 	}
 	return errNotInApp
 }
@@ -88,6 +104,9 @@ func (p *place) menuOptions() []prompt.Option {
 	opts := slices.Clone(menus[p.where()])
 	if p.where() == atApp && len(p.below) == 0 {
 		opts = slices.DeleteFunc(opts, func(o prompt.Option) bool { return o.Hint == "in a backend" })
+	}
+	if p.where() == atApp && len(p.fronts()) == 0 {
+		opts = slices.DeleteFunc(opts, func(o prompt.Option) bool { return o.Hint == "in a front end" })
 	}
 	return opts
 }

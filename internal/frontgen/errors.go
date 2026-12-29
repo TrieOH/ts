@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/TrieOH/ts/internal/layout"
 )
 
 // errorsRuntime is written at the bottom of the errors.
@@ -43,39 +45,60 @@ func errorsSource(problems []problem) []byte {
 
 var textKey = regexp.MustCompile(`["']?([a-z][a-z0-9-]*)["']?\s*:`)
 
-// missingTexts lists the errors that the routes a front end uses can answer,
-// and that its textsFile has no text for. A front end without that file
-// doesn't write its texts there, so nothing is missing.
-func missingTexts(front string, ops []operation) ([]string, error) {
-	raw, err := os.ReadFile(filepath.Join(front, filepath.FromSlash(textsFile))) //nolint:gosec // the front end's own source
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
+// Use is what a front end uses of its Backend's API.
+type Use struct {
+	// Routes is how many the API has, and Unused the ones no code names.
+	Routes int
+	Unused []string
+	// MissingTexts are the errors that the routes it uses can answer, and
+	// that its textsFile has no text for. A front end without that file
+	// doesn't write its texts there, so nothing is missing.
+	MissingTexts []string
+}
+
+// UseOf reads what the front end at dir uses of the Backend at root, whose
+// spec has to be bundled.
+func UseOf(root, dir string) (Use, error) {
+	raw, err := os.ReadFile(filepath.Join(root, layout.BundleFile)) //nolint:gosec // the Backend's own spec
 	if err != nil {
-		return nil, err
+		return Use{}, err
 	}
+	ops, _, err := readSpec(raw)
+	if err != nil {
+		return Use{}, err
+	}
+	return useOf(dir, ops)
+}
+
+func useOf(front string, ops []operation) (Use, error) {
+	use := Use{Routes: len(ops)}
+	words, err := wordsOf(filepath.Join(front, "src"))
+	if err != nil {
+		return use, err
+	}
+	raw, err := os.ReadFile(filepath.Join(front, filepath.FromSlash(textsFile))) //nolint:gosec // the front end's own source
+	if err != nil && !os.IsNotExist(err) {
+		return use, err
+	}
+	writesTexts := err == nil
 	has := map[string]bool{}
 	for _, m := range textKey.FindAllSubmatch(raw, -1) {
 		has[string(m[1])] = true
 	}
-	words, err := wordsOf(filepath.Join(front, "src"))
-	if err != nil {
-		return nil, err
-	}
-	var missing []string
 	for _, op := range ops {
-		used := slices.ContainsFunc([]string{op.id, op.id + "Query", op.id + "Mutation", formName(op.id)}, func(w string) bool { return words[w] })
-		if !used {
+		if !slices.ContainsFunc([]string{op.id, op.id + "Query", op.id + "Mutation", formName(op.id)}, func(w string) bool { return words[w] }) {
+			use.Unused = append(use.Unused, op.id)
 			continue
 		}
 		for _, slug := range op.problems {
-			if !has[slug] {
-				missing = append(missing, slug)
+			if writesTexts && !has[slug] {
+				use.MissingTexts = append(use.MissingTexts, slug)
 			}
 		}
 	}
-	slices.Sort(missing)
-	return slices.Compact(missing), nil
+	slices.Sort(use.MissingTexts)
+	use.MissingTexts = slices.Compact(use.MissingTexts)
+	return use, nil
 }
 
 var word = regexp.MustCompile(`[A-Za-z_$][\w$]*`)
@@ -84,6 +107,9 @@ var word = regexp.MustCompile(`[A-Za-z_$][\w$]*`)
 func wordsOf(dir string) (map[string]bool, error) {
 	words := map[string]bool{}
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if path == dir && os.IsNotExist(err) {
+			return fs.SkipAll // a front end with no code yet
+		}
 		if err != nil || d.IsDir() || (filepath.Ext(path) != ".ts" && filepath.Ext(path) != ".tsx") {
 			return err
 		}

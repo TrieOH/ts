@@ -1,0 +1,17 @@
+import solid from "@solidjs/vite-plugin";
+import { tanstackRouter } from "@tanstack/router-plugin/vite";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  resolve: { tsconfigPaths: true },
+  plugins: [
+    // Finds the pages in src/routes. It has to come before solid().
+    tanstackRouter({
+      target: "solid",
+      autoCodeSplitting: true,
+      generatedRouteTree: "./gen/routeTree.ts",
+    }),
+    // Starts src/App.tsx inside of src/Document.tsx.
+    solid({ start: true }),
+  ],
+});
