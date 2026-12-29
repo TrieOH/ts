@@ -677,6 +677,9 @@ func genCmd(args []string, specOnly bool) error {
 		fmt.Fprintln(os.Stderr, prompt.Dim("==>")+" "+name+"  "+prompt.Dim(rel(cwd, root)))
 		if specOnly {
 			err = gen.Step("problemgen", func() error { return gen.Spec(root) })
+			if err == nil {
+				err = gen.Step("frontgen", func() error { return gen.Fronts(root) })
+			}
 		} else {
 			err = gen.Backend(ctx, root)
 		}

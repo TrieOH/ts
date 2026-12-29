@@ -214,10 +214,10 @@ var commands = []command{
 	{
 		path: "gen", args: "[dir...]", summary: "generate each backend: the one you're in, every one below, or the ones named",
 		flags: []string{
-			"--spec-only   only bundle the spec and the problems package",
+			"--spec-only   only bundle the spec, and write the problems package and the front ends' queries",
 			"--fix         propose the mechanical fixes (x-problems drift, a string enum with no Go type, a column whose model has a type of its own, an operation with a query of its name); shows a diff and asks first (-y applies)",
 		},
-		writes: []string{"gen/: the bundled spec, openapi, problems, errs, db and server"},
+		writes: []string{"gen/: the bundled spec, openapi, problems, errs, db and server", "front/<app>/gen/<api>/queries.ts, for a Solid front end with the backend's name that depends on its client, <api>-api"},
 		you:    []string{"nothing: run it after changing a spec, a problems file, a migration or a query"},
 		examples: []string{
 			"ts gen",
