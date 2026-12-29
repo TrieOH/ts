@@ -94,6 +94,9 @@ ts add                 # interactively toggle additional parts inside any backen
 | `ts` | Interactive menu: outside an app it offers only `new app`; at the app root, `new backend`, gen and adding to a backend; inside a backend, the `add` commands and gen |
 | `ts new app` | Create a workspace repo with its first backend |
 | `ts new backend` | Add a backend to the app (run it inside an app) |
+| `ts new front` | Add a Solid front end to the app, in `front/<name>`: it runs, and has no look |
+| `ts add page` | Add a blank page to a front end |
+| `ts add lib` | Find a library by what it does, and install it in a front end |
 | `ts add feature` | Scaffold a vertical feature slice (`models`, `operations`, `spec.yml`, migrations/queries) |
 | `ts add route` | Add an OpenAPI operation, stub its Go handler, and regenerate |
 | `ts add problem` | Declare a feature or shared RFC 9457 problem |
@@ -127,6 +130,18 @@ ts help parts        # overview of optional backend parts
 ```
 
 > **Scripting & CI:** Every command also accepts positional arguments, flags, and `-y` / `--yes` to skip prompts (plus `--verbose` to stream underlying tool output). Run `ts help` for the full flag reference.
+
+---
+
+## Front ends
+
+`ts gen` also writes for a Solid front end in `front/` that has a backend's name and depends on its TypeScript client (`<name>-api`, which another tool generates). In `gen/<name>/`, never committed:
+
+- `queries.ts`: every read with its key, and every write, which refreshes what it changed
+- `forms.ts`: a form for each write, with the backend's rules
+- `errors.ts`: every error by its name, for the app to give it a text
+
+They draw nothing, and work next to what the front end already has. `ts status` and `ts doctor` check a front end when you are in it.
 
 ---
 

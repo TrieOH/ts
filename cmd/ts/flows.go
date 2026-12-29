@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TrieOH/ts/internal/front"
 	"github.com/TrieOH/ts/internal/layout"
 	"github.com/TrieOH/ts/internal/prompt"
 	"github.com/TrieOH/ts/internal/scaffold"
@@ -32,6 +33,7 @@ type place struct {
 	below []string            // the Backends at or below cwd
 	ws    *scaffold.Workspace // the go.work around cwd that uses the kit, or nil
 	app   string              // the app around cwd (go.work and justfile), or ""
+	front *front.Front        // the front end around cwd, or nil
 	infos map[string]*scaffold.Info
 }
 
@@ -50,6 +52,7 @@ func here() (*place, error) {
 	if ok {
 		p.app = app
 	}
+	p.front = findFront(cwd)
 	p.below, _ = layout.FindBackends(cwd)
 	if len(p.below) == 0 && p.app != "" && p.root == "" {
 		// In an app folder that holds no backend (docs/, say): the app's.
@@ -219,20 +222,26 @@ func (p *place) menuStep(f flowName) []prompt.Step {
 		for _, o := range []prompt.Option{
 			{Value: flowNewApp, Label: "An app", Hint: "a repo with its first backend"},
 			{Value: flowNewBE, Label: "A backend", Hint: "in this app"},
+			{Value: flowNewFront, Label: "A front end", Hint: "in this app"},
 		} {
 			if p.allowed(o.Value.(string)) == nil {
 				opts = append(opts, o)
 			}
 		}
-		return []prompt.Step{choice("newKind", "Create what?", "what to create: ts new app or ts new backend", opts...)}
+		return []prompt.Step{choice("newKind", "Create what?", "what to create: ts new app, ts new backend or ts new front", opts...)}
 	case flowAdd:
-		return []prompt.Step{choice("addKind", "Add what?", "what to add: feature, route, problem, migration or a part",
+		page, lib := prompt.Option{Value: flowPage, Label: "A page", Hint: "in a front end"}, prompt.Option{Value: flowLib, Label: "A library", Hint: "in a front end"}
+		if p.inFront() {
+			return []prompt.Step{choice("addKind", "Add what?", "what to add: page or lib", page, lib)}
+		}
+		return []prompt.Step{choice("addKind", "Add what?", "what to add: feature, route, problem, migration, a part, page or lib",
 			prompt.Option{Value: flowFeature, Label: "A feature"},
 			prompt.Option{Value: flowRoute, Label: "A route"},
 			prompt.Option{Value: flowProblem, Label: "A problem"},
 			prompt.Option{Value: flowMigration, Label: "A migration"},
 			prompt.Option{Value: flowQuery, Label: "A query"},
-			prompt.Option{Value: flowParts, Label: "Parts"})}
+			prompt.Option{Value: flowParts, Label: "Parts"},
+			page, lib)}
 	}
 	return nil
 }
@@ -268,7 +277,7 @@ func (p *place) steps(f flowName, a *prompt.Answers) []prompt.Step {
 	}
 	f = resolve(f, a)
 	switch f {
-	case flowHelp, flowGen:
+	case flowHelp, flowGen, flowNewFront, flowPage, flowLib:
 		return s
 	case flowNewApp:
 		s = append(s, p.appSteps()...)

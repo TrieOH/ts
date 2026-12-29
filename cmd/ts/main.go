@@ -5,6 +5,9 @@
 //	ts                                 pick what to do from a menu
 //	ts new app [dir]                   a repo with its first Backend
 //	ts new backend [dir]               a Backend in this repo
+//	ts new front [name]                a front end in this repo
+//	ts add page [address]              a blank page in a front end
+//	ts add lib [what]                  a library in a front end
 //	ts add feature [name]              a feature with no routes yet
 //	ts add route [feature] [METHOD] [path]
 //	                                   an operation, its Operations stub and
@@ -40,6 +43,7 @@ import (
 	"github.com/TrieOH/ts/internal/contract"
 	"github.com/TrieOH/ts/internal/doctor"
 	"github.com/TrieOH/ts/internal/edits"
+	"github.com/TrieOH/ts/internal/front"
 	"github.com/TrieOH/ts/internal/gen"
 	"github.com/TrieOH/ts/internal/gluegen"
 	"github.com/TrieOH/ts/internal/layout"
@@ -59,6 +63,9 @@ answers' defaults; -y takes them without asking.
   ts                                   pick what to do from a menu
   ts new app [dir]                     a repo (the app) with its first backend
   ts new backend [dir]                 another backend in this app
+  ts new front [name]                  a front end in this app, with no look
+  ts add page [address]                a blank page in a front end
+  ts add lib [what]                    find a library and install it in a front end
   ts add feature [name]                a feature with no routes yet
   ts add route [feature] [METHOD] [path]
                                        an operation, its stub and its handler
@@ -184,7 +191,7 @@ type cli struct {
 }
 
 var (
-	valued   = []string{"module", "kit", "backend", "name", "op", "body", "response", "status", "title", "description", "error", "detail", "feature", "scope", "security", "tag", "n", "kind", "table", "against", "with", "every", "give-up"}
+	valued   = []string{"module", "kit", "backend", "name", "op", "body", "response", "status", "title", "description", "error", "detail", "feature", "scope", "security", "tag", "n", "kind", "table", "against", "with", "every", "give-up", "front"}
 	repeated = []string{"param", "query", "constraint"}
 	switches = append([]string{"spec-only", "fix", "shared", "one", "list", "optional", "cache", "path", "json", "route", "add-query", "daily"}, scaffold.PartNames...)
 )
@@ -415,6 +422,9 @@ func runCLI(args []string) error {
 	if err != nil {
 		return err
 	}
+	if slices.Contains(frontFlows, f) {
+		return runFront(f, p, c, init)
+	}
 	switch f {
 	case flowHelp:
 		fmt.Println(usage)
@@ -464,6 +474,9 @@ func (c *cli) request() (flowName, map[string]any, error) {
 				init["appDir"], init["appName"] = abs(d.(string)), filepath.Base(d.(string))
 			}
 			return flowNewApp, init, nil
+		case "front":
+			init["frName"] = c.arg(2)
+			return flowNewFront, init, nil
 		case "backend":
 			init["nbModule"], init["nbParts"] = c.flag("module"), c.parts()
 			k := c.flag("kit")
@@ -480,7 +493,7 @@ func (c *cli) request() (flowName, map[string]any, error) {
 			}
 			return flowNewBE, init, nil
 		}
-		return "", nil, fmt.Errorf("ts new %s: app or backend", c.pos[1])
+		return "", nil, fmt.Errorf("ts new %s: app, backend or front", c.pos[1])
 	case "add":
 		return c.addRequest(init)
 	}
@@ -495,6 +508,15 @@ func (c *cli) addRequest(init map[string]any) (flowName, map[string]any, error) 
 	case "feature":
 		init["fName"] = c.arg(2)
 		return flowFeature, init, nil
+	case "page":
+		init["pgPath"], init["pgTitle"], init["front"] = c.arg(2), c.flag("title"), c.flag("front")
+		return flowPage, init, nil
+	case "lib":
+		init["front"] = c.flag("front")
+		if len(c.pos) > 2 {
+			init["lib"] = strings.Join(c.pos[2:], " ")
+		}
+		return flowLib, init, nil
 	case "migration":
 		init["mName"] = c.arg(2)
 		return flowMigration, init, nil
@@ -515,7 +537,7 @@ func (c *cli) addRequest(init map[string]any) (flowName, map[string]any, error) 
 	default:
 		for _, p := range c.pos[1:] {
 			if !slices.Contains(scaffold.PartNames, p) {
-				return "", nil, fmt.Errorf("ts add %s: feature, route, problem, migration, query, or a part (%s)", p, strings.Join(scaffold.PartNames, ", "))
+				return "", nil, fmt.Errorf("ts add %s: feature, route, problem, migration, query, page, lib, or a part (%s)", p, strings.Join(scaffold.PartNames, ", "))
 			}
 		}
 		init["parts"] = c.pos[1:]
@@ -664,6 +686,13 @@ func (c *cli) problemAnswers(init map[string]any) map[string]any {
 // genCmd generates each Backend: the one around the current folder, or
 // every one below it, or the ones named; each phase behind a spinner.
 func genCmd(args []string, specOnly bool) error {
+	fronts, args := splitFronts(args)
+	if len(fronts) > 0 {
+		err := genFronts(fronts)
+		if err != nil || len(args) == 0 {
+			return err
+		}
+	}
 	roots, err := backends(args)
 	if err != nil {
 		return err
@@ -819,24 +848,35 @@ func overrideFixes(ctx context.Context, roots []string) ([]edits.File, error) {
 // statusCmd reports what's left or wrong in each backend gen would run on:
 // read-only, grouped per backend, with the command that fixes each finding.
 func statusCmd(args []string, asJSON bool, app string) error {
-	roots, err := backends(args)
-	if err != nil {
-		return err
+	fronts, rest := splitFronts(args)
+	var roots []string
+	if len(fronts) == 0 || len(rest) > 0 {
+		var err error
+		roots, err = backends(rest)
+		if err != nil {
+			return err
+		}
+	}
+	cwd, _ := os.Getwd()
+	if len(args) == 0 && len(fronts) == 0 && app != "" && abs(app) == cwd {
+		fronts, _ = front.List(app)
 	}
 	ctx, stop := interruptible()
 	defer stop()
 	r := status.Check(ctx, roots, status.Options{App: app, TSVersion: tsVersion(), Database: true})
+	for _, f := range fronts {
+		r.Fronts = append(r.Fronts, f.Status())
+	}
 	if asJSON {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		return enc.Encode(r)
 	}
-	cwd, _ := os.Getwd()
 	if len(r.Tools) > 0 {
 		fmt.Println(prompt.Bold("tools"))
 		printFindings(r.Tools)
 	}
-	for _, b := range r.Backends {
+	for _, b := range slices.Concat(r.Backends, r.Fronts) {
 		fmt.Println(prompt.Bold(b.Name) + "  " + prompt.Dim(rel(cwd, b.Dir)))
 		if len(b.Findings) == 0 {
 			fmt.Println("  " + prompt.Green("✔") + " nothing left to do")
@@ -890,19 +930,32 @@ func contractCmd(args []string, against string) error {
 	return nil
 }
 
-// doctorCmd fails with what doctor.Check finds in each backend.
+// doctorCmd fails with what doctor.Check finds in each backend, and in the
+// front ends it is asked about: at the app root it only checks the backends,
+// so a CI that runs it there doesn't start failing on the front ends.
 func doctorCmd(args []string, asJSON bool) error {
-	roots, err := backends(args)
-	if err != nil {
-		return err
+	fronts, rest := splitFronts(args)
+	var targets []checked
+	for _, f := range fronts {
+		targets = append(targets, checked{f.Dir, filepath.Base(f.Dir), f.Doctor})
+	}
+	if len(fronts) == 0 || len(rest) > 0 {
+		roots, err := backends(rest)
+		if err != nil {
+			return err
+		}
+		for _, root := range roots {
+			targets = append(targets, checked{root, layout.Name(root), func() ([]doctor.Finding, error) { return doctor.Check(root) }})
+		}
 	}
 	cwd, _ := os.Getwd()
 	total := 0
 	report := map[string][]doctor.Finding{}
-	for _, root := range roots {
-		found, err := doctor.Check(root)
+	for _, t := range targets {
+		root := t.dir
+		found, err := t.check()
 		if err != nil {
-			return fmt.Errorf("%s: %w", layout.Name(root), err)
+			return fmt.Errorf("%s: %w", t.name, err)
 		}
 		total += len(found)
 		report[rel(cwd, root)] = append([]doctor.Finding{}, found...)
@@ -910,10 +963,10 @@ func doctorCmd(args []string, asJSON bool) error {
 			continue
 		}
 		if len(found) == 0 {
-			fmt.Println(prompt.Green("✔") + " " + layout.Name(root))
+			fmt.Println(prompt.Green("✔") + " " + t.name)
 			continue
 		}
-		fmt.Println(prompt.Red("✖") + " " + prompt.Bold(layout.Name(root)))
+		fmt.Println(prompt.Red("✖") + " " + prompt.Bold(t.name))
 		for _, f := range found {
 			f.File = filepath.ToSlash(rel(cwd, filepath.Join(root, f.File)))
 			fmt.Println("  " + f.String() + prompt.Dim(" → "+f.Fix))
@@ -931,6 +984,12 @@ func doctorCmd(args []string, asJSON bool) error {
 		return fmt.Errorf("%d to fix (ts help doctor)", total)
 	}
 	return nil
+}
+
+// checked is something doctorCmd checks.
+type checked struct {
+	dir, name string
+	check     func() ([]doctor.Finding, error)
 }
 
 // logCmd prints the latest run's log in this project (or the last n), or

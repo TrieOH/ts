@@ -85,11 +85,11 @@ func Run(root string) ([]Result, error) {
 				return nil, err
 			}
 		}
-		missing, err := missingTexts(f.dir, ops)
+		use, err := useOf(f.dir, ops)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, Result{Dir: f.dir, MissingTexts: missing})
+		out = append(out, Result{Dir: f.dir, MissingTexts: use.MissingTexts})
 	}
 	return out, nil
 }
