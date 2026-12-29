@@ -19,6 +19,7 @@ import (
 
 	"golang.org/x/mod/modfile"
 
+	"github.com/TrieOH/ts/internal/frontgen"
 	"github.com/TrieOH/ts/internal/gluegen"
 	"github.com/TrieOH/ts/internal/jobgen"
 	"github.com/TrieOH/ts/internal/layout"
@@ -57,6 +58,16 @@ func Spec(root string) error {
 	err := problemgen.Run(at(layout.SpecFile), at(layout.BundleFile), at(layout.ProblemsGoFile))
 	if err != nil {
 		return fmt.Errorf("problemgen: %w", err)
+	}
+	return nil
+}
+
+// Fronts writes the queries of the Backend at root into the front ends that
+// use it, from the spec that Spec bundled.
+func Fronts(root string) error {
+	_, err := frontgen.Run(root)
+	if err != nil {
+		return fmt.Errorf("frontgen: %w", err)
 	}
 	return nil
 }
@@ -201,6 +212,10 @@ func Prepare(ctx context.Context, root string) error {
 		}
 	}
 	err = Step("problemgen", func() error { return Spec(root) })
+	if err != nil {
+		return err
+	}
+	err = Step("frontgen", func() error { return Fronts(root) })
 	if err != nil {
 		return err
 	}
