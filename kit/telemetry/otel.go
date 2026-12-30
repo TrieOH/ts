@@ -58,6 +58,8 @@ func (s Signal) Enabled() bool {
 //   - metrics: the global meter provider (request, pool, runtime and
 //     process metrics, plus anything else recorded on it).
 //   - logs: telemetry.Log() is teed into OTLP; stdout logging stays.
+//   - profiles: CPU and memory, sent to PYROSCOPE_SERVER_ADDRESS and not over
+//     OTLP.
 func Start(ctx context.Context, appName string) (func(context.Context) error, error) {
 	serviceName = appName
 	otel.SetTextMapPropagator(propagation.TraceContext{})
@@ -95,7 +97,11 @@ func Start(ctx context.Context, appName string) (func(context.Context) error, er
 			sdktrace.WithBatcher(exporter),
 			sdktrace.WithResource(res),
 		)
-		otel.SetTracerProvider(tp)
+		if ProfilesEnabled() {
+			otel.SetTracerProvider(profiledSpans(tp))
+		} else {
+			otel.SetTracerProvider(tp)
+		}
 		shutdowns = append(shutdowns, tp.Shutdown)
 	}
 
@@ -104,7 +110,7 @@ func Start(ctx context.Context, appName string) (func(context.Context) error, er
 		if err != nil {
 			return fail(fmt.Errorf("metric exporter: %w", err))
 		}
-		reader := sdkmetric.NewPeriodicReader(exporter)
+		reader := sdkmetric.NewPeriodicReader(exporter, sdkmetric.WithProducer(schedWait{start: processStart}))
 		mres, err := metricsResource(res)
 		if err != nil {
 			return fail(fmt.Errorf("metric resource: %w", err))
@@ -128,8 +134,17 @@ func Start(ctx context.Context, appName string) (func(context.Context) error, er
 		shutdowns = append(shutdowns, lp.Shutdown)
 	}
 
+	if ProfilesEnabled() {
+		stop, err := startProfiles(res)
+		if err != nil {
+			return fail(fmt.Errorf("profiler: %w", err))
+		}
+		shutdowns = append(shutdowns, stop)
+	}
+
 	Log().InfoContext(ctx, appName+" telemetry",
-		slog.Bool("traces", Traces.Enabled()), slog.Bool("metrics", Metrics.Enabled()), slog.Bool("logs", Logs.Enabled()))
+		slog.Bool("traces", Traces.Enabled()), slog.Bool("metrics", Metrics.Enabled()), slog.Bool("logs", Logs.Enabled()),
+		slog.Bool("profiles", ProfilesEnabled()))
 	return shutdown, nil
 }
 

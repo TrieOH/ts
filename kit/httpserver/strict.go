@@ -86,7 +86,8 @@ func AuthDispatch(chains map[string][]func(http.Handler) http.Handler) StrictMid
 }
 
 // TraceMiddleware returns a strict middleware that runs each operation
-// inside one span named after its operationID, recording a returned error
+// inside one span named after its operationID, its CPU samples marked with
+// it too, recording a returned error
 // on it. Only an error answered with a 5xx marks the span as failed: a 4xx
 // is the caller's mistake, not the service's (ADR-0016). It is the
 // outermost strict middleware, so validation and auth show up inside the
@@ -97,7 +98,11 @@ func TraceMiddleware() StrictMiddlewareFunc {
 		return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 			ctx, span := telemetry.StartSpan(ctx, operationID)
 			defer span.End()
-			resp, err := f(ctx, w, r.WithContext(ctx), request)
+			var resp any
+			var err error
+			telemetry.Profiled(ctx, operationID, func(ctx context.Context) {
+				resp, err = f(ctx, w, r.WithContext(ctx), request)
+			})
 			if err != nil {
 				span.RecordError(err)
 				if errorStatus(err) >= http.StatusInternalServerError {

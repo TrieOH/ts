@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -236,6 +237,24 @@ func TestAuthenticatorsPrimitives(t *testing.T) {
 				t.Fatalf("got (%d, %q), want (%d, %q)", rec.Code, who, tc.status, tc.who)
 			}
 		})
+	}
+}
+
+// TestAnswerSizeIsWhatWasWritten: every write of an answer adds to its size.
+func TestAnswerSizeIsWhatWasWritten(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	c, err := newCollectors(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := metrics(c, nil)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(make([]byte, 1000))
+		_, _ = io.Copy(w, strings.NewReader("four"))
+	}))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+	sizes := collectMetrics(t, reader)["http_response_size_bytes"].Data.(metricdata.Histogram[int64]).DataPoints
+	if len(sizes) != 1 || sizes[0].Count != 1 || sizes[0].Sum != 1004 {
+		t.Errorf("sizes = %+v, want one answer of 1004 bytes", sizes)
 	}
 }
 

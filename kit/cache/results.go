@@ -65,8 +65,11 @@ func Read[T any](ctx context.Context, r *Results, key string, keep time.Duration
 	if r == nil || key == "" || commit.Waiting(ctx) {
 		return load(ctx)
 	}
+	loaded := false
+	defer func() { countRead(ctx, key, loaded) }()
 	for range 3 {
 		got, err := r.entries.Get(ctx, key, otter.LoaderFunc[string, result](func(ctx context.Context, _ string) (result, error) {
+			loaded = true
 			seen := forgotten.now()
 			v, err := load(ctx)
 			return result{value: v, about: about, keep: keep, seen: seen}, err
@@ -81,6 +84,7 @@ func Read[T any](ctx context.Context, r *Results, key string, keep time.Duration
 		// It changed after this was read, or while it was being read.
 		r.entries.Invalidate(key)
 	}
+	loaded = true
 	return load(ctx)
 }
 

@@ -136,18 +136,25 @@ func hasPrefix(path string, prefixes []string) bool {
 	return false
 }
 
-// statusWriter records the response status. It forwards Hijack (the SSE
+// statusWriter records the response status and the size of its body. It forwards Hijack (the SSE
 // streams and websockets) and Unwrap, so http.ResponseController reaches
 // the real writer to flush.
 type statusWriter struct {
 	http.ResponseWriter
 
 	status int
+	size   int64
 }
 
 func (w *statusWriter) WriteHeader(code int) {
 	w.status = code
 	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Write(b []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(b)
+	w.size += int64(n)
+	return n, err
 }
 
 func (w *statusWriter) Flush() {
@@ -183,9 +190,14 @@ func logs(logger *slog.Logger, skip []string) func(http.Handler) http.Handler {
 	}
 }
 
+// sizeBuckets are few on purpose: each route has its own series, in every run
+// of a process.
+var sizeBuckets = []float64{1 << 10, 10 << 10, 100 << 10, 1 << 20}
+
 type httpCollectors struct {
 	requests metric.Int64Counter
 	duration metric.Float64Histogram
+	size     metric.Int64Histogram
 	problems metric.Int64Counter
 }
 
@@ -204,17 +216,23 @@ func newCollectors(meter metric.Meter) (*httpCollectors, error) {
 	if err != nil {
 		return nil, err
 	}
+	size, err := meter.Int64Histogram("http_response_size_bytes",
+		metric.WithDescription("Histogram of response body sizes, before compression."),
+		metric.WithExplicitBucketBoundaries(sizeBuckets...))
+	if err != nil {
+		return nil, err
+	}
 	problems, err := meter.Int64Counter("http_problems_total",
 		metric.WithDescription("Problem answers by operation, problem type slug and status."))
 	if err != nil {
 		return nil, err
 	}
-	return &httpCollectors{requests: requests, duration: duration, problems: problems}, nil
+	return &httpCollectors{requests: requests, duration: duration, size: size, problems: problems}, nil
 }
 
-// metrics counts and times requests per route outside skip. The status
+// metrics counts, times and sizes requests per route outside skip. The status
 // label is the status text ("OK"), as dashboards already expect. Realtime
-// streams are counted but not timed (see realtime).
+// streams are only counted (see realtime).
 func metrics(c *httpCollectors, skip []string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -232,8 +250,9 @@ func metrics(c *httpCollectors, skip []string) func(http.Handler) http.Handler {
 				attribute.String("status", http.StatusText(ww.status)),
 			))
 			if !realtime(r) {
-				c.duration.Record(r.Context(), time.Since(start).Seconds(),
-					metric.WithAttributes(attribute.String("route", route)))
+				byRoute := metric.WithAttributes(attribute.String("route", route))
+				c.duration.Record(r.Context(), time.Since(start).Seconds(), byRoute)
+				c.size.Record(r.Context(), ww.size, byRoute)
 			}
 		})
 	}

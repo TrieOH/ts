@@ -164,7 +164,11 @@ func TestEnqueueDoesNotRetryA4xx(t *testing.T) {
 
 func TestEnqueueAfterSendsTheDelay(t *testing.T) {
 	headers := make(chan string, 2)
+	ready := make(chan time.Time, 2)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var env jobs.Envelope
+		_ = json.NewDecoder(r.Body).Decode(&env)
+		ready <- env.Ready
 		headers <- r.Header.Get(httpjobs.DelayHeader)
 		w.WriteHeader(http.StatusAccepted)
 	}))
@@ -174,12 +178,16 @@ func TestEnqueueAfterSendsTheDelay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	before := time.Now()
 	err = e.EnqueueAfter(context.Background(), work{}, 1500*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := <-headers; got != "2" {
 		t.Fatalf("delay header = %q, want 2 (rounded up)", got)
+	}
+	if at := <-ready; at.Before(before.Add(2*time.Second)) || at.After(time.Now().Add(2*time.Second)) {
+		t.Fatalf("ready at %v, want 2 s after it was queued", at)
 	}
 	err = e.Enqueue(context.Background(), work{})
 	if err != nil {
