@@ -91,7 +91,12 @@ func (e *Enqueuer) EnqueueAfter(ctx context.Context, job jobs.Job, delay time.Du
 	if delay > jobs.MaxDelay {
 		return jobs.ErrDelayTooLong
 	}
-	return e.post(ctx, job, delay)
+	return e.post(ctx, job, wholeSeconds(delay))
+}
+
+// wholeSeconds rounds d up to whole seconds, what the headers carry.
+func wholeSeconds(d time.Duration) time.Duration {
+	return (d + time.Second - 1).Truncate(time.Second)
 }
 
 func (e *Enqueuer) post(ctx context.Context, job jobs.Job, delay time.Duration) error {
@@ -99,6 +104,7 @@ func (e *Enqueuer) post(ctx context.Context, job jobs.Job, delay time.Duration) 
 	if err != nil {
 		return err
 	}
+	env.Ready = env.Ready.Add(delay)
 	body, err := json.Marshal(env)
 	if err != nil {
 		return fmt.Errorf("httpjobs: encode envelope: %w", err)
@@ -128,7 +134,7 @@ func (e *Enqueuer) send(ctx context.Context, body []byte, delay time.Duration) (
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if delay > 0 {
-		req.Header.Set(DelayHeader, strconv.FormatInt(int64((delay+time.Second-1)/time.Second), 10))
+		req.Header.Set(DelayHeader, strconv.FormatInt(int64(delay/time.Second), 10))
 	}
 	resp, err := e.client.Do(req)
 	if err != nil {
@@ -183,7 +189,7 @@ func Handler(registry *jobs.Registry, secret string) http.Handler {
 		})
 		out := Outcome{Outcome: res.Outcome}
 		if res.Outcome == jobs.Retry {
-			out.RetryAfterSeconds = int64((res.After + time.Second - 1) / time.Second)
+			out.RetryAfterSeconds = int64(wholeSeconds(res.After) / time.Second)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(out)

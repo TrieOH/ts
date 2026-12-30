@@ -43,7 +43,10 @@ func poolInstruments(meter metric.Meter) error {
 	constructing := gauge("pgx_pool_constructing_conns", "Connections currently being constructed.")
 	emptyAcq := counter("pgx_pool_empty_acquires_total", "Total acquires that had to wait because the pool was empty.")
 	canceledAcq := counter("pgx_pool_canceled_acquires_total", "Total acquires canceled while waiting for a connection.")
-	err := errors.Join(errs...)
+	waitTime, err := meter.Float64ObservableCounter("pgx_pool_wait_seconds_total",
+		metric.WithDescription("Total time acquires waited because no connection was free, opening a new one included."))
+	errs = append(errs, err)
+	err = errors.Join(errs...)
 	if err != nil {
 		return err
 	}
@@ -64,8 +67,9 @@ func poolInstruments(meter metric.Meter) error {
 		o.ObserveInt64(constructing, int64(st.ConstructingConns()))
 		o.ObserveInt64(emptyAcq, st.EmptyAcquireCount())
 		o.ObserveInt64(canceledAcq, st.CanceledAcquireCount())
+		o.ObserveFloat64(waitTime, st.EmptyAcquireWaitTime().Seconds())
 		return nil
-	}, acquired, idle, total, maxConns, constructing, emptyAcq, canceledAcq)
+	}, acquired, idle, total, maxConns, constructing, emptyAcq, canceledAcq, waitTime)
 	return err
 }
 

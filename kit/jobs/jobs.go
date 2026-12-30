@@ -90,6 +90,10 @@ type Envelope struct {
 	// Scheduled marks a job the clock started, for a carrier that acts on what
 	// people do and not on that.
 	Scheduled bool `json:"scheduled,omitempty"`
+	// Ready is when the job was free to run: when it was queued, plus the
+	// delay it was queued with. What it waits after that is the queue's doing
+	// (job_wait_seconds). Zero for a job a scheduler fired.
+	Ready time.Time `json:"ready,omitzero"`
 }
 
 // traceFormat is the wire format of Envelope.Trace. It's fixed here rather
@@ -97,13 +101,13 @@ type Envelope struct {
 // processes.
 var traceFormat = propagation.TraceContext{}
 
-// Encode wraps a Job in its Envelope, with the trace ctx is in.
+// Encode wraps a Job in its Envelope, ready now, with the trace ctx is in.
 func Encode(ctx context.Context, job Job) (Envelope, error) {
 	args, err := json.Marshal(job)
 	if err != nil {
 		return Envelope{}, fmt.Errorf("encode job %s: %w", job.Kind(), err)
 	}
-	env := Envelope{Kind: job.Kind(), Args: args}
+	env := Envelope{Kind: job.Kind(), Args: args, Ready: time.Now().UTC()}
 	_, env.Scheduled = job.(scheduled)
 	carrier := propagation.MapCarrier{}
 	traceFormat.Inject(ctx, carrier)
@@ -237,7 +241,8 @@ func (r *Registry) trace(ctx context.Context, env Envelope, what string, work ha
 	ctx, span := telemetry.StartSpan(ctx, "job "+what, opts...)
 	defer span.End()
 	span.SetAttributes(attribute.String("job.kind", env.Kind))
-	err := work(ctx, env.Args)
+	var err error
+	telemetry.Profiled(ctx, "job "+what, func(ctx context.Context) { err = work(ctx, env.Args) })
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())

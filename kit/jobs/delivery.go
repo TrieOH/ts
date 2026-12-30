@@ -94,6 +94,7 @@ func IsPermanent(err error) bool {
 // backoff, and once the attempts are spent (or the carrier delivers it
 // dead) the kind's give-up and a drop.
 func (r *Registry) Handle(ctx context.Context, d Delivery) Result {
+	r.recordWait(ctx, d, time.Now())
 	attempt := max(d.Attempt, 1)
 	if d.Dead {
 		return r.giveUp(ctx, d.Envelope, attempt, nil)
