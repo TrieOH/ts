@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"slices"
+	"uuid"
 
 	"go.opentelemetry.io/contrib/bridges/otelslog"
 	"go.opentelemetry.io/otel"
@@ -104,7 +105,11 @@ func Start(ctx context.Context, appName string) (func(context.Context) error, er
 			return fail(fmt.Errorf("metric exporter: %w", err))
 		}
 		reader := sdkmetric.NewPeriodicReader(exporter)
-		mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader), sdkmetric.WithResource(res), sdkmetric.WithView(secondsHistograms))
+		mres, err := metricsResource(res)
+		if err != nil {
+			return fail(fmt.Errorf("metric resource: %w", err))
+		}
+		mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader), sdkmetric.WithResource(mres), sdkmetric.WithView(secondsHistograms))
 		otel.SetMeterProvider(mp)
 		shutdowns = append(shutdowns, mp.Shutdown)
 		err = runtimeInstruments(mp.Meter("lib/telemetry"))
@@ -126,6 +131,15 @@ func Start(ctx context.Context, appName string) (func(context.Context) error, er
 	Log().InfoContext(ctx, appName+" telemetry",
 		slog.Bool("traces", Traces.Enabled()), slog.Bool("metrics", Metrics.Enabled()), slog.Bool("logs", Logs.Enabled()))
 	return shutdown, nil
+}
+
+// metricsResource is res plus an ID for this run of the process, unless
+// OTEL_RESOURCE_ATTRIBUTES already gave one. Counters start again from zero in
+// every run, and without the ID two runs close together look like one counter,
+// so requests go missing. A service's total is the last count of each run,
+// added up. Only metrics need it: traces and logs aren't counters.
+func metricsResource(res *resource.Resource) (*resource.Resource, error) {
+	return resource.Merge(resource.NewSchemaless(semconv.ServiceInstanceID(uuid.New().String())), res)
 }
 
 // teeLogs makes telemetry.Log() write to h as well as stdout.
