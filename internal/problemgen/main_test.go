@@ -814,6 +814,49 @@ x-shared-errors:
 	}
 }
 
+// A constraint that data can violate needs a problem: the answer would be a
+// 500. Foreign keys and primary keys don't.
+func TestCheckConstraintsRefusesOneWithNoProblem(t *testing.T) {
+	own := strings.Replace(namedProblems, "        error: ErrAddSelf\n", "        error: ErrAddSelf\n        constraints: [uniq_member]\n", 1)
+	specPath := fixture(t, own, "openapi: 3.1.0\npaths: {}\n")
+	migrations := filepath.Join(filepath.Dir(specPath), "db", "migrations")
+	err := os.MkdirAll(migrations, 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(sql string) {
+		t.Helper()
+		err := os.WriteFile(filepath.Join(migrations, "001_members.sql"), []byte("-- +goose Up\n"+sql), 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write("CREATE TABLE members (id UUID PRIMARY KEY, org UUID REFERENCES orgs (id), CONSTRAINT uniq_member UNIQUE (org));")
+	err = CheckConstraints(specPath)
+	if err != nil {
+		t.Fatalf("every constraint has its problem: %v", err)
+	}
+
+	write("CREATE TABLE members (org UUID, age INT CHECK (age > 0), CONSTRAINT uniq_member UNIQUE (org), CONSTRAINT adult CHECK (age > 17));")
+	err = CheckConstraints(specPath)
+	if err == nil {
+		t.Fatal("two constraints with no problem passed")
+	}
+	for _, want := range []string{
+		"adult (check on members, 001_members.sql)\n",
+		"members_age_check (check on members, 001_members.sql): Postgres chose this name",
+		"ts add problem <slug> --constraint <name>",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error lacks %q:\n%v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "uniq_member") {
+		t.Errorf("uniq_member has a problem:\n%v", err)
+	}
+}
+
 func TestConstraintsRejects(t *testing.T) {
 	cases := map[string]struct{ own, want string }{
 		"declared twice": {

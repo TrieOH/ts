@@ -69,7 +69,10 @@ DROP TABLE IF EXISTS capabilities CASCADE;
 -- +goose Down
 `)
 
-	unmapped := unmappedConstraints(root)
+	unmapped, err := unmappedConstraints(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !slices.Equal(unmapped, []string{"items_kept_unique"}) {
 		t.Fatalf("unmappedConstraints = %v, want [items_kept_unique]", unmapped)
 	}

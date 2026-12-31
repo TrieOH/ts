@@ -383,6 +383,10 @@ type Todo struct {
 	// Routes with their queries: ts says they answer 501 until written.
 	wants("ts add route", ts(backend, "add", "route", "todos", "GET", "/todos", "--response", "Todo", "--list", "--add-query", "-y"), "GET /todos answers 501 Not Implemented until you write it")
 	ts(backend, "add", "route", "todos", "POST", "/todos", "--body", "Todo", "--response", "Todo", "--status", "201", "--add-query", "-y")
+	wants("ts gen with a constraint no problem lists", tsFails(backend, "gen"), "todos_title_unique (unique on todos, 001_create_todos.sql)")
+	wants("ts status", ts(backend, "status"), "todos_title_unique has no problem")
+	ts(backend, "add", "problem", "todo-title-taken", "--feature", "todos", "--status", "409", "--constraint", "todos_title_unique",
+		"--detail", "a todo with this title already exists; choose another", "-y")
 	wants("ts gen", ts(backend, "gen"), "2 operations still answer 501")
 	write(t, at("db/queries/todos.sql"), strings.Replace(read(t, at("db/queries/todos.sql")), "INSERT INTO todos DEFAULT VALUES", "INSERT INTO todos (title) VALUES (@title)", 1))
 
@@ -399,9 +403,9 @@ type Todo struct {
 		t.Error("ts clean left a stub marker")
 	}
 
-	// What's left: the unmapped constraint and the .env.
+	// What's left: the .env.
 	status := ts(backend, "status")
-	wants("ts status", status, "todos_title_unique has no problem", ".env is missing")
+	wants("ts status", status, ".env is missing")
 	if strings.Contains(status, "answers 501") {
 		t.Errorf("ts status still lists a stub:\n%s", status)
 	}

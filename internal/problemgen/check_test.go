@@ -7,11 +7,8 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"sort"
-	"strings"
 	"testing"
 
 	"golang.org/x/tools/go/callgraph/cha"
@@ -187,65 +184,6 @@ func TestAnswer(t *testing.T) {
 		if got := answer(rules, c.alt); !slices.Equal(got, c.want) {
 			t.Errorf("answer(%v) = %v, want %v", c.alt, got, c.want)
 		}
-	}
-}
-
-func TestReadSchema(t *testing.T) {
-	dir := t.TempDir()
-	write := func(name, sql string) {
-		err := os.WriteFile(filepath.Join(dir, name), []byte(sql), 0o600)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("001_events.sql", `-- +goose Up
-CREATE TABLE events (
-    id UUID PRIMARY KEY,
-    slug TEXT NOT NULL,
-    token TEXT UNIQUE,
-    status TEXT NOT NULL,
-    CONSTRAINT chk_status CHECK (status IN ('draft',
-        'active'))
-);
-CREATE UNIQUE INDEX idx_events_slug ON events (slug) WHERE deleted_at IS NULL;
--- +goose Down
-DROP TABLE events;
-`)
-	write("002_members.sql", `-- +goose Up
-CREATE TABLE members (
-    event_id UUID NOT NULL REFERENCES events(id),
-    actor_id UUID NOT NULL,
-    UNIQUE (event_id, actor_id)
-);
-ALTER TABLE members ADD CONSTRAINT fk_actor FOREIGN KEY (actor_id) REFERENCES actors(id);
-ALTER INDEX idx_events_slug RENAME TO idx_events_slug_unique;
-`)
-	schema, err := readSchema(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]string{
-		"chk_status":                    "events",
-		"events_token_key":              "events",
-		"idx_events_slug_unique":        "events",
-		"members_event_id_fkey":         "members",
-		"members_event_id_actor_id_key": "members",
-		"fk_actor":                      "members",
-	}
-	for name, table := range want {
-		c, ok := schema[name]
-		if !ok || c.table != table {
-			t.Errorf("%s = %+v, want on %s", name, c, table)
-		}
-	}
-	if _, ok := schema["idx_events_slug"]; ok {
-		t.Error("a renamed index keeps its old name")
-	}
-	if got := schema["members_event_id_fkey"].references; !slices.Equal(got, []string{"events"}) {
-		t.Errorf("members_event_id_fkey references %v, want events", got)
-	}
-	if !strings.Contains(schema["chk_status"].text, "active") {
-		t.Errorf("chk_status text = %q, want the whole check", schema["chk_status"].text)
 	}
 }
 

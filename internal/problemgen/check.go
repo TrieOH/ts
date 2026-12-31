@@ -4,11 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"go/types"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/TrieOH/ts/internal/layout"
+	"github.com/TrieOH/ts/internal/schema"
 	"github.com/TrieOH/ts/kit/openapispec"
 
 	"golang.org/x/tools/go/callgraph/cha"
@@ -38,6 +40,43 @@ func check(specPath string) error {
 		return fmt.Errorf("x-problems and the code disagree:\n  %s\nts gen --fix proposes the fix (it shows the diff first)", strings.Join(problems, "\n  "))
 	}
 	return nil
+}
+
+// CheckConstraints refuses a constraint of the migrations that data can violate
+// and no problem lists: the answer would be a 500. Only ts gen runs it. What
+// adds to a backend mustn't, since it undoes its work when a check fails, and a
+// new constraint has no problem yet.
+func CheckConstraints(specPath string) error {
+	b, err := load(specPath)
+	if err != nil {
+		return err
+	}
+	if !b.problemsOn {
+		return nil
+	}
+	all, err := schema.Read(filepath.Join(filepath.Dir(specPath), layout.MigrationsDir))
+	if err != nil {
+		return err
+	}
+	for _, c := range b.constraints {
+		delete(all, c.Name)
+	}
+	var missing []string
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		c := all[name]
+		if !c.NeedsError() {
+			continue
+		}
+		line := fmt.Sprintf("%s (%s on %s, %s)", name, c.Kind, c.Table, c.File)
+		if c.Unnamed {
+			line += ": Postgres chose this name, the migration gives none"
+		}
+		missing = append(missing, line)
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return fmt.Errorf("no problem lists these constraints, so violating one answers 500:\n  %s\nts add problem <slug> --constraint <name> gives one its error", strings.Join(missing, "\n  "))
 }
 
 // Mismatch is where one operation's x-problems and its handler disagree:

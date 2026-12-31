@@ -1,13 +1,11 @@
 package problemgen
 
 import (
-	"errors"
 	"fmt"
 	"go/ast"
 	"go/constant"
 	"go/token"
 	"go/types"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -19,6 +17,7 @@ import (
 
 	"github.com/TrieOH/ts/internal/layout"
 	"github.com/TrieOH/ts/internal/queries"
+	"github.com/TrieOH/ts/internal/schema"
 )
 
 // dbModel is what a Backend's database can answer, read from its code and
@@ -152,21 +151,21 @@ func newDBModel(module, dir string, pkgs []*packages.Package, prog *ssa.Program)
 	}
 
 	registry := registeredConstraints(problemsPkg)
-	schema, err := readSchema(filepath.Join(dir, "db", "migrations"))
+	constraints, err := schema.Read(filepath.Join(dir, layout.MigrationsDir))
 	if err != nil {
 		return nil, err
 	}
 	for name, named := range registry {
-		c, ok := schema[name]
+		c, ok := constraints[name]
 		if !ok {
 			return nil, fmt.Errorf("the spec declares constraint %s, which no migration declares", name)
 		}
-		g := guard{name: name, named: named, words: words(c.text), only: partialPredicate(c.text)}
-		m.guards[c.table] = append(m.guards[c.table], g)
-		for _, ref := range c.references {
+		g := guard{name: name, named: named, words: words(c.Text), only: partialPredicate(c.Text)}
+		m.guards[c.Table] = append(m.guards[c.Table], g)
+		if c.References != "" {
 			// Deleting a row another table still references violates
 			// that table's foreign key.
-			m.guards["-"+ref] = append(m.guards["-"+ref], g)
+			m.guards["-"+c.References] = append(m.guards["-"+c.References], g)
 		}
 	}
 	m.readNotFound(prog)
@@ -282,12 +281,6 @@ func errVar(info *types.Info, e ast.Expr) *types.Var {
 	return v
 }
 
-type constraintDecl struct {
-	table      string
-	references []string
-	text       string // its definition
-}
-
 // words are the lowercase identifiers of a definition: the columns it
 // reads, among keywords that name none.
 func words(text string) map[string]bool {
@@ -337,117 +330,6 @@ func (m *dbModel) violations(q query, renamed map[string]string) []string {
 		}
 	}
 	return out
-}
-
-var (
-	createTable   = regexp.MustCompile(`(?is)^CREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:public\.)?(\w+)\s*\((.*)\)`)
-	alterTable    = regexp.MustCompile(`(?is)^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?:public\.)?(\w+)\s+(.*)`)
-	createIndex   = regexp.MustCompile(`(?is)^CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s+ON\s+(?:ONLY\s+)?(?:public\.)?(\w+)(.*)`)
-	constraintDef = regexp.MustCompile(`(?i)\bCONSTRAINT\s+(\w+)`)
-	references    = regexp.MustCompile(`(?i)\bREFERENCES\s+(?:public\.)?(\w+)`)
-	renameCons    = regexp.MustCompile(`(?i)\bRENAME\s+CONSTRAINT\s+(\w+)\s+TO\s+(\w+)`)
-	alterIndex    = regexp.MustCompile(`(?is)^ALTER\s+INDEX\s+(?:IF\s+EXISTS\s+)?(\w+)\s+RENAME\s+TO\s+(\w+)`)
-	dropCons      = regexp.MustCompile(`(?i)\bDROP\s+CONSTRAINT\s+(?:IF\s+EXISTS\s+)?(\w+)`)
-	dropIndex     = regexp.MustCompile(`(?is)^DROP\s+INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+EXISTS\s+)?(\w+)`)
-	lineComment   = regexp.MustCompile(`--[^\n]*`)
-)
-
-// readSchema reads the named constraints and indexes the migrations leave,
-// in order: what each guards and, for a foreign key, what it references.
-func readSchema(dir string) (map[string]constraintDecl, error) {
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return map[string]constraintDecl{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	names := make([]string, 0, len(entries))
-	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".sql") {
-			names = append(names, e.Name())
-		}
-	}
-	slices.Sort(names)
-	out := map[string]constraintDecl{}
-	for _, name := range names {
-		raw, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // the backend's own migrations
-		if err != nil {
-			return nil, err
-		}
-		up, _, _ := strings.Cut(string(raw), "-- +goose Down")
-		up = dropFunctionBodies(lineComment.ReplaceAllString(up, ""))
-		for stmt := range strings.SplitSeq(up, ";") {
-			readStatement(strings.TrimSpace(stmt), out)
-		}
-	}
-	return out, nil
-}
-
-// dropFunctionBodies blanks $$-quoted bodies, whose semicolons aren't
-// statement ends.
-func dropFunctionBodies(sql string) string {
-	parts := strings.Split(sql, "$$")
-	for i := 1; i < len(parts); i += 2 {
-		parts[i] = ""
-	}
-	return strings.Join(parts, "$$")
-}
-
-func readStatement(stmt string, out map[string]constraintDecl) {
-	if m := createTable.FindStringSubmatch(stmt); m != nil {
-		table := strings.ToLower(m[1])
-		addConstraints(table, m[2], out)
-		addDefaultNamed(table, m[2], out)
-		return
-	}
-	if m := createIndex.FindStringSubmatch(stmt); m != nil {
-		out[m[1]] = constraintDecl{table: strings.ToLower(m[2]), text: m[3]}
-		return
-	}
-	if m := alterIndex.FindStringSubmatch(stmt); m != nil {
-		if c, ok := out[m[1]]; ok {
-			delete(out, m[1])
-			out[m[2]] = c
-		}
-		return
-	}
-	if m := dropIndex.FindStringSubmatch(stmt); m != nil {
-		delete(out, m[1])
-		return
-	}
-	if m := alterTable.FindStringSubmatch(stmt); m != nil {
-		rest := m[2]
-		for _, r := range renameCons.FindAllStringSubmatch(rest, -1) {
-			if c, ok := out[r[1]]; ok {
-				delete(out, r[1])
-				out[r[2]] = c
-			}
-		}
-		for _, d := range dropCons.FindAllStringSubmatch(rest, -1) {
-			delete(out, d[1])
-		}
-		addConstraints(strings.ToLower(m[1]), rest, out)
-	}
-}
-
-// addConstraints records every CONSTRAINT name in body as guarding table,
-// with the tables its own text references.
-func addConstraints(table, body string, out map[string]constraintDecl) {
-	locs := constraintDef.FindAllStringSubmatchIndex(body, -1)
-	for i, loc := range locs {
-		end := len(body)
-		if i+1 < len(locs) {
-			end = locs[i+1][0]
-		}
-		text := body[loc[1]:end]
-		text = clause(text)
-		c := constraintDecl{table: table, text: text}
-		for _, r := range references.FindAllStringSubmatch(text, -1) {
-			c.references = append(c.references, strings.ToLower(r[1]))
-		}
-		out[body[loc[2]:loc[3]]] = c
-	}
 }
 
 // readNotFound finds every repo's default not-found error: a
@@ -653,79 +535,4 @@ func (m *dbModel) through(fn *ssa.Function, h ssa.Value, a alt) errValue {
 		}
 	}
 	return m.handle(a, m.defaults(h))
-}
-
-// clause is text up to the comma that ends its column or constraint: the
-// first one outside parentheses.
-func clause(text string) string {
-	depth := 0
-	for i, r := range text {
-		switch r {
-		case '(':
-			depth++
-		case ')':
-			depth--
-		case ',':
-			if depth == 0 {
-				return text[:i]
-			}
-		}
-	}
-	return text
-}
-
-var (
-	columnDef    = regexp.MustCompile(`^\s*"?(\w+)"?\s+\w`)
-	inlineCheck  = regexp.MustCompile(`(?i)\bCHECK\s*\(`)
-	inlineUniq   = regexp.MustCompile(`(?i)\bUNIQUE\b`)
-	tableUniq    = regexp.MustCompile(`(?is)^\s*UNIQUE\s*\(([^)]*)\)`)
-	tableKeyword = regexp.MustCompile(`(?i)^\s*(CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN|EXCLUDE)\b`)
-)
-
-// addDefaultNamed records the constraints Postgres names itself: a
-// column's inline UNIQUE (t_col_key), REFERENCES (t_col_fkey) and CHECK
-// (t_col_check), and a table's unnamed UNIQUE (a, b) (t_a_b_key).
-func addDefaultNamed(table, body string, out map[string]constraintDecl) {
-	for _, part := range topLevel(body) {
-		if m := tableUniq.FindStringSubmatch(part); m != nil {
-			var cols []string
-			for c := range strings.SplitSeq(m[1], ",") {
-				cols = append(cols, strings.ToLower(strings.Trim(strings.TrimSpace(c), `"`)))
-			}
-			out[table+"_"+strings.Join(cols, "_")+"_key"] = constraintDecl{table: table, text: part}
-			continue
-		}
-		if tableKeyword.MatchString(part) {
-			continue
-		}
-		m := columnDef.FindStringSubmatch(part)
-		if m == nil {
-			continue
-		}
-		col := strings.ToLower(m[1])
-		text := col + " " + part
-		if inlineUniq.MatchString(part) {
-			out[table+"_"+col+"_key"] = constraintDecl{table: table, text: text}
-		}
-		if inlineCheck.MatchString(part) {
-			out[table+"_"+col+"_check"] = constraintDecl{table: table, text: text}
-		}
-		if r := references.FindStringSubmatch(part); r != nil {
-			out[table+"_"+col+"_fkey"] = constraintDecl{table: table, text: text, references: []string{strings.ToLower(r[1])}}
-		}
-	}
-}
-
-// topLevel splits a table body at its top-level commas.
-func topLevel(body string) []string {
-	var parts []string
-	for body != "" {
-		c := clause(body)
-		parts = append(parts, c)
-		if len(c) >= len(body) {
-			break
-		}
-		body = body[len(c)+1:]
-	}
-	return parts
 }

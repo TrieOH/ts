@@ -61,6 +61,7 @@ import (
 	"strings"
 
 	"github.com/TrieOH/ts/internal/layout"
+	"github.com/TrieOH/ts/internal/schema"
 
 	"github.com/TrieOH/ts/kit/edgeroutes"
 )
@@ -224,9 +225,9 @@ func NamedErrors(root string) (map[string]bool, error) {
 // HasConstraint reports whether the migrations of the Backend at root leave
 // a constraint or index of each name.
 func HasConstraint(root string) (func(name string) bool, error) {
-	schema, err := readSchema(filepath.Join(root, layout.MigrationsDir))
+	constraints, err := schema.Read(filepath.Join(root, layout.MigrationsDir))
 	if err != nil {
 		return nil, err
 	}
-	return func(name string) bool { _, ok := schema[name]; return ok }, nil
+	return func(name string) bool { _, ok := constraints[name]; return ok }, nil
 }
