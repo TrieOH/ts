@@ -119,8 +119,6 @@ func AddFeature(root, name string) ([]string, error) {
 		filepath.Join("models", name+".go"):    "models.go.tmpl",
 	}
 	if db {
-		// An example of testing operations on a real Postgres.
-		files[filepath.Join(layout.FeatureTestsDir, name, "operations_test.go")] = "operations_test.go.tmpl"
 		files[filepath.Join(layout.QueriesDir, name+".sql")] = "queries.sql.tmpl"
 	}
 	for rel := range files {

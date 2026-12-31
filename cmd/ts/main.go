@@ -711,6 +711,11 @@ func genCmd(args []string, specOnly bool) error {
 			}
 		} else {
 			err = gen.Backend(ctx, root)
+			if err == nil {
+				err = gen.Step("constraints check", func() error {
+					return problemgen.CheckConstraints(filepath.Join(root, layout.SpecFile))
+				})
+			}
 		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)

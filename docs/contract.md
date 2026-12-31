@@ -16,7 +16,7 @@ There is no manifest. A backend is the folder that holds `api-spec.yml`; the too
 | `internal/features/<name>/handlers.go` | You, only for a handler the generator can't write: methods of a `Handlers` type, with `NewHandlers(ops *Operations) *Handlers`. A hand-written handler always wins. |
 | `internal/app/build.go` | You: the wiring, in plain Go. |
 | `internal/features/<name>/jobs.go` | You, or `ts add job`: the feature's jobs, as a `Jobs() jobs.List` of its `Operations`. |
-| `tests/features/<name>/` | You: the feature's tests that need a database. `ts add feature` writes the first one. A unit test stays next to the code. |
+| `tests/features/<name>/` | You: the feature's tests that need a database. `ts` writes none. A unit test stays next to the code. |
 | `internal/jobs` | You: the jobs that involve several features. |
 | `gen/jobs` | Generated (jobgen): `Queue`, with a typed call for each job. |
 | `gen/server` | Generated (gluegen, strictmount): the handlers that only translate between the request and the operation, the `Server` that embeds every feature's, and `New`, one parameter per feature, so a feature left out of `Build` is a compile error. |
@@ -59,6 +59,7 @@ Each query in `db/queries` becomes a method of `db.DB`, a concrete type that an 
 - It fails with a named error: the one of `-- @not_found` when no row matches, and the one of the violated constraint (its problem's `constraints`, or `-- @conflict constraint=ErrX`).
 - A table's whole row comes back as the model of the same name, `-- @returns` names another one.
 - `ts gen` refuses an annotation that names an error no problem declares, or a constraint no migration does.
+- It also refuses a `UNIQUE`, `CHECK` or `EXCLUDE` in the migrations that no problem lists in its `constraints`, because violating one would answer 500. `ts status` lists foreign keys with a name too.
 
 An interface is for what is outside the backend, and lives next to the code that calls it.
 

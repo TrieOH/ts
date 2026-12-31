@@ -25,6 +25,7 @@ import (
 
 	"github.com/TrieOH/ts/internal/gluegen"
 	"github.com/TrieOH/ts/internal/layout"
+	"github.com/TrieOH/ts/internal/schema"
 )
 
 // Finding is one thing to look at.
@@ -123,7 +124,11 @@ func dbFindings(ctx context.Context, root string, o Options, b *Backend) {
 		add("queries", q+" is never called", "call it from an operation, or delete it (ts help queries)")
 	}
 	if exists(filepath.Join(root, layout.ProblemsFile)) {
-		for _, c := range unmappedConstraints(root) {
+		unmapped, err := unmappedConstraints(root)
+		if err != nil {
+			b.Skipped = append(b.Skipped, "constraints: "+err.Error())
+		}
+		for _, c := range unmapped {
 			add("constraints", c+" has no problem: a violation answers 500", "ts add problem <slug> --constraint "+c)
 		}
 	}
@@ -326,147 +331,27 @@ func emptyQueries(root string) []string {
 
 // --- migrations ---
 
-var (
-	constraintName     = regexp.MustCompile(`(?i)\bCONSTRAINT\s+"?([a-z_][a-z0-9_]*)"?`)
-	dropConstraintName = regexp.MustCompile(`(?i)\bDROP\s+CONSTRAINT\s+(?:IF\s+EXISTS\s+)?"?([a-z_][a-z0-9_]*)"?`)
-	createTableStmt    = regexp.MustCompile(`(?i)\bCREATE\s+(?:TEMP\s+|TEMPORARY\s+|UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:[a-z_][a-z0-9_]*\.)?"?([a-z_][a-z0-9_]*)"?`)
-	alterTableStmt     = regexp.MustCompile(`(?i)\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?:[a-z_][a-z0-9_]*\.)?"?([a-z_][a-z0-9_]*)"?`)
-	dropTableStmt      = regexp.MustCompile(`(?i)\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?([a-z0-9_.",\s]+)`)
-	tableIdentRe       = regexp.MustCompile(`(?:[a-z_][a-z0-9_]*\.)?"?([a-z_][a-z0-9_]*)"?`)
-)
-
-// stripSQLComments removes -- line comments and /* ... */ block comments
-// while preserving single-quoted string literals.
-func stripSQLComments(sql string) string {
-	var b strings.Builder
-	b.Grow(len(sql))
-	inQuote := false
-	for i := 0; i < len(sql); {
-		if inQuote {
-			if sql[i] == '\'' {
-				b.WriteByte(sql[i])
-				i++
-				if i < len(sql) && sql[i] == '\'' {
-					b.WriteByte(sql[i])
-					i++
-				} else {
-					inQuote = false
-				}
-				continue
-			}
-			b.WriteByte(sql[i])
-			i++
-			continue
-		}
-		if sql[i] == '\'' {
-			inQuote = true
-			b.WriteByte(sql[i])
-			i++
-			continue
-		}
-		if i+1 < len(sql) && sql[i] == '-' && sql[i+1] == '-' {
-			i += 2
-			for i < len(sql) && sql[i] != '\n' {
-				i++
-			}
-			continue
-		}
-		if i+1 < len(sql) && sql[i] == '/' && sql[i+1] == '*' {
-			i += 2
-			for i+1 < len(sql) && (sql[i] != '*' || sql[i+1] != '/') {
-				if sql[i] == '\n' {
-					b.WriteByte('\n')
-				}
-				i++
-			}
-			if i+1 < len(sql) {
-				i += 2
-			} else {
-				i = len(sql)
-			}
-			continue
-		}
-		b.WriteByte(sql[i])
-		i++
+// unmappedConstraints are the constraints no problem lists. ts gen refuses all
+// of these but the foreign keys.
+func unmappedConstraints(root string) ([]string, error) {
+	all, err := schema.Read(filepath.Join(root, layout.MigrationsDir))
+	if err != nil {
+		return nil, err
 	}
-	return b.String()
-}
-
-// unmappedConstraints are the constraints the migrations name that no
-// problem lists in its constraints.
-func unmappedConstraints(root string) []string {
-	named := map[string]string{} // constraint -> owning table (empty if unknown)
-	files, _ := filepath.Glob(filepath.Join(root, layout.MigrationsDir, "*.sql"))
-	slices.Sort(files)
-	for _, f := range files {
-		src, err := os.ReadFile(f) //nolint:gosec // the backend's own migrations
-		if err != nil {
-			continue
-		}
-		up, _, _ := strings.Cut(string(src), "-- +goose Down")
-		applyMigrationConstraints(named, stripSQLComments(up))
-	}
-	mapped := map[string]bool{}
 	specs, _ := filepath.Glob(filepath.Join(root, layout.FeaturesDir, "*", layout.FeatureSpec))
 	for _, p := range append(specs, filepath.Join(root, layout.SpecFile), filepath.Join(root, layout.ProblemsFile), filepath.Join(root, layout.SharedProblemsFile)) {
 		for _, c := range constraintsIn(p) {
-			mapped[strings.ToLower(c)] = true
+			delete(all, c)
 		}
 	}
 	var out []string
-	for c := range named {
-		if !mapped[c] {
-			out = append(out, c)
+	for name, c := range all {
+		if c.NeedsError() || c.Kind == schema.ForeignKey && !c.Unnamed {
+			out = append(out, name)
 		}
 	}
 	slices.Sort(out)
-	return out
-}
-
-func applyMigrationConstraints(named map[string]string, sql string) {
-	for stmt := range strings.SplitSeq(sql, ";") {
-		if m := dropTableStmt.FindStringSubmatch(stmt); m != nil {
-			dropTableConstraints(named, m[1])
-			continue
-		}
-		table := statementTable(stmt)
-		if drops := dropConstraintName.FindAllStringSubmatch(stmt, -1); len(drops) > 0 {
-			for _, m := range drops {
-				delete(named, strings.ToLower(m[1]))
-			}
-			stmt = dropConstraintName.ReplaceAllString(stmt, "")
-		}
-		for _, m := range constraintName.FindAllStringSubmatch(stmt, -1) {
-			named[strings.ToLower(m[1])] = table
-		}
-	}
-}
-
-func dropTableConstraints(named map[string]string, list string) {
-	for part := range strings.SplitSeq(list, ",") {
-		toks := strings.Fields(part)
-		if len(toks) == 0 {
-			continue
-		}
-		if tm := tableIdentRe.FindStringSubmatch(toks[0]); tm != nil {
-			dropTable := strings.ToLower(tm[1])
-			for c, tbl := range named {
-				if tbl == dropTable {
-					delete(named, c)
-				}
-			}
-		}
-	}
-}
-
-func statementTable(stmt string) string {
-	if m := createTableStmt.FindStringSubmatch(stmt); m != nil {
-		return strings.ToLower(m[1])
-	}
-	if m := alterTableStmt.FindStringSubmatch(stmt); m != nil {
-		return strings.ToLower(m[1])
-	}
-	return ""
+	return out, nil
 }
 
 // constraintsIn is every value under a constraints: key of the YAML file.

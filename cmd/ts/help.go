@@ -280,7 +280,10 @@ time you give is how long another one may be wrong. A write that changes the dat
 and has no @purge isn't noticed.
 
 ts gen refuses an error no problem declares and a constraint no migration
-does. In a model, db:"column" names a field's column when they differ, and
+does. It also refuses a UNIQUE, CHECK or EXCLUDE of the migrations that no
+problem lists, because violating one would answer 500.
+
+In a model, db:"column" names a field's column when they differ, and
 db:",optional" lets some queries leave it out. A field that is a struct of
 the models is filled from the same row. A method Derive() on the model runs
 on each row.
@@ -354,9 +357,8 @@ Example (internal/features/tasks/operations.go):
       return o.DB.CreateTask(ctx, body.Title)
   }
 
-Test it on a real Postgres (kit/testdb), so the query is tested with it:
-tests/features/<feature>/operations_test.go starts one. A test that needs no
-database goes next to the code.`,
+ts writes no tests. Yours go in tests/features/<feature>/ when they need a
+database, and next to the code when they don't.`,
 	},
 	{
 		name:    "spec",
