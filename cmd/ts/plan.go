@@ -308,7 +308,7 @@ func featureOp(root, name string, info *scaffold.Info) op {
 	}
 	if info.Parts.DB {
 		changes = append(changes,
-			change{"+", filepath.Join(dir, "operations_test.go"), "testing on a real Postgres"},
+			change{"+", filepath.Join(root, layout.FeatureTestsDir, name, "operations_test.go"), "testing on a real Postgres"},
 			change{"+", migPath, ""},
 			change{"+", queriesPath, ""})
 		if info.Parts.Problems {

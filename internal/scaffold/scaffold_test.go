@@ -304,7 +304,7 @@ func checkFeatureDBEmptySkeleton(t *testing.T, withProblems bool, wantHeader []s
 	assertContains(t, "models/widgets.go", read("models/widgets.go"), []string{"type Widget struct{}"}, []string{"int64"})
 	assertContains(t, "operations.go", read(filepath.Join(layout.FeaturesDir, "widgets", "operations.go")),
 		[]string{"type Deps struct {\n\tDB *db.DB\n}", `"example.com/shop/gen/db"`}, []string{"ports", "Repo"})
-	assertContains(t, "operations_test.go", read(filepath.Join(layout.FeaturesDir, "widgets", "operations_test.go")),
+	assertContains(t, "operations_test.go", read(filepath.Join(layout.FeatureTestsDir, "widgets", "operations_test.go")),
 		[]string{"package widgets_test", "widgets.New(widgets.Deps{DB: queries})", "testdb.Postgres(t"}, []string{"fake", "ports"})
 	assertContains(t, "001_create_widgets.sql", read(filepath.Join(layout.MigrationsDir, "001_create_widgets.sql")),
 		[]string{"-- +goose Up", "-- +goose Down"},
