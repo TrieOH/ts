@@ -9,7 +9,7 @@ import (
 
 	"github.com/TrieOH/ts/internal/layout"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // componentKinds are the components a spec file may declare. Every one is
