@@ -12,8 +12,8 @@ github.com/MintzyG/problematic v1.1.0 h1:QLCjIOoL4unwDFzSfExLAlML88vxv9VHsCCKO0Q
 github.com/MintzyG/problematic v1.1.0/go.mod h1:k1uy9WZxSNVwb8h6+2Wj4jG9knn2/nHLcgD9WLXVNow=
 github.com/TrieOH/TheTree/sdk/go/IdentityX v0.3.0 h1:tV4KsCdiEDE3gQnVKXej3k0xRVIVhQWYr+UQBasPo1k=
 github.com/TrieOH/TheTree/sdk/go/IdentityX v0.3.0/go.mod h1:xqxetlqS56vTeNPjj/BQQNO+7NnSHN+QY4zvIpUHVNM=
-github.com/TrieOH/ts/kit v0.20.0 h1:FClPCdLTJDuZg+3MWmHWJ8Va673POdNzkbBrZ7SL4s4=
-github.com/TrieOH/ts/kit v0.20.0/go.mod h1:H702SW8YKNFdI/EXd6Kxs+VQ66TexMWZA+6vAx2rG/M=
+github.com/TrieOH/ts/kit v0.21.0 h1:J09FHWRoBG9WmkThR7jh+Ucuv2/sHCQQnBsbH0LGIcg=
+github.com/TrieOH/ts/kit v0.21.0/go.mod h1:MiD6uPNoCzVW2ZQWU0AsISNwQcHvEKmz2gQGdFr1qag=
 github.com/atotto/clipboard v0.1.4 h1:EH0zSVneZPSuFR11BlR9YppQTVDbh5+16AmcJi4g1z4=
 github.com/atotto/clipboard v0.1.4/go.mod h1:ZY9tmq7sm5xIbd9bOK4onWV4S6X0u6GY7Vn0Yu86PYI=
 github.com/aymanbagabas/go-udiff v0.4.1 h1:OEIrQ8maEeDBXQDoGCbbTTXYJMYRCRO1fnodZ12Gv5o=
