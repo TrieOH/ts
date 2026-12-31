@@ -37,6 +37,9 @@ const (
 	SharedProblemsFile = "../problems.yml"
 	// FeaturesDir holds one folder per feature.
 	FeaturesDir = "internal/features"
+	// FeatureTestsDir holds the integration tests, one folder per feature. A
+	// unit test stays next to the code.
+	FeatureTestsDir = "tests/features"
 	// FeatureSpec is the spec of a feature, inside its folder.
 	FeatureSpec = "spec.yml"
 	// OpenAPIDir is oapi-codegen's package.

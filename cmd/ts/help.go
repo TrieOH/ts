@@ -355,7 +355,8 @@ Example (internal/features/tasks/operations.go):
   }
 
 Test it on a real Postgres (kit/testdb), so the query is tested with it:
-operations_test.go starts one.`,
+tests/features/<feature>/operations_test.go starts one. A test that needs no
+database goes next to the code.`,
 	},
 	{
 		name:    "spec",
