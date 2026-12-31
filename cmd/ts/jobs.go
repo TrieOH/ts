@@ -182,7 +182,7 @@ func addFailedJobs() error {
 		return err
 	}
 	fmt.Println(prompt.Green("✔") + " " + rel(".", path))
-	fmt.Println("  turn it on in main.go, with how long they are kept: jobs.Module(cfg.Jobs, jobs.KeepFailed(30*24*time.Hour))")
+	fmt.Println("  turn it on in internal/app/app.go, with how long they are kept: jobs.Module(cfg.Jobs, append(queue, jobs.KeepFailed(30*24*time.Hour))...)")
 	fmt.Println("  then just migrate " + layout.Name(root))
 	return nil
 }

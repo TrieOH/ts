@@ -141,7 +141,11 @@ func (b *bundler) goSource(spec []byte) ([]byte, error) {
 	if b.usesUUID() {
 		uuidImport = "\n\t\"uuid\""
 	}
-	replacements := slices.Concat([]string{"%ERRS%", errsImport, "%UUID%", uuidImport}, identityxReplacements(b.usesSecurity(), b.usesIdentityX()))
+	identityX, err := b.usesIdentityX()
+	if err != nil {
+		return nil, err
+	}
+	replacements := slices.Concat([]string{"%ERRS%", errsImport, "%UUID%", uuidImport}, identityxReplacements(b.usesSecurity(), identityX))
 	s.WriteString(strings.NewReplacer(replacements...).Replace(prelude))
 	for _, p := range b.problems {
 		writeConstructor(&s, p)
@@ -195,7 +199,7 @@ func (b *bundler) goSource(spec []byte) ([]byte, error) {
 	}
 	s.WriteString("}\n")
 
-	err := writeOperations(&s, spec)
+	err = writeOperations(&s, spec)
 	if err != nil {
 		return nil, err
 	}

@@ -14,6 +14,7 @@ There is no manifest. A backend is the folder that holds `api-spec.yml`; the too
 | `internal/features/<name>/spec.yml` | You: the feature's paths, the components only it uses, the problems only it answers. |
 | `internal/features/<name>/operations.go` | You: the feature's code. It calls the queries on `gen/db`'s `DB`. |
 | `internal/features/<name>/handlers.go` | You, only for a handler the generator can't write: methods of a `Handlers` type, with `NewHandlers(ops *Operations) *Handlers`. A hand-written handler always wins. |
+| `internal/app/app.go` | You: what the backend is made of. `main.go` runs its `New`, and the tests open the same one. |
 | `internal/app/build.go` | You: the wiring, in plain Go. |
 | `internal/features/<name>/jobs.go` | You, or `ts add job`: the feature's jobs, as a `Jobs() jobs.List` of its `Operations`. |
 | `tests/features/<name>/` | You: the feature's tests that need a database. `ts` writes none. A unit test stays next to the code. |
@@ -46,7 +47,7 @@ Everything generated is in `gen/`, which is never committed and never edited. `r
 | problems | `problems.yml` exists (a shared `../problems.yml` is read too when it exists) | problem constructors, the mapper, `x-problems` on operations and their check |
 | db | `db/` exists | sqlc and its `DB`, the postgres module |
 | auth | the spec declares a security scheme | the IdentityX module and its error cases in the mapper |
-| jobs, email | the module is listed in `main.go` | the job manager and the email module |
+| jobs, email | the module is listed in `internal/app/app.go` | the job manager and the email module |
 | cloudflare | `cloudflare/` exists | the Worker and its route list |
 
 With problems off, a spec that lists `x-problems` or `x-before-handler` is refused, and every error is answered as a generic 500.

@@ -209,7 +209,7 @@ var commands = []command{
 		path: "add failed-jobs", summary: "the table where the job manager keeps jobs that failed for good (off by default)",
 		writes: []string{"a migration with the failed_jobs table"},
 		you: []string{
-			"turn it on in main.go, with how long they are kept: jobs.Module(cfg.Jobs, jobs.KeepFailed(30*24*time.Hour))",
+			"turn it on in internal/app/app.go, with how long they are kept: jobs.Module(cfg.Jobs, append(queue, jobs.KeepFailed(30*24*time.Hour))...)",
 			"what a job was queued with can be private: it's kept until then, and never shown",
 		},
 		examples: []string{"ts add failed-jobs"},
@@ -234,7 +234,7 @@ var commands = []command{
 	},
 	{
 		path: "add", args: "[part...]", summary: "turn parts on in an existing backend",
-		writes: []string{"the part's files, internal/app/config.go, cmd/<name>/main.go, api-spec.yml and .example.env; with db, compose.yml's <name>-db"},
+		writes: []string{"the part's files, internal/app (New, Config, Build), api-spec.yml and .example.env; with db, compose.yml's <name>-db"},
 		you:    []string{"what it prints under By hand:", "copy the new variables from .example.env into .env"},
 		examples: []string{
 			"ts add db jobs",

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+
+	"github.com/TrieOH/ts/internal/layout"
 )
 
 // IdentityX is the only auth module in the kit today (ADR-0025), and this
@@ -68,23 +70,20 @@ func (b *bundler) usesSecurity() bool {
 	return hasItems(get(get(b.root, "components"), "securitySchemes"))
 }
 
-// usesIdentityX reports whether the Backend wires the kit's identityx module.
-// When cmd/*/main.go exists, it checks for identityx.Module( so custom-auth
-// backends with securitySchemes do not pull in the identityx kit/SDK. When no
-// cmd/*/main.go exists (e.g. spec-only fixtures), it falls back to usesSecurity.
-func (b *bundler) usesIdentityX() bool {
+// usesIdentityX reports whether the Backend lists the kit's identityx module, so
+// one with an authentication of its own doesn't import the SDK. A spec with no
+// code yet falls back to usesSecurity.
+func (b *bundler) usesIdentityX() (bool, error) {
 	if !b.usesSecurity() {
-		return false
+		return false, nil
 	}
-	mains, _ := filepath.Glob(filepath.Join(filepath.Dir(b.specPath), "cmd", "*", "main.go"))
-	if len(mains) == 0 {
-		return true
+	app, err := layout.AppFile(filepath.Dir(b.specPath))
+	if err != nil {
+		return false, err
 	}
-	for _, m := range mains {
-		src, err := os.ReadFile(m) //nolint:gosec // the Backend's own main.go
-		if err == nil && bytes.Contains(src, []byte("identityx.Module(")) {
-			return true
-		}
+	if app == "" {
+		return true, nil
 	}
-	return false
+	src, err := os.ReadFile(app) //nolint:gosec // the Backend's own code
+	return bytes.Contains(src, []byte("identityx.Module(")), err
 }

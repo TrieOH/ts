@@ -158,7 +158,7 @@ api/<name>/
 ├── models/                 # domain structs, which the spec's schemas come from
 ├── gen/                    # written by `ts gen` (gitignored): spec, openapi, server, problems, errs, db
 └── internal/
-    ├── app/                # dependency wiring (build.go)
+    ├── app/                # what it is made of (app.go), wiring (build.go)
     ├── config/             # typed env config (.example.env)
     └── features/<f>/       # vertical slice: spec.yml, operations.go
 ```

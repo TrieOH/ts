@@ -76,4 +76,18 @@ components:
 	if !strings.Contains(s, "httpserver.ErrMissingBearer") {
 		t.Fatalf("custom-auth backend should still map httpserver.ErrMissingBearer:\n%s", s)
 	}
+
+	// With the module, which is in app.go and not in main.go.
+	mustWrite("internal/app/app.go", "package app\nfunc New() backend.App { return backend.App{Modules: []backend.Module{identityx.Module(cfg)}} }\n")
+	err = Run(filepath.Join(root, "api-spec.yml"), specOut, goOut)
+	if err != nil && !strings.Contains(err.Error(), "invalid-token") {
+		t.Fatalf("problemgen.Run: %v", err)
+	}
+	got, err = os.ReadFile(goOut) //nolint:gosec // test output
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "sdk/go/IdentityX") {
+		t.Errorf("the mapper doesn't know IdentityX's errors:\n%s", got)
+	}
 }
