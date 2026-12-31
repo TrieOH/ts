@@ -6,13 +6,13 @@ import (
 	"time"
 
 	"github.com/TrieOH/ts/kit/database"
-	"github.com/TrieOH/ts/kit/testdb"
+	"github.com/TrieOH/ts/kit/internal/pgtest"
 
 	"github.com/jackc/pgx/v5"
 )
 
 func TestNotifierRoundTrip(t *testing.T) {
-	pool := testdb.Postgres(t, "")
+	pool := pgtest.Start(t)
 	dsn := pool.Config().ConnString()
 
 	n := database.NewNotifier(dsn)
@@ -44,7 +44,7 @@ func TestNotifierRoundTrip(t *testing.T) {
 }
 
 func TestNotifierMultipleHandlers(t *testing.T) {
-	pool := testdb.Postgres(t, "")
+	pool := pgtest.Start(t)
 	dsn := pool.Config().ConnString()
 
 	n := database.NewNotifier(dsn)
@@ -105,7 +105,7 @@ func pgxConnect(dsn string) (*pgx.Conn, error) {
 // the dedicated LISTEN connection dies (network blip, server restart), the
 // notifier re-establishes it and keeps delivering.
 func TestNotifierReconnectsAfterListenConnDrop(t *testing.T) {
-	pool := testdb.Postgres(t, "")
+	pool := pgtest.Start(t)
 	dsn := pool.Config().ConnString()
 
 	n := database.NewNotifier(dsn)

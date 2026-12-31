@@ -3,6 +3,7 @@ module github.com/TrieOH/ts/kit
 go 1.27.5
 
 require (
+	github.com/MintzyG/boxd v0.5.0
 	github.com/MintzyG/problematic v1.1.0
 	github.com/TrieOH/TheTree/sdk/go/IdentityX v0.3.0
 	github.com/caarlos0/env/v11 v11.4.2

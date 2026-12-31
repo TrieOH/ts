@@ -28,7 +28,7 @@ import (
 	"github.com/TrieOH/ts/kit/telemetry"
 )
 
-// drainTimeout bounds how long shutdown waits for in-process jobs.
+// drainTimeout bounds how long shutdown waits for running jobs.
 const drainTimeout = 15 * time.Second
 
 // Option turns on something the manager doesn't do by itself.
@@ -42,6 +42,11 @@ type Option func(*carrier)
 // What is saved holds the job's arguments, which can be private: a link that
 // resets a password, say. That's why there is always an end to it.
 func KeepFailed(keep time.Duration) Option { return func(c *carrier) { c.keep = keep } }
+
+// OnQueue uses a queue of the caller's instead of the one of the jobs URL. One
+// with a Schedule method, like inprocess has, runs the jobs with a schedule.
+// Without it they wait for a clock outside (jobs.ScheduledMessage).
+func OnQueue(q libjobs.Queue) Option { return func(c *carrier) { c.queue = q } }
 
 // ErrNoDatabase is returned by Start when failed jobs are to be kept and there
 // is no database to keep them in.
@@ -70,36 +75,30 @@ func Module(cfg libconfig.Jobs, opts ...Option) backend.Module {
 	}
 }
 
-// carrier implements backend.Jobs: it holds what every feature declared, takes
-// what they queue to httpjobs or the in-process runner, and runs what comes
-// back.
+// carrier implements backend.Jobs: it holds what every feature declared, and
+// takes what they queue to the queue, once their transaction commits.
 type carrier struct {
-	http   *httpjobs.Enqueuer // nil when in-process
-	secret string             // what /_jobs deliveries must carry (httpjobs only)
+	queue libjobs.Queue
 
 	command string        // the one thing to do instead of serving
 	keep    time.Duration // how long failed jobs are kept, 0 for not at all
 	failed  *failedTable  // nil unless they are kept
 
 	mu       sync.RWMutex
-	runner   *inprocess.Runner // in-process only, set by Start
-	handler  http.Handler      // httpjobs only, set by Start
 	registry *libjobs.Registry // nil until Start
-	early    []func()          // in-process jobs queued before Start
-	served   bool
 }
 
 var _ backend.Jobs = (*carrier)(nil)
 
 func newCarrier(jobsURL, secret string) (*carrier, error) {
 	if jobsURL == "" {
-		return &carrier{}, nil
+		return &carrier{queue: inprocess.New(inprocess.Options{})}, nil
 	}
-	e, err := httpjobs.New(jobsURL)
+	q, err := httpjobs.NewQueue(jobsURL, secret)
 	if err != nil {
 		return nil, fmt.Errorf("jobs carrier: %w", err)
 	}
-	return &carrier{http: e, secret: secret}, nil
+	return &carrier{queue: q}, nil
 }
 
 func (c *carrier) Enqueue(ctx context.Context, job libjobs.Job) error {
@@ -115,10 +114,10 @@ func (c *carrier) EnqueueAfter(ctx context.Context, job libjobs.Job, delay time.
 		return err
 	}
 	if !commit.Waiting(ctx) {
-		return c.send(ctx, job, delay)
+		return c.queue.EnqueueAfter(ctx, job, delay)
 	}
 	commit.After(ctx, func() {
-		err := c.send(context.WithoutCancel(commit.Now(ctx)), job, delay)
+		err := c.queue.EnqueueAfter(context.WithoutCancel(commit.Now(ctx)), job, delay)
 		if err != nil {
 			telemetry.Log().ErrorContext(ctx, "job not queued after its transaction", slog.String("kind", job.Kind()), telemetry.Err(err))
 		}
@@ -138,34 +137,6 @@ func (c *carrier) check(ctx context.Context, job libjobs.Job) error {
 	}
 	_, err := libjobs.Encode(ctx, job)
 	return err
-}
-
-func (c *carrier) send(ctx context.Context, job libjobs.Job, delay time.Duration) error {
-	if c.http != nil {
-		if delay <= 0 {
-			return c.http.Enqueue(ctx, job)
-		}
-		return libjobs.EnqueueLater(ctx, c.http, job, delay, libjobs.MaxDelay)
-	}
-	if _, ok := job.(libjobs.Signal); ok {
-		return nil // for whoever carries the queue, and here nobody does
-	}
-	c.mu.Lock()
-	runner := c.runner
-	if runner == nil {
-		ctx = context.WithoutCancel(ctx)
-		c.early = append(c.early, func() {
-			err := c.send(ctx, job, delay)
-			if err != nil {
-				telemetry.Log().ErrorContext(ctx, "early job not queued", slog.String("kind", job.Kind()), telemetry.Err(err))
-			}
-		})
-	}
-	c.mu.Unlock()
-	if runner == nil {
-		return nil
-	}
-	return runner.EnqueueAfter(ctx, job, delay)
 }
 
 // Start hands over the jobs of every list and starts running them. In-process
@@ -189,9 +160,6 @@ func (c *carrier) Start(lists ...libjobs.Lister) error {
 	}
 	intervals := registry.Intervals()
 	registry.Schedule(c)
-	if c.http != nil {
-		registry.Hop(c.http, libjobs.MaxDelay)
-	}
 	periodic := make([]libjobs.Periodic, 0, len(intervals))
 	for _, every := range intervals {
 		if c.command != "" {
@@ -200,56 +168,40 @@ func (c *carrier) Start(lists ...libjobs.Lister) error {
 		periodic = append(periodic, libjobs.Periodic{Job: libjobs.ScheduledMessage{Every: every.String()}, Every: every, RunOnStart: true})
 	}
 	c.serve(registry, periodic...)
-	c.mu.Lock()
-	c.registry = registry
-	c.mu.Unlock()
 	return nil
 }
 
 // serve starts delivery. Doing it twice is a wiring bug and panics.
 func (c *carrier) serve(registry *libjobs.Registry, periodic ...libjobs.Periodic) {
 	c.mu.Lock()
-	if c.served {
-		c.mu.Unlock()
+	defer c.mu.Unlock()
+	if c.registry != nil {
 		panic("jobs: started twice")
 	}
-	c.served = true
-	if c.http != nil {
-		c.handler = httpjobs.Handler(registry, c.secret)
-		c.mu.Unlock()
-		return
-	}
-	c.runner = inprocess.New(registry, inprocess.Options{})
-	c.runner.Start(periodic...)
-	early := c.early
-	c.early = nil
-	c.mu.Unlock()
-	for _, send := range early {
-		send()
+	c.registry = registry
+	c.queue.Start(registry)
+	if clock, ok := c.queue.(interface {
+		Schedule(periodic ...libjobs.Periodic)
+	}); ok {
+		clock.Schedule(periodic...)
 	}
 }
 
 func (c *carrier) Served() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.served
+	return c.registry != nil
 }
 
 func (c *carrier) Handler() http.Handler {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.handler
+	if q, ok := c.queue.(interface{ Handler() http.Handler }); ok {
+		return q.Handler()
+	}
+	return nil
 }
 
-// close drains the in-process runner; the HTTP carrier holds nothing.
 func (c *carrier) close(ctx context.Context) error {
-	c.mu.RLock()
-	runner := c.runner
-	c.mu.RUnlock()
-	if runner == nil {
-		return nil
-	}
 	ctx, cancel := context.WithTimeout(ctx, drainTimeout)
 	defer cancel()
-	return runner.Stop(ctx)
+	return c.queue.Stop(ctx)
 }

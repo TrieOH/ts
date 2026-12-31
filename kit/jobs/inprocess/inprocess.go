@@ -41,7 +41,7 @@ var ErrStopped = errors.New("inprocess: runner stopped")
 var ErrQueueFull = errors.New("inprocess: queue full")
 
 type Runner struct {
-	registry *jobs.Registry
+	registry *jobs.Registry // nil until Start
 	opts     Options
 
 	mu       sync.RWMutex
@@ -57,13 +57,12 @@ type Runner struct {
 	tickers sync.WaitGroup
 }
 
-var _ jobs.DelayedEnqueuer = (*Runner)(nil)
+var _ jobs.Queue = (*Runner)(nil)
 
-func New(registry *jobs.Registry, opts Options) *Runner {
+func New(opts Options) *Runner {
 	opts = opts.withDefaults()
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Runner{
-		registry: registry,
 		opts:     opts,
 		queue:    make(chan jobs.Delivery, opts.QueueSize),
 		tickStop: make(chan struct{}),
@@ -72,8 +71,12 @@ func New(registry *jobs.Registry, opts Options) *Runner {
 	}
 }
 
-// Enqueue queues a job without blocking the request path.
+// Enqueue queues a job without blocking the request path. A jobs.Signal is for
+// whoever carries the queue, and here nobody does, so it goes nowhere.
 func (r *Runner) Enqueue(ctx context.Context, job jobs.Job) error {
+	if _, ok := job.(jobs.Signal); ok {
+		return nil
+	}
 	env, err := jobs.Encode(ctx, job)
 	if err != nil {
 		return err
@@ -117,12 +120,17 @@ func (r *Runner) EnqueueAfter(ctx context.Context, job jobs.Job, delay time.Dura
 	return nil
 }
 
-// Start launches the workers and one ticker per periodic job.
-func (r *Runner) Start(periodic ...jobs.Periodic) {
+// Start launches the workers. What was queued before is waiting for them.
+func (r *Runner) Start(registry *jobs.Registry) {
+	r.registry = registry
 	for range r.opts.Workers {
 		r.workers.Add(1)
 		go r.work()
 	}
+}
+
+// Schedule launches one ticker per periodic job.
+func (r *Runner) Schedule(periodic ...jobs.Periodic) {
 	for _, p := range periodic {
 		r.tickers.Add(1)
 		go r.tick(p)

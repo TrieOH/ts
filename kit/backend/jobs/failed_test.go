@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"github.com/TrieOH/ts/kit/backend"
+	"github.com/TrieOH/ts/kit/database"
+	"github.com/TrieOH/ts/kit/internal/pgtest"
 	libjobs "github.com/TrieOH/ts/kit/jobs"
-	"github.com/TrieOH/ts/kit/testdb"
+	"github.com/TrieOH/ts/kit/jobs/jobstest"
 )
 
 // A job that fails for good is kept, listed without what it was queued with,
@@ -23,9 +25,13 @@ func TestFailedJobsAreKept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool := testdb.Postgres(t, dir)
+	pool := pgtest.Start(t)
+	err = database.RunMigrations(pool, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	works := false
-	c := &carrier{keep: libjobs.Day, failed: &failedTable{deps: &backend.Deps{DB: pool}}, command: "failed"}
+	c := &carrier{queue: jobstest.New(), keep: libjobs.Day, failed: &failedTable{deps: &backend.Deps{DB: pool}}, command: "failed"}
 	err = c.Start(libjobs.List{libjobs.On("mail.send", func(_ context.Context, link string) error {
 		if !works {
 			return libjobs.Permanent(errors.New("no such address"))
@@ -88,7 +94,7 @@ func TestFailedJobsAreKept(t *testing.T) {
 }
 
 func TestCommandRunsOneJob(t *testing.T) {
-	c := &carrier{command: `run greet "Ana"`}
+	c := &carrier{queue: jobstest.New(), command: `run greet "Ana"`}
 	var greeted []string
 	err := c.Start(libjobs.List{
 		libjobs.On("greet", func(_ context.Context, name string) error { greeted = append(greeted, name); return nil }),
