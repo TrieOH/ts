@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/TrieOH/ts/kit/database"
-	"github.com/TrieOH/ts/kit/testdb"
+	"github.com/TrieOH/ts/kit/internal/pgtest"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -16,7 +16,7 @@ import (
 // "the same backend PID before and after" means the connection survived.
 func onePool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	cfg, err := pgxpool.ParseConfig(testdb.Postgres(t, "").Config().ConnString())
+	cfg, err := pgxpool.ParseConfig(pgtest.Start(t).Config().ConnString())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestWithTxRollbackKeepsTheConnectionOnAUsecaseError(t *testing.T) {
 }
 
 func TestInTxGivesTheResultOnlyWhenItCommits(t *testing.T) {
-	db := database.TxDB(testdb.Postgres(t, ""))
+	db := database.TxDB(pgtest.Start(t))
 	got, err := db.InTx(t.Context(), func(ctx context.Context) (int, error) {
 		var n int
 		err := db.QueryRow(ctx, "SELECT 7").Scan(&n)

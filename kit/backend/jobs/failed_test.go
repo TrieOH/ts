@@ -10,8 +10,9 @@ import (
 	"time"
 
 	"github.com/TrieOH/ts/kit/backend"
+	"github.com/TrieOH/ts/kit/database"
+	"github.com/TrieOH/ts/kit/internal/pgtest"
 	libjobs "github.com/TrieOH/ts/kit/jobs"
-	"github.com/TrieOH/ts/kit/testdb"
 )
 
 // A job that fails for good is kept, listed without what it was queued with,
@@ -23,7 +24,11 @@ func TestFailedJobsAreKept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool := testdb.Postgres(t, dir)
+	pool := pgtest.Start(t)
+	err = database.RunMigrations(pool, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	works := false
 	c := &carrier{keep: libjobs.Day, failed: &failedTable{deps: &backend.Deps{DB: pool}}, command: "failed"}
 	err = c.Start(libjobs.List{libjobs.On("mail.send", func(_ context.Context, link string) error {

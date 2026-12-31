@@ -12,7 +12,7 @@ import (
 	"uuid"
 
 	"github.com/TrieOH/ts/kit/database"
-	"github.com/TrieOH/ts/kit/testdb"
+	"github.com/TrieOH/ts/kit/internal/pgtest"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -44,7 +44,7 @@ func (c *tripConn) Read(b []byte) (int, error) {
 
 func countedPool(t *testing.T) (*pgxpool.Pool, *atomic.Int64) {
 	t.Helper()
-	cfg := testdb.Postgres(t, "").Config().Copy()
+	cfg := pgtest.Start(t).Config().Copy()
 	cfg.MaxConns = 1
 	trips := &atomic.Int64{}
 	cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {

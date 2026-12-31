@@ -6,14 +6,14 @@ import (
 	"testing"
 
 	"github.com/TrieOH/ts/kit/database"
-	"github.com/TrieOH/ts/kit/testdb"
+	"github.com/TrieOH/ts/kit/internal/pgtest"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestTxDBJoinsTheTransactionInItsContext(t *testing.T) {
-	pool := testdb.Postgres(t, "")
+	pool := pgtest.Start(t)
 	db := database.TxDB(pool)
 	_, err := pool.Exec(t.Context(), "CREATE TABLE txdb (n int); ")
 	if err != nil {
