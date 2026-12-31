@@ -220,7 +220,7 @@ func serviceNetworks(n yaml.Node) []string {
 func dbService(name, self string, port int, network string) string {
 	p := strings.ToUpper(name) + "_POSTGRES_"
 	s := fmt.Sprintf(`  %[1]s-db:
-    image: postgres:18
+    image: postgres:19
     env_file:
       - path: %[2]s/.env
         required: false # until it's copied from .example.env
