@@ -357,9 +357,8 @@ Example (internal/features/tasks/operations.go):
       return o.DB.CreateTask(ctx, body.Title)
   }
 
-Test it on a real Postgres (kit/testdb), so the query is tested with it:
-tests/features/<feature>/operations_test.go starts one. A test that needs no
-database goes next to the code.`,
+ts writes no tests. Yours go in tests/features/<feature>/ when they need a
+database, and next to the code when they don't.`,
 	},
 	{
 		name:    "spec",

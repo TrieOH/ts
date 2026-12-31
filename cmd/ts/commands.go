@@ -95,7 +95,7 @@ var commands = []command{
 		writes: []string{
 			"internal/features/<name>/spec.yml, operations.go",
 			"models/<name>.go: the feature's model, empty",
-			"with db: db/migrations/NNN_create_<name>.sql, db/queries/<name>.sql, tests/features/<name>/operations_test.go (testing on a real Postgres)",
+			"with db: db/migrations/NNN_create_<name>.sql, db/queries/<name>.sql",
 			"with problems: x-shared-errors gets Err<Model>NotFound → not-found",
 		},
 		you: []string{

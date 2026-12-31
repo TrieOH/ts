@@ -16,7 +16,7 @@ There is no manifest. A backend is the folder that holds `api-spec.yml`; the too
 | `internal/features/<name>/handlers.go` | You, only for a handler the generator can't write: methods of a `Handlers` type, with `NewHandlers(ops *Operations) *Handlers`. A hand-written handler always wins. |
 | `internal/app/build.go` | You: the wiring, in plain Go. |
 | `internal/features/<name>/jobs.go` | You, or `ts add job`: the feature's jobs, as a `Jobs() jobs.List` of its `Operations`. |
-| `tests/features/<name>/` | You: the feature's tests that need a database. `ts add feature` writes the first one. A unit test stays next to the code. |
+| `tests/features/<name>/` | You: the feature's tests that need a database. `ts` writes none. A unit test stays next to the code. |
 | `internal/jobs` | You: the jobs that involve several features. |
 | `gen/jobs` | Generated (jobgen): `Queue`, with a typed call for each job. |
 | `gen/server` | Generated (gluegen, strictmount): the handlers that only translate between the request and the operation, the `Server` that embeds every feature's, and `New`, one parameter per feature, so a feature left out of `Build` is a compile error. |
