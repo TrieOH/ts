@@ -15,7 +15,7 @@ import (
 	"github.com/TrieOH/ts/internal/prompt"
 	"github.com/TrieOH/ts/internal/scaffold"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // TestParity takes every operation out of a real repo's Backends and puts

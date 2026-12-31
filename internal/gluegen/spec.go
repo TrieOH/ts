@@ -10,7 +10,7 @@ import (
 
 	"github.com/TrieOH/ts/internal/layout"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // feat is one folder under internal/features and the operations its
