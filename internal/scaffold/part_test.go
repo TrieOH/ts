@@ -151,3 +151,30 @@ func TestConfigFieldAfterIdentityX(t *testing.T) {
 		wantIn(t, got, tc.want)
 	}
 }
+
+// Parts added one by one make the same app.go as a Backend made with them.
+func TestPartsAddedToApp(t *testing.T) {
+	root := newTestBackend(t) // with db and problems
+	for _, part := range []string{"auth", "email", "jobs"} {
+		res, err := AddPart(root, part)
+		if err != nil {
+			t.Fatalf("%s: %v", part, err)
+		}
+		if len(res.ByHand) != 0 {
+			t.Errorf("%s leaves by hand: %v", part, res.ByHand)
+		}
+		_, err = AddPart(root, part)
+		if err == nil {
+			t.Errorf("%s was added twice", part)
+		}
+	}
+	all, err := renderFile("templates/backend/core/internal/app/app.go.tmpl", backendData{
+		Name: "wspr", Title: "Wspr", Module: "wspr", DB: true, Problems: true, Auth: true, Email: true, Jobs: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, filepath.Join(root, "internal", "app", "app.go")); got != string(all) {
+		t.Errorf("app.go is\n%s\nwant\n%s", got, all)
+	}
+}

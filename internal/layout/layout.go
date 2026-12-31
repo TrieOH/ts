@@ -50,7 +50,7 @@ const (
 	ServerDir = GenDir + "/server"
 	// ServerGoFile holds the Server type and New.
 	ServerGoFile = ServerDir + "/server.gen.go"
-	// AppDir is the package with Build.
+	// AppDir is the package with New, the Backend's backend.App, and Build.
 	AppDir = "internal/app"
 	// ProblemsDir is the generated problems package.
 	ProblemsDir = GenDir + "/problems"
@@ -233,6 +233,70 @@ func FindBackends(dir string) ([]string, error) {
 		return nil
 	})
 	return roots, err
+}
+
+// AppFile is the file with what the Backend is made of, its backend.App: the
+// one in AppDir, which main.go and the tests share, or main.go when no file
+// there has it. It's "" for a Backend with no code yet.
+func AppFile(root string) (string, error) {
+	own, err := goFiles(filepath.Join(root, AppDir, "*.go"), "backend.App{")
+	if err != nil {
+		return "", err
+	}
+	if len(own) == 1 {
+		return own[0], nil
+	}
+	if len(own) > 1 {
+		return "", fmt.Errorf("%s: want one file with the backend.App, found %s", root, strings.Join(own, " and "))
+	}
+	return mainFile(root)
+}
+
+// mainFile is the server's cmd/<name>/main.go: among several, the one that
+// calls backend.Run, or else cmd/<backend>/main.go.
+func mainFile(root string) (string, error) {
+	pattern := filepath.Join(root, "cmd", "*", "main.go")
+	all, err := goFiles(pattern, "")
+	if err != nil || len(all) == 0 {
+		return "", err
+	}
+	if len(all) == 1 {
+		return all[0], nil
+	}
+	servers, err := goFiles(pattern, "backend.Run(")
+	if err != nil {
+		return "", err
+	}
+	if len(servers) == 1 {
+		return servers[0], nil
+	}
+	byName := filepath.Join(root, "cmd", filepath.Base(root), "main.go")
+	if slices.Contains(all, byName) {
+		return byName, nil
+	}
+	return "", fmt.Errorf("%s: want one server cmd/<name>/main.go calling backend.Run, found %d binaries under cmd/", root, len(all))
+}
+
+// goFiles are the files of a pattern that have some text, tests aside.
+func goFiles(pattern, text string) ([]string, error) {
+	files, err := filepath.Glob(pattern)
+	if err != nil {
+		return nil, err
+	}
+	var found []string
+	for _, p := range files {
+		if strings.HasSuffix(p, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(p) //nolint:gosec // the Backend's own code
+		if err != nil {
+			return nil, err
+		}
+		if strings.Contains(string(src), text) {
+			found = append(found, p)
+		}
+	}
+	return found, nil
 }
 
 // Name returns the Backend's name at root: its cmd/<name> binary when there is

@@ -1,0 +1,58 @@
+package app
+
+import (
+	spec "{{.Module}}"
+{{- if .DB}}
+	"{{.Module}}/db"
+{{- end}}
+{{- if .Problems}}
+	"{{.Module}}/gen/problems"
+{{- end}}
+
+	"github.com/TrieOH/ts/kit/backend"
+{{- if .Email}}
+	"github.com/TrieOH/ts/kit/backend/email"
+{{- end}}
+{{- if .Auth}}
+	"github.com/TrieOH/ts/kit/backend/identityx"
+{{- end}}
+{{- if .Jobs}}
+	"github.com/TrieOH/ts/kit/backend/jobs"
+{{- end}}
+{{- if .DB}}
+	"github.com/TrieOH/ts/kit/backend/postgres"
+{{- end}}
+)
+
+// New is the whole of {{.Title}}. main.go runs it, and tests should open it with
+// backend.Open, so they see what runs in production.
+func New(cfg Config{{if .Jobs}}, queue ...jobs.Option{{end}}) backend.App {
+	return backend.App{
+		Name:   cfg.AppName,
+		Spec:   spec.OpenAPISpec,
+		Server: cfg.Server,
+		CORS:   cfg.CORS,
+{{- if or .DB .Auth .Email .Jobs}}
+		Modules: []backend.Module{
+{{- if .DB}}
+			postgres.Module(cfg.Postgres, {{if .Problems}}problems.Constraints(){{else}}nil{{end}}, postgres.Migrations("{{.Name}}", db.Migrations)),
+{{- end}}
+{{- if .Auth}}
+			identityx.Module(cfg.IdentityX),
+{{- end}}
+{{- if .Email}}
+			email.Module(cfg.SMTP),
+{{- end}}
+{{- if .Jobs}}
+			jobs.Module(cfg.Jobs, queue...),
+{{- end}}
+		},
+{{- end}}
+		Build: Build,
+{{- if .Problems}}
+		Errors:     problems.Mapper(nil),
+		Problems:   problems.Docs,
+		Operations: problems.Operations,
+{{- end}}
+	}
+}

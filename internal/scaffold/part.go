@@ -35,7 +35,7 @@ const (
 
 // DetectParts reads which parts the Backend at root has on, by convention
 // (there is no manifest): problems.yml, db/, the spec's security schemes,
-// the modules main.go lists, internal/jobs, cloudflare/.
+// the modules its backend.App lists, internal/jobs, cloudflare/.
 func DetectParts(root string) (Parts, error) {
 	var p Parts
 	var err error
@@ -51,11 +51,11 @@ func DetectParts(root string) (Parts, error) {
 	if err != nil {
 		return p, err
 	}
-	main, err := mainFile(root)
+	app, err := appFile(root)
 	if err != nil {
 		return p, err
 	}
-	src, err := os.ReadFile(main) //nolint:gosec // the Backend's own main.go
+	src, err := os.ReadFile(app) //nolint:gosec // the Backend's own code
 	if err != nil {
 		return p, err
 	}
@@ -65,39 +65,16 @@ func DetectParts(root string) (Parts, error) {
 	return p, nil
 }
 
-// mainFile is the Backend's server cmd/<name>/main.go. When a backend has
-// companion binaries under cmd/ (e.g. a CLI alongside the server), it picks
-// the one that calls backend.Run, falling back to cmd/<backend>/main.go.
-func mainFile(root string) (string, error) {
-	matches, err := filepath.Glob(filepath.Join(root, "cmd", "*", "main.go"))
-	if err != nil {
-		return "", err
+func appFile(root string) (string, error) {
+	p, err := layout.AppFile(root)
+	if err == nil && p == "" {
+		err = fmt.Errorf("%s: no backend.App in %s, and no cmd/<name>/main.go", root, layout.AppDir)
 	}
-	if len(matches) == 0 {
-		return "", fmt.Errorf("%s: want one cmd/<name>/main.go, found 0", root)
-	}
-	if len(matches) == 1 {
-		return matches[0], nil
-	}
-	var servers []string
-	for _, m := range matches {
-		src, err := os.ReadFile(m) //nolint:gosec // the Backend's own cmd/*/main.go
-		if err == nil && bytes.Contains(src, []byte("backend.Run(")) {
-			servers = append(servers, m)
-		}
-	}
-	if len(servers) == 1 {
-		return servers[0], nil
-	}
-	byName := filepath.Join(root, "cmd", filepath.Base(root), "main.go")
-	if slices.Contains(matches, byName) {
-		return byName, nil
-	}
-	return "", fmt.Errorf("%s: want one server cmd/<name>/main.go calling backend.Run, found %d binaries under cmd/", root, len(matches))
+	return p, err
 }
 
 // AddPart turns a part on in the Backend at root: the part's own files, the
-// lines it needs in main.go, internal/app (Config and Build) and the spec,
+// lines it needs in internal/app (New, Config and Build) and the spec,
 // and its block in .example.env. Where a file doesn't have the shape it
 // knows, it leaves the file alone and lists the lines in ByHand. The
 // caller generates and tidies afterwards (ts add <part> does).
@@ -232,7 +209,7 @@ func (a *adder) problems() error {
 			return err
 		}
 	}
-	err = a.editMain(func(e *goEdit) error {
+	err = a.editApp(func(e *goEdit) error {
 		e.imports = append(e.imports, a.d.Module+"/"+layout.ProblemsDir)
 		err := e.appField("Errors", "problems.Mapper(nil)")
 		if err != nil {
@@ -273,7 +250,7 @@ func (a *adder) db() error {
 	if a.d.Problems {
 		constraints = "problems.Constraints()"
 	}
-	err = a.editMain(func(e *goEdit) error {
+	err = a.editApp(func(e *goEdit) error {
 		e.imports = append(e.imports, KitModule+"/backend/postgres", a.d.Module+"/db")
 		return e.module("postgres", "postgres.Module(cfg.Postgres, "+constraints+", postgres.Migrations(\""+a.d.Name+"\", db.Migrations))")
 	})
@@ -325,7 +302,7 @@ func (a *adder) auth() error {
 			return err
 		}
 	}
-	err = a.editMain(func(e *goEdit) error {
+	err = a.editApp(func(e *goEdit) error {
 		e.imports = append(e.imports, KitModule+"/backend/identityx")
 		return e.module("identityx", "identityx.Module(cfg.IdentityX)")
 	})
@@ -407,9 +384,13 @@ func (a *adder) sharedAuthProblems() error {
 }
 
 func (a *adder) jobs() error {
-	err := a.editMain(func(e *goEdit) error {
+	err := a.editApp(func(e *goEdit) error {
 		e.imports = append(e.imports, KitModule+"/backend/jobs")
-		return e.module("jobs", "jobs.Module(cfg.Jobs)")
+		queue, err := e.queueParam()
+		if err != nil {
+			return err
+		}
+		return e.module("jobs", "jobs.Module(cfg.Jobs"+queue+")")
 	})
 	if err != nil {
 		return err
@@ -433,7 +414,7 @@ func (a *adder) jobs() error {
 }
 
 func (a *adder) email() error {
-	err := a.editMain(func(e *goEdit) error {
+	err := a.editApp(func(e *goEdit) error {
 		e.imports = append(e.imports, KitModule+"/backend/email")
 		return e.module("email", "email.Module(cfg.SMTP)")
 	})
@@ -500,9 +481,9 @@ func (a *adder) edited(rel string) {
 	}
 }
 
-// editMain runs edits on main.go and writes it.
-func (a *adder) editMain(edits func(*goEdit) error) error {
-	p, err := mainFile(a.root)
+// editApp runs edits on the file with the backend.App.
+func (a *adder) editApp(edits func(*goEdit) error) error {
+	p, err := appFile(a.root)
 	if err != nil {
 		return err
 	}
@@ -906,7 +887,7 @@ func (e *goEdit) save() error {
 	return os.WriteFile(e.path, b.Bytes(), 0o644) //nolint:gosec // source, readable like the rest of the tree
 }
 
-// appLit is main's backend.App{...} literal.
+// appLit is the backend.App{...} literal.
 func (e *goEdit) appLit() (*ast.CompositeLit, error) {
 	var lit *ast.CompositeLit
 	ast.Inspect(e.file, func(n ast.Node) bool {
@@ -939,6 +920,23 @@ func field(lit *ast.CompositeLit, key string) *ast.KeyValueExpr {
 		}
 	}
 	return nil
+}
+
+// queueParam lets New take a queue, for the tests to give it theirs, and is what
+// to pass jobs.Module after its config. It leaves a New of another shape alone.
+func (e *goEdit) queueParam() (string, error) {
+	for _, d := range e.file.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || fn.Name.Name != "New" || len(fn.Type.Params.List) != 1 {
+			continue
+		}
+		end := e.fset.Position(fn.Type.Params.Closing)
+		l := e.lines[end.Line-1]
+		e.lines[end.Line-1] = l[:end.Column-1] + ", queue ...jobs.Option" + l[end.Column-1:]
+		e.changed = true
+		return ", queue...", e.parse()
+	}
+	return "", nil
 }
 
 // appField adds key: value at the end of backend.App{...}.

@@ -194,3 +194,42 @@ func TestRemoveOld(t *testing.T) {
 		t.Errorf("a second run removed %v, %v", again, err)
 	}
 }
+
+func TestAppFile(t *testing.T) {
+	const own, run = "package app\n\nfunc New() backend.App {\n\treturn backend.App{\n\t}\n}\n", "package main\n\nfunc main() { backend.Run(backend.App{}) }\n"
+	for name, c := range map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"no code yet":         {nil, ""},
+		"app.go":              {map[string]string{"internal/app/app.go": own, "cmd/a/main.go": "package main\n"}, "internal/app/app.go"},
+		"not a test's":        {map[string]string{"internal/app/x_test.go": own, "cmd/a/main.go": run}, "cmd/a/main.go"},
+		"main.go":             {map[string]string{"internal/app/build.go": "package app\n", "cmd/a/main.go": run}, "cmd/a/main.go"},
+		"main.go and another": {map[string]string{"cmd/cli/main.go": "package main\n", "cmd/a/main.go": run}, "cmd/a/main.go"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			for rel, src := range c.files {
+				write(t, filepath.Join(root, rel), src)
+			}
+			got, err := AppFile(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != "" {
+				got, _ = filepath.Rel(root, got)
+			}
+			if got != filepath.FromSlash(c.want) {
+				t.Errorf("AppFile = %q, want %q", got, c.want)
+			}
+		})
+	}
+
+	root := t.TempDir()
+	write(t, filepath.Join(root, "internal", "app", "a.go"), own)
+	write(t, filepath.Join(root, "internal", "app", "b.go"), own)
+	_, err := AppFile(root)
+	if err == nil {
+		t.Error("two files with a backend.App: no error")
+	}
+}
