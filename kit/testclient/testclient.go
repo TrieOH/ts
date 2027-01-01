@@ -29,6 +29,7 @@ type Client struct {
 
 	handler http.Handler
 	header  http.Header
+	last    *Answer
 }
 
 // New is a client that isn't signed in.
@@ -62,10 +63,22 @@ func (c *Client) Call(method, path string, body any) Answer {
 	}
 	recorder := httptest.NewRecorder()
 	c.handler.ServeHTTP(recorder, request)
-	return Answer{
+	c.last = &Answer{
 		Status: recorder.Code, Header: recorder.Header(), Body: recorder.Body.Bytes(),
 		tb: c.TB, request: method + " " + path,
 	}
+	return *c.last
+}
+
+// LastResponse is the answer to the latest request of this client, for a test of
+// what the model and the problem don't say, like a header. It doesn't change
+// when the client sends another one.
+func (c *Client) LastResponse() Answer {
+	c.TB.Helper()
+	if c.last == nil {
+		c.TB.Fatalf("the client has sent no request yet")
+	}
+	return *c.last
 }
 
 func (c *Client) encode(body any) []byte {
@@ -122,6 +135,9 @@ func (a Answer) WantOneOf(wanted []int, possible ...int) Answer {
 	a.tb.Fatalf("%s: status %d, want %v: %s", a.request, a.Status, wanted, a.Body)
 	return a
 }
+
+// Request is what it answers, like GET /forms/1.
+func (a Answer) Request() string { return a.request }
 
 func (a Answer) worked() bool { return a.Status < http.StatusBadRequest }
 
