@@ -90,6 +90,21 @@ func TestHeaders(t *testing.T) {
 	}
 }
 
+func TestLastResponse(t *testing.T) {
+	c := testclient.New(t, http.HandlerFunc(backend))
+	ana := c.As("ana")
+	ana.Call("POST", "/form", form{"A"})
+	first := ana.LastResponse()
+	ana.Call("GET", "/forms", nil)
+	c.Call("GET", "/csv", nil) // somebody else's
+	if got := ana.LastResponse().Request(); got != "GET /forms" {
+		t.Errorf("the last one is %s", got)
+	}
+	if first.Request() != "POST /form" || first.Status != http.StatusCreated {
+		t.Errorf("the first one became %s: %d", first.Request(), first.Status)
+	}
+}
+
 // failure records what a check says, in place of failing the test.
 type failure struct {
 	testing.TB
@@ -107,6 +122,7 @@ func TestFailures(t *testing.T) {
 		"another one of several":   func(c *testclient.Client) { c.Call("GET", "/nothing", nil).WantOneOf([]int{200}, 200, 204) },
 		"a status it never has":    func(c *testclient.Client) { c.Call("GET", "/nothing", nil).WantOneOf([]int{202}, 200, 204) },
 		"an error with no problem": func(c *testclient.Client) { c.Call("GET", "/broken", nil).Done() },
+		"no request yet":           func(c *testclient.Client) { c.LastResponse() },
 		"another model":            func(c *testclient.Client) { c.Call("GET", "/forms", nil).Model[[]form]() },
 	} {
 		t.Run(name, func(t *testing.T) {
