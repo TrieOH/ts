@@ -26,7 +26,7 @@ func backend(w http.ResponseWriter, r *http.Request) {
 	case "/csv":
 		answer(http.StatusOK, "a,b")
 	case "/taken":
-		answer(http.StatusConflict, `{"type":"https://x.test/problems/name-taken","status":409,"detail":"pick another"}`)
+		answer(http.StatusConflict, `{"type":"https://x.test/problems/name-taken","status":409,"detail":"pick another","name":"Signup"}`)
 	case "/broken":
 		answer(http.StatusInternalServerError, `{"oops":true}`)
 	case "/me":
@@ -52,12 +52,19 @@ func TestAnswers(t *testing.T) {
 	if problem != nil || csv != "a,b" {
 		t.Errorf("text: %q, %v", csv, problem)
 	}
-	if problem := c.Call("DELETE", "/nothing", nil).Want(204).Done(); problem != nil {
+	problem = c.Call("DELETE", "/nothing", nil).Want(204).Done()
+	if problem != nil {
 		t.Errorf("done: %v", problem)
 	}
 	_, problem = c.Call("POST", "/taken", nil).Want(201).Model[form]()
 	if problem == nil || problem.Status != 409 || problem.Slug() != "name-taken" {
 		t.Errorf("problem: %v", problem)
+	}
+	if got := string(problem.Extensions["name"]); got != `"Signup"` {
+		t.Errorf("what's in the problem besides the standard: %s", got)
+	}
+	if got := problem.Error(); got != "POST /taken: 409 name-taken: pick another" {
+		t.Errorf("a refused request says %q", got)
 	}
 
 	none, problem := c.Call("GET", "/nothing", nil).WantOneOf([]int{204}, 200, 204).Model[form]()
@@ -121,9 +128,9 @@ func TestFailures(t *testing.T) {
 		"no status of several":     func(c *testclient.Client) { c.Call("GET", "/nothing", nil).WantOneOf(nil, 200, 204) },
 		"another one of several":   func(c *testclient.Client) { c.Call("GET", "/nothing", nil).WantOneOf([]int{200}, 200, 204) },
 		"a status it never has":    func(c *testclient.Client) { c.Call("GET", "/nothing", nil).WantOneOf([]int{202}, 200, 204) },
-		"an error with no problem": func(c *testclient.Client) { c.Call("GET", "/broken", nil).Done() },
+		"an error with no problem": func(c *testclient.Client) { _ = c.Call("GET", "/broken", nil).Done() },
 		"no request yet":           func(c *testclient.Client) { c.LastResponse() },
-		"another model":            func(c *testclient.Client) { c.Call("GET", "/forms", nil).Model[[]form]() },
+		"another model":            func(c *testclient.Client) { _, _ = c.Call("GET", "/forms", nil).Model[[]form]() },
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &failure{TB: t}

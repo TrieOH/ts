@@ -19,6 +19,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	fp "github.com/MintzyG/problematic"
 )
 
 // Client sends requests to a handler, always with the same headers.
@@ -193,11 +195,10 @@ func (a Answer) decode(v any) {
 	}
 }
 
-// Problem is how a backend refuses a request.
-type Problem struct {
-	Type   string `json:"type"`
-	Status int    `json:"status"`
-	Detail string `json:"detail"`
+// Problem is how a backend refuses a request. What a problem has besides the
+// standard members, like the fields it's about, is in its Extensions.
+type Problem struct { //nolint:errname // it's a problem's own name
+	fp.Problem
 
 	request string
 }
@@ -208,7 +209,8 @@ func (p *Problem) Slug() string {
 	return slug
 }
 
-func (p *Problem) String() string {
+// Error says which request was refused, and why.
+func (p *Problem) Error() string {
 	return fmt.Sprintf("%s: %d %s: %s", p.request, p.Status, p.Slug(), p.Detail)
 }
 
