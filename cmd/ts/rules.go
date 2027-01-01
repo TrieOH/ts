@@ -59,7 +59,7 @@ var menus = map[where][]prompt.Option{
 		{Value: flowMigration, Label: "Add a migration"},
 		{Value: flowQuery, Label: "Add a query"},
 		{Value: flowParts, Label: "Turn on parts"},
-		{Value: flowGen, Label: "Generate code", Hint: "sqlc, problemgen, oapi-codegen, gluegen, strictmount"},
+		{Value: flowGen, Label: "Generate code", Hint: "sqlc, problemgen, oapi-codegen, clientgen, gluegen, strictmount"},
 		{Value: flowHelp, Label: "Show help"},
 	},
 	inFront: {

@@ -1,6 +1,6 @@
 // Package gen is `ts gen`: everything a Backend generates, in order. sqlc
 // writes the queries' Go when the db part is on, problemgen bundles the spec and writes the problems package,
-// oapi-codegen writes the bindings, gluegen the handlers that only
+// oapi-codegen writes the bindings, clientgen the client of its tests, gluegen the handlers that only
 // translate, strictmount the Mount glue and the server type, and problemgen
 // check compares each operation's x-problems with its handler.
 package gen
@@ -19,6 +19,7 @@ import (
 
 	"golang.org/x/mod/modfile"
 
+	"github.com/TrieOH/ts/internal/clientgen"
 	"github.com/TrieOH/ts/internal/frontgen"
 	"github.com/TrieOH/ts/internal/gluegen"
 	"github.com/TrieOH/ts/internal/jobgen"
@@ -233,6 +234,10 @@ func Prepare(ctx context.Context, root string) error {
 	err = requireRuntime(ctx, root)
 	if err != nil {
 		return fmt.Errorf("require %s: %w", oapiRuntimeModule, err)
+	}
+	err = Step("clientgen", func() error { return clientgen.Run(root, harnessOperations) })
+	if err != nil {
+		return fmt.Errorf("clientgen: %w", err)
 	}
 	return Handlers(root)
 }

@@ -50,6 +50,8 @@ const (
 	ServerDir = GenDir + "/server"
 	// ServerGoFile holds the Server type and New.
 	ServerGoFile = ServerDir + "/server.gen.go"
+	// ClientDir is the generated client that the Backend's tests call it with.
+	ClientDir = GenDir + "/client"
 	// AppDir is the package with New, the Backend's backend.App, and Build.
 	AppDir = "internal/app"
 	// ProblemsDir is the generated problems package.
