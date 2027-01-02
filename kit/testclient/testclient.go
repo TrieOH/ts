@@ -18,12 +18,14 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	fp "github.com/MintzyG/problematic"
 )
 
-// Client sends requests to a handler, always with the same headers.
+// Client sends requests to a handler, always with the same headers. It can send
+// several at the same time.
 type Client struct {
 	// TB is the test that a request fails. The generated methods call its Helper,
 	// so that a failure shows the line of the test.
@@ -31,7 +33,7 @@ type Client struct {
 
 	handler http.Handler
 	header  http.Header
-	last    *Answer
+	last    atomic.Pointer[Answer]
 }
 
 // New is a client that isn't signed in.
@@ -65,11 +67,12 @@ func (c *Client) Call(method, path string, body any) Answer {
 	}
 	recorder := httptest.NewRecorder()
 	c.handler.ServeHTTP(recorder, request)
-	c.last = &Answer{
+	answer := Answer{
 		Status: recorder.Code, Header: recorder.Header(), Body: recorder.Body.Bytes(),
 		tb: c.TB, request: method + " " + path,
 	}
-	return *c.last
+	c.last.Store(&answer)
+	return answer
 }
 
 // LastResponse is the answer to the latest request of this client, for a test of
@@ -77,10 +80,11 @@ func (c *Client) Call(method, path string, body any) Answer {
 // when the client sends another one.
 func (c *Client) LastResponse() Answer {
 	c.TB.Helper()
-	if c.last == nil {
+	last := c.last.Load()
+	if last == nil {
 		c.TB.Fatalf("the client has sent no request yet")
 	}
-	return *c.last
+	return *last
 }
 
 func (c *Client) encode(body any) []byte {
