@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
+	"go/parser"
 	"go/token"
 	"go/types"
 	"io/fs"
@@ -92,7 +93,7 @@ func Check(root string) ([]Finding, error) {
 	for _, p := range pkgs {
 		d.declarations(p)
 	}
-	err = errors.Join(d.sql(), d.routes(), d.schedule())
+	err = errors.Join(d.sql(), d.routes(), d.schedule(), d.tests())
 	if err != nil {
 		return nil, err
 	}
@@ -259,9 +260,29 @@ func (d *doctor) bindings(p *packages.Package, dir string, file *ast.File) {
 	if dir == layout.AppDir || strings.HasPrefix(dir, layout.FeaturesDir+"/") && filepath.Base(pos.Filename) == "handlers.go" {
 		return
 	}
+	d.imports(p.Fset, file, "hand-written code imports "+layout.OpenAPIDir, "take and return models: the generated handler translates")
+}
+
+// tests finds a test that imports gen/openapi: the client has types of its own.
+func (d *doctor) tests() error {
+	fset := token.NewFileSet()
+	return filepath.WalkDir(d.root, func(path string, _ fs.DirEntry, err error) error {
+		if err != nil || !strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		file, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
+		if err != nil {
+			return err
+		}
+		d.imports(fset, file, "a test imports "+layout.OpenAPIDir, "use the types of "+layout.ClientDir)
+		return nil
+	})
+}
+
+func (d *doctor) imports(fset *token.FileSet, file *ast.File, what, fix string) {
 	for _, imp := range file.Imports {
 		if strings.Trim(imp.Path.Value, `"`) == d.module+"/"+layout.OpenAPIDir {
-			d.add(LeakedOpenAPI, p.Fset.Position(imp.Pos()), "hand-written code imports "+layout.OpenAPIDir, "take and return models: the generated handler translates")
+			d.add(LeakedOpenAPI, fset.Position(imp.Pos()), what, fix)
 		}
 	}
 }

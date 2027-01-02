@@ -22,7 +22,7 @@ There is no manifest. A backend is the folder that holds `api-spec.yml`; the too
 | `gen/jobs` | Generated (jobgen): `Queue`, with a typed call for each job. |
 | `gen/server` | Generated (gluegen, strictmount): the handlers that only translate between the request and the operation, the `Server` that embeds every feature's, and `New`, one parameter per feature, so a feature left out of `Build` is a compile error. |
 | `gen/openapi` | Generated (oapi-codegen, strictmount): types, routes, the strict server, `Mount`. |
-| `gen/client` | Generated (clientgen), for tests: a method for each operation, which sends a real request through the kit's `testclient`. It takes what the operation needs, and gives its model or its problem. It checks the status the spec says. An operation that can work with several takes the one the test wants as its last argument. |
+| `gen/client` | Generated (clientgen), for tests: a method for each operation, which sends a real request through the kit's `testclient`. It takes what the operation needs, and gives its model or its problem. What has no model is a type of its own, like `client.ListTodosParams`, so a test never imports `gen/openapi`. It checks the status the spec says. An operation that can work with several takes the one the test wants as its last argument. |
 | `gen/api-spec.yml` | Generated (problemgen): the bundled spec. |
 | `problems.yml` | You: the backend's own problems. Its presence turns the problems part on. |
 | `gen/problems`, `gen/errs` | Generated (problemgen): problem constructors, docs, the error mapper, the named errors. |

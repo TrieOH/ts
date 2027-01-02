@@ -275,7 +275,7 @@ var commands = []command{
 			"DEAD_DEPS: a Deps field its feature never uses",
 			"DEAD_PORT: an interface method nobody calls",
 			"DEAD_SQL: a query nothing outside tests runs",
-			"LEAKED_OPENAPI: gen/openapi imported outside Build and a feature's handlers.go",
+			"LEAKED_OPENAPI: gen/openapi imported outside Build and a feature's handlers.go, tests too",
 			"DOUBLE_HOP: an operation that only calls another one",
 			"NO_CLOCK: a job with a schedule that no cron of the Worker fires, so it never runs",
 			"STALE_ROUTES: a Worker's cloudflare/src/routes.ts that doesn't match the spec",
