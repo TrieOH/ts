@@ -2,8 +2,10 @@ package testclient_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -161,4 +163,18 @@ func TestQuery(t *testing.T) {
 	if want := "?kinds=a&kinds=b&limit=5&q=x+y&since=2026-12-31T00%3A00%3A00Z"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
+}
+
+func TestEachRequestAtOnceGetsItsOwnAnswer(t *testing.T) {
+	c := testclient.New(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Header().Set("X-Path", r.URL.Path) }))
+	var wg sync.WaitGroup
+	for i := range 50 {
+		wg.Go(func() {
+			path := fmt.Sprintf("/%d", i)
+			if got := c.Call(http.MethodGet, path, nil).Header.Get("X-Path"); got != path {
+				t.Errorf("%s got the answer of %s", path, got)
+			}
+		})
+	}
+	wg.Wait()
 }
